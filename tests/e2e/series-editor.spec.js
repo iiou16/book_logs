@@ -40,7 +40,9 @@ async function serveFixtureData(page) {
 async function waitForBookshelf(page) {
     await page.waitForFunction(count =>
         window.bookshelf?.seriesEditor !== undefined && window.bookshelf.books.length === count,
-    FIXTURE_BOOK_COUNT);
+    FIXTURE_BOOK_COUNT,
+    // 既定の requestAnimationFrame ごとの確認は、描画が止まりがちなヘッドレスの環境で待ち続けるため、時間で確かめる
+    { polling: 100 });
 }
 
 /**
@@ -155,13 +157,30 @@ test('本にチェックを入れた後に検索し直しても、シリーズ�
     await expect(editorRow(page, '月の物語')).toBeVisible();
 });
 
-test('シリーズ詳細から開いてチェックを外した本は、シリーズから外れて自動判定でも戻らない', async ({ page }) => {
-    await openSeriesEditorFromDetail(page, '四季物語');
-    await editorRow(page, '夏の章').locator('.series-editor-check').uncheck();
+test('シリーズ詳細から開いてチェックを外した本は、再読み込みしても自動判定でシリーズに戻らない', async ({ page }) => {
+    await openSeriesEditorFromDetail(page, '冒険譚');
+    await editorRow(page, '冒険譚 2').locator('.series-editor-check').uncheck();
     await saveSeriesEditor(page);
 
-    expect(await describeSeries(page)).not.toContainEqual(expect.stringContaining('夏の章'));
-    expect((await readStoredSeriesOverrides(page)).B000000005).toEqual({ excluded: true });
+    await page.reload();
+    await waitForBookshelf(page);
+
+    expect(await describeSeries(page)).not.toContainEqual(expect.stringContaining('冒険譚 2'));
+    expect((await readStoredSeriesOverrides(page)).B000000002).toEqual({ excluded: true });
+});
+
+test('別のシリーズへ移した本の元のシリーズが 1 冊だけ残るときは確認を出す', async ({ page }) => {
+    await page.locator('#open-series-editor').click();
+    await page.locator('.series-editor-search').fill('春の章');
+    await page.locator('.series-editor-name').fill('冒険譚');
+    await editorRow(page, '春の章').locator('.series-editor-check').check();
+    await editorRow(page, '春の章').locator('.series-editor-volume').fill('4');
+
+    await saveSeriesEditor(page);
+
+    expect(dialogMessages).toHaveLength(1);
+    expect(dialogMessages[0]).toContain('1 冊だけ');
+    expect(await describeSeries(page)).not.toContainEqual(expect.stringContaining('四季物語'));
 });
 
 test('シリーズ詳細から開くと、そのシリーズの巻がチェックされている', async ({ page }) => {
