@@ -1941,6 +1941,11 @@ body {
     gap: 0.75rem;
 }
 
+/* モーダル本体に余白があるので、本棚グリッドの下余白は付けない */
+.series-volumes-list.bookshelf {
+    margin-bottom: 0;
+}
+
 /* シリーズモーダルの表示モード切り替え（明るい背景なので TOP ページとは別の配色にする） */
 .series-view-toggle {
     display: flex;

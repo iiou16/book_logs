@@ -1395,7 +1395,6 @@ class VirtualBookshelf {
         `;
 
         document.body.appendChild(overlay);
-        this.renderSeriesVolumes(overlay, series, this.currentView);
 
         // アニメーション用に少し遅らせてactiveクラスを追加
         requestAnimationFrame(() => {
@@ -1446,6 +1445,9 @@ class VirtualBookshelf {
             }
         };
         document.addEventListener('keydown', escHandler);
+
+        // 巻のカードを作る途中で例外が出ても閉じられるよう、操作のイベントを付け終えてから描く
+        this.renderSeriesVolumes(overlay, series, this.currentView);
     }
 
     /**
