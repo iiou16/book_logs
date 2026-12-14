@@ -14,6 +14,10 @@ function debugError(...args) {
     }
 }
 
+// 本のカードに出すメモの最大文字数。リスト表示は横幅に余裕があるので長めに出す
+const COVER_VIEW_MEMO_MAX_LENGTH = 300;
+const LIST_VIEW_MEMO_MAX_LENGTH = 400;
+
 class VirtualBookshelf {
     constructor() {
         this.books = [];
@@ -129,8 +133,7 @@ class VirtualBookshelf {
         this.currentView = this.userData.settings.defaultView || 'covers';
         
         // Load cover size setting
-        const coverSize = this.userData.settings.coverSize || 'medium';
-        document.getElementById('cover-size').value = coverSize;
+        document.getElementById('cover-size').value = this.getCoverSize();
         
         // ハイブリッド表示は使わない、代わりにcoversを使用
         if (this.currentView === 'hybrid') {
@@ -700,13 +703,20 @@ class VirtualBookshelf {
         return div.innerHTML;
     }
 
+    /**
+     * 表紙の大きさの設定を返す。
+     * @returns {string} 'small' / 'medium' / 'large'。設定が無ければ 'medium'
+     */
+    getCoverSize() {
+        return this.userData.settings?.coverSize || 'medium';
+    }
+
     updateDisplay() {
         const bookshelf = document.getElementById('bookshelf');
         bookshelf.textContent = '';
         
         // Apply view and cover size classes
-        const coverSize = this.userData.settings?.coverSize || 'medium';
-        bookshelf.className = `bookshelf view-${this.currentView} size-${coverSize}`;
+        bookshelf.className = `bookshelf view-${this.currentView} size-${this.getCoverSize()}`;
         
         this.renderStandardView(bookshelf);
         
@@ -805,94 +815,92 @@ class VirtualBookshelf {
         return `<a href="${linkTargets.storeUrl}" target="_blank" rel="noopener noreferrer" class="book-link store-link">${linkTargets.storeLabel}</a>`;
     }
 
-    createBookElement(book, displayType) {
+    /**
+     * 本のカード要素を生成する。
+     *
+     * TOP ページの本棚とシリーズ詳細で、本の見た目と押したときの動きを揃えるために共用する。
+     * 表紙は Kindle の本なら Kindle for Web、それ以外はストアのページを別タブで開く。
+     * ドラッグでの並べ替えは付けない（TOP ページだけの機能なので createBookElement で付ける）。
+     *
+     * @param {Object} book - 書籍オブジェクト
+     * @param {string} displayType - 'covers'（または 'cover'）なら表紙表示、それ以外はリスト表示
+     * @param {function(): void} onShowDetail - 「詳細」を押したときに呼ぶ処理
+     * @returns {HTMLElement} class="book-item" のカード要素
+     * @throws {Error} Kindle インポートの本なのに bookId が ASIN の形式でない場合
+     */
+    createBookCardElement(book, displayType, onShowDetail) {
         const bookElement = document.createElement('div');
         bookElement.className = 'book-item';
         bookElement.dataset.bookId = book.bookId;
-        
-        // Add drag-and-drop attributes
-        bookElement.draggable = true;
-        bookElement.setAttribute('data-book-id-attr', book.bookId);
-        
+
         const userNote = this.userData.notes[book.bookId];
         const linkTargets = this.getBookLinkTargets(book);
+        const isCoverView = displayType === 'cover' || displayType === 'covers';
+        const placeholderHtml = isCoverView
+            ? `<div class="book-cover-placeholder">${this.escapeHtml(book.title)}</div>`
+            : '<div class="book-cover-placeholder">📖</div>';
+        const memoMaxLength = isCoverView ? COVER_VIEW_MEMO_MAX_LENGTH : LIST_VIEW_MEMO_MAX_LENGTH;
 
-        if (displayType === 'cover' || displayType === 'covers') {
-            bookElement.innerHTML = `
-                <div class="book-cover-container">
-                    <div class="drag-handle">⋮⋮</div>
-                    <a href="${linkTargets.coverUrl}" target="_blank" rel="noopener noreferrer" class="book-cover-link">
-                        ${book.productImage ?
-                            `<img class="book-cover lazy" data-src="${this.escapeHtml(this.bookManager.getProductImageUrl(book))}" alt="${this.escapeHtml(book.title)}">` :
-                            `<div class="book-cover-placeholder">${this.escapeHtml(book.title)}</div>`
-                        }
-                    </a>
+        bookElement.innerHTML = `
+            <div class="book-cover-container">
+                <a href="${linkTargets.coverUrl}" target="_blank" rel="noopener noreferrer" class="book-cover-link">
+                    ${book.productImage ?
+                        `<img class="book-cover lazy" data-src="${this.escapeHtml(this.bookManager.getProductImageUrl(book))}" alt="${this.escapeHtml(book.title)}">` :
+                        placeholderHtml
+                    }
+                </a>
+            </div>
+            <div class="book-info">
+                <div class="book-title">${this.escapeHtml(book.title)}</div>
+                <div class="book-author">${this.escapeHtml(book.authors)}</div>
+                <div class="book-links">
+                    ${this.renderPrimaryLinkHtml(linkTargets)}
+                    <a href="#" class="book-link detail-link">詳細</a>
                 </div>
-                <div class="book-info">
-                    <div class="book-title">${this.escapeHtml(book.title)}</div>
-                    <div class="book-author">${this.escapeHtml(book.authors)}</div>
-                    <div class="book-links">
-                        ${this.renderPrimaryLinkHtml(linkTargets)}
-                        <a href="#" class="book-link detail-link" data-book-id="${book.bookId}">詳細</a>
-                    </div>
-                    ${userNote && userNote.memo ? `<div class="book-memo">📝 ${this.formatMemoForDisplay(userNote.memo, 300)}</div>` : ''}
-                    ${this.displayStarRating(userNote?.rating)}
-                </div>
-            `;
-        } else {
-            bookElement.innerHTML = `
-                <div class="book-cover-container">
-                    <div class="drag-handle">⋮⋮</div>
-                    <a href="${linkTargets.coverUrl}" target="_blank" rel="noopener noreferrer" class="book-cover-link">
-                        ${book.productImage ?
-                            `<img class="book-cover lazy" data-src="${this.escapeHtml(this.bookManager.getProductImageUrl(book))}" alt="${this.escapeHtml(book.title)}">` :
-                            '<div class="book-cover-placeholder">📖</div>'
-                        }
-                    </a>
-                </div>
-                <div class="book-info">
-                    <div class="book-title">${book.title}</div>
-                    <div class="book-author">${book.authors}</div>
-                    <div class="book-links">
-                        ${this.renderPrimaryLinkHtml(linkTargets)}
-                        <a href="#" class="book-link detail-link" data-book-id="${book.bookId}">詳細</a>
-                    </div>
-                    ${userNote && userNote.memo ? `<div class="book-memo">📝 ${this.formatMemoForDisplay(userNote.memo, 400)}</div>` : ''}
-                    ${this.displayStarRating(userNote?.rating)}
+                ${userNote && userNote.memo ? `<div class="book-memo">📝 ${this.formatMemoForDisplay(userNote.memo, memoMaxLength)}</div>` : ''}
+                ${this.displayStarRating(userNote?.rating)}
+            </div>
+        `;
 
-                </div>
-            `;
-        }
-        
-        // Add drag event listeners
+        bookElement.querySelector('.detail-link').addEventListener('click', (e) => {
+            e.preventDefault();
+            onShowDetail();
+        });
+
+        return bookElement;
+    }
+
+    /**
+     * TOP ページの本棚に置く、ドラッグで並べ替えられる本のカード要素を生成する。
+     * @param {Object} book - 書籍オブジェクト
+     * @param {string} displayType - 'covers'（または 'cover'）なら表紙表示、それ以外はリスト表示
+     * @returns {HTMLElement} class="book-item" のカード要素
+     * @throws {Error} Kindle インポートの本なのに bookId が ASIN の形式でない場合
+     */
+    createBookElement(book, displayType) {
+        const bookElement = this.createBookCardElement(book, displayType, () => this.showBookDetail(book));
+        bookElement.draggable = true;
+        bookElement.setAttribute('data-book-id-attr', book.bookId);
+
+        const dragHandle = document.createElement('div');
+        dragHandle.className = 'drag-handle';
+        dragHandle.textContent = '⋮⋮';
+        bookElement.querySelector('.book-cover-container').prepend(dragHandle);
+
         bookElement.addEventListener('dragstart', (e) => this.handleDragStart(e));
         bookElement.addEventListener('dragover', (e) => this.handleDragOver(e));
         bookElement.addEventListener('drop', (e) => this.handleDrop(e));
         bookElement.addEventListener('dragend', (e) => this.handleDragEnd(e));
-        
+
+        // ドラッグ中やつまみを押したときは、表紙のリンクや「詳細」まで届かせない。
+        // リンク自身のハンドラより先に止めるため、キャプチャ段階で受ける。
         bookElement.addEventListener('click', (e) => {
-            // Prevent click when dragging or clicking drag handle
             if (e.target.closest('.drag-handle') || bookElement.classList.contains('dragging')) {
                 e.preventDefault();
                 e.stopPropagation();
-                return;
             }
+        }, true);
 
-            // Only show detail if clicking the detail link
-            if (e.target.classList.contains('detail-link')) {
-                e.preventDefault();
-                e.stopPropagation();
-                this.showBookDetail(book);
-                return;
-            }
-
-            // Prevent default click behavior for other elements
-            if (!e.target.closest('a')) {
-                e.preventDefault();
-                e.stopPropagation();
-            }
-        });
-        
         return bookElement;
     }
 
@@ -1324,7 +1332,11 @@ class VirtualBookshelf {
     }
 
     /**
-     * シリーズ詳細モーダルを表示
+     * シリーズ詳細モーダルを表示する。
+     *
+     * 巻の並びは TOP ページの表示モード（表紙／リスト）で開き、モーダル内のボタンで切り替えられる。
+     * モーダル内で切り替えても TOP ページのモードは変えない。
+     *
      * @param {string} seriesId - シリーズID
      */
     showSeriesDetail(seriesId) {
@@ -1334,8 +1346,6 @@ class VirtualBookshelf {
             return;
         }
 
-        const progress = this.seriesManager.getSeriesProgress(series);
-
         // シリーズモーダルオーバーレイを作成（既存があれば削除）
         let overlay = document.querySelector('.series-modal-overlay');
         if (overlay) {
@@ -1344,31 +1354,6 @@ class VirtualBookshelf {
 
         overlay = document.createElement('div');
         overlay.className = 'series-modal-overlay';
-
-        // 巻リストのHTML生成
-        const volumesHtml = series.volumes.map(({ book, volumeNumber }) => {
-            const userNote = this.userData.notes[book.bookId];
-            const hasNote = userNote && userNote.memo;
-            const rating = userNote ? userNote.rating : 0;
-            const isRead = book.readStatus && book.readStatus.toLowerCase() === 'read';
-
-            return `
-                <div class="series-volume-item" data-book-id="${book.bookId}">
-                    ${book.productImage ?
-                        `<img class="series-volume-cover" src="${this.bookManager.getProductImageUrl(book)}" alt="${this.escapeHtml(book.title)}">` :
-                        '<div class="series-volume-cover-placeholder">📖</div>'
-                    }
-                    <div class="series-volume-info">
-                        <div class="series-volume-number">${volumeNumber !== null ? `第${volumeNumber}巻` : ''}</div>
-                        <div class="series-volume-title">${this.escapeHtml(book.title)}</div>
-                    </div>
-                    <div class="series-volume-icons">
-                        ${hasNote ? '<span class="series-volume-icon" title="メモあり">📝</span>' : ''}
-                        ${rating > 0 ? `<span class="series-volume-icon" title="${rating}つ星">${'★'.repeat(rating)}${'☆'.repeat(5 - rating)}</span>` : ''}
-                    </div>
-                </div>
-            `;
-        }).join('');
 
         // 本棚選択オプションを生成
         const bookshelfOptions = this.userData.bookshelves ?
@@ -1386,6 +1371,10 @@ class VirtualBookshelf {
                     <button class="series-modal-close">&times;</button>
                 </div>
                 <div class="series-modal-actions">
+                    <div class="series-view-toggle">
+                        <button class="btn" data-view="covers">表紙表示</button>
+                        <button class="btn" data-view="list">リスト表示</button>
+                    </div>
                     <div class="series-bookshelf-add">
                         <select id="series-bookshelf-select" class="form-select">
                             <option value="">本棚を選択...</option>
@@ -1400,14 +1389,13 @@ class VirtualBookshelf {
                     </div>
                 </div>
                 <div class="series-modal-body">
-                    <div class="series-volumes-list">
-                        ${volumesHtml}
-                    </div>
+                    <div class="series-volumes-list"></div>
                 </div>
             </div>
         `;
 
         document.body.appendChild(overlay);
+        this.renderSeriesVolumes(overlay, series, this.currentView);
 
         // アニメーション用に少し遅らせてactiveクラスを追加
         requestAnimationFrame(() => {
@@ -1426,15 +1414,9 @@ class VirtualBookshelf {
             }
         });
 
-        // 各巻をクリックで本の詳細を表示
-        overlay.querySelectorAll('.series-volume-item').forEach(item => {
-            item.addEventListener('click', () => {
-                const asin = item.dataset.bookId;
-                const book = this.books.find(b => b.bookId === asin);
-                if (book) {
-                    this.closeSeriesModal();
-                    this.showBookDetail(book);
-                }
+        overlay.querySelectorAll('.series-view-toggle .btn').forEach(button => {
+            button.addEventListener('click', () => {
+                this.renderSeriesVolumes(overlay, series, button.dataset.view);
             });
         });
 
@@ -1464,6 +1446,34 @@ class VirtualBookshelf {
             }
         };
         document.addEventListener('keydown', escHandler);
+    }
+
+    /**
+     * シリーズ詳細モーダルの巻の並びを、指定した表示モードで描き直す。
+     *
+     * 巻は TOP ページと同じカードで描く。「詳細」を押すとシリーズ詳細を閉じてから本の詳細を開く
+     * （両方のモーダルが重なると、本の詳細で変えた評価やメモが裏のカードに反映されないため）。
+     *
+     * @param {HTMLElement} overlay - showSeriesDetail が作ったモーダルのオーバーレイ
+     * @param {SeriesInfo} series - 表示するシリーズ。全巻（series.volumes）を巻数順に並べる
+     * @param {string} view - 'covers' なら表紙表示、'list' ならリスト表示
+     */
+    renderSeriesVolumes(overlay, series, view) {
+        overlay.querySelectorAll('.series-view-toggle .btn').forEach(button => {
+            button.classList.toggle('active', button.dataset.view === view);
+        });
+
+        const volumesList = overlay.querySelector('.series-volumes-list');
+        volumesList.className = `series-volumes-list bookshelf view-${view} size-${this.getCoverSize()}`;
+        volumesList.replaceChildren(...series.volumes.map(({ book }) =>
+            this.createBookCardElement(book, view, () => {
+                this.closeSeriesModal();
+                this.showBookDetail(book);
+            })
+        ));
+
+        // 遅延読み込みの監視は TOP ページの本棚にしか付いていないので、ここで表紙の読み込みを始める
+        window.lazyLoader.observe();
     }
 
     /**
