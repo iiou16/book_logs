@@ -7,6 +7,17 @@
 const SERIES_EDITOR_MAX_SEARCH_RESULTS = 100;
 
 /**
+ * 画面を開いている間の選択の状態。どの本を入れる・外すかはチェック（selection）だけで決まる。
+ * @typedef {Object} EditorState
+ * @property {Set<string>} memberBookIds - シリーズ詳細から開いたときの、そのシリーズの巻の bookId。
+ *     サイドバーから開いたときは空。ここにあってチェックの外れた本を「シリーズにしない」にする
+ * @property {Map<string, boolean>} selection - bookId ごとのチェックの状態。触れていない本はキーが無い
+ * @property {Map<string, string>} volumeInputs - bookId ごとの、利用者が巻数欄に入れた値
+ * @property {boolean} isNameEdited - シリーズ名を利用者が決めたか（シリーズ詳細から開いたときは最初から true）。
+ *     true の間は検索語をシリーズ名に写さない
+ */
+
+/**
  * 「シリーズにまとめる」画面を提供する。
  *
  * 2 つの開き方がある。
@@ -26,6 +37,8 @@ class SeriesEditor {
         this.bookshelf = bookshelf;
         this.overlay = null;
         this.escapeKeyHandler = null;
+        /** @type {EditorState|null} 画面を開いている間だけ持つ選択の状態。閉じている間は null */
+        this.state = null;
     }
 
     /**
@@ -41,17 +54,18 @@ class SeriesEditor {
         }
 
         this.close();
-        const memberBookIds = new Set(series === null ? [] : series.volumes.map(({ book }) => book.bookId));
+        const isEditingSeries = series !== null;
+        const memberBookIds = new Set(isEditingSeries ? series.volumes.map(({ book }) => book.bookId) : []);
         this.state = {
             memberBookIds,
             selection: new Map([...memberBookIds].map(bookId => [bookId, true])),
             volumeInputs: new Map(),
-            isNameEdited: series !== null
+            isNameEdited: isEditingSeries
         };
 
-        this.overlay = this.createOverlay(series !== null);
+        this.overlay = this.createOverlay(isEditingSeries);
         document.body.appendChild(this.overlay);
-        if (series !== null) {
+        if (isEditingSeries) {
             this.overlay.querySelector('.series-editor-name').value = series.seriesName;
         }
         this.setupEventListeners();
@@ -74,6 +88,7 @@ class SeriesEditor {
             this.overlay.remove();
             this.overlay = null;
         }
+        this.state = null;
     }
 
     /**
@@ -160,7 +175,10 @@ class SeriesEditor {
     }
 
     /**
-     * 本にチェックが入っているかを返す。一度も触れていない本は、編集中のシリーズの巻でなければ未チェック。
+     * 本にチェックが入っているかを返す。
+     *
+     * @param {string} bookId - 調べる本
+     * @returns {boolean} チェックが入っていれば true。一度も触れていない本は、編集中のシリーズの巻なら true、それ以外は false
      */
     isSelected(bookId) {
         return this.state.selection.get(bookId) === true;
@@ -168,9 +186,11 @@ class SeriesEditor {
 
     /**
      * チェックの入った本が 1 冊でもあるかを返す。
+     *
+     * @returns {boolean} チェックの入った本があれば true
      */
     hasSelectedBook() {
-        return [...this.state.selection.values()].some(isSelected => isSelected);
+        return [...this.state.selection.values()].includes(true);
     }
 
     /**
@@ -201,14 +221,20 @@ class SeriesEditor {
     }
 
     /**
-     * 巻数欄の値で本を並べる比較関数。巻数が空や数でない本は後ろに置く。
+     * 巻数欄の値で本を並べる比較関数。
+     *
+     * @param {Object} bookA - 比べる本
+     * @param {Object} bookB - 比べる本
+     * @returns {number} Array.prototype.sort の比較関数の値。巻数が空や数でない本は、巻数のある本より後ろで、互いには同順
      */
     compareByVolume(bookA, bookB) {
-        const toSortKey = (book) => {
-            const volumeText = this.bookshelf.seriesManager.normalizeString(this.findVolumeInput(book));
-            return /^\d+$/.test(volumeText) ? parseInt(volumeText, 10) : Infinity;
-        };
-        return toSortKey(bookA) - toSortKey(bookB);
+        const seriesManager = this.bookshelf.seriesManager;
+        const volumeA = seriesManager.parseVolumeInputOrNull(this.getVolumeInputValue(bookA));
+        const volumeB = seriesManager.parseVolumeInputOrNull(this.getVolumeInputValue(bookB));
+        if (volumeA === null || volumeB === null) {
+            return (volumeA === null ? 1 : 0) - (volumeB === null ? 1 : 0);
+        }
+        return volumeA - volumeB;
     }
 
     /**
@@ -218,13 +244,13 @@ class SeriesEditor {
      * @param {Object} book - 一覧の本
      * @returns {string} 巻数欄の値
      */
-    findVolumeInput(book) {
+    getVolumeInputValue(book) {
         if (this.state.volumeInputs.has(book.bookId)) {
             return this.state.volumeInputs.get(book.bookId);
         }
-        const override = this.bookshelf.userData.seriesOverrides[book.bookId];
-        if (override !== undefined && override.excluded !== true) {
-            return String(override.volumeNumber);
+        const seriesOverrides = this.bookshelf.userData.seriesOverrides;
+        if (Object.hasOwn(seriesOverrides, book.bookId) && seriesOverrides[book.bookId].excluded !== true) {
+            return String(seriesOverrides[book.bookId].volumeNumber);
         }
         const { volumeNumber } = this.bookshelf.seriesManager.extractVolumeNumber(book.title);
         return volumeNumber === null ? '' : String(volumeNumber);
@@ -232,10 +258,13 @@ class SeriesEditor {
 
     /**
      * 本が今どのシリーズにいるかを、一覧の行に出す文で返す。
+     *
+     * @param {Object} book - 一覧の本
+     * @returns {string} 「今: シリーズにしない」「今: シリーズなし」「今: <シリーズ名>」のいずれか
      */
     describeCurrentSeries(book) {
-        const override = this.bookshelf.userData.seriesOverrides[book.bookId];
-        if (override?.excluded === true) {
+        const seriesOverrides = this.bookshelf.userData.seriesOverrides;
+        if (Object.hasOwn(seriesOverrides, book.bookId) && seriesOverrides[book.bookId].excluded === true) {
             return '今: シリーズにしない';
         }
         const series = this.bookshelf.seriesManager.getSeriesByBookId(book.bookId);
@@ -243,7 +272,7 @@ class SeriesEditor {
     }
 
     /**
-     * 本の一覧を描き直す。検索語が変わったときに呼ぶ。
+     * 本の一覧を描き直す。画面を開いたときと、検索語が変わったときに呼ぶ。
      */
     renderRows() {
         const { books, isTruncated } = this.findListedBooks();
@@ -288,7 +317,7 @@ class SeriesEditor {
         checkbox.addEventListener('change', () => this.state.selection.set(book.bookId, checkbox.checked));
 
         const volumeInput = row.querySelector('.series-editor-volume');
-        volumeInput.value = this.findVolumeInput(book);
+        volumeInput.value = this.getVolumeInputValue(book);
         volumeInput.addEventListener('input', () => this.state.volumeInputs.set(book.bookId, volumeInput.value));
         return row;
     }
@@ -305,17 +334,18 @@ class SeriesEditor {
             return;
         }
 
+        const request = {
+            seriesName: this.overlay.querySelector('.series-editor-name').value,
+            checkedVolumes: checkedBooks.map(book => ({
+                bookId: book.bookId,
+                title: book.title,
+                volumeInput: this.getVolumeInputValue(book)
+            })),
+            removedBookIds
+        };
         let changes;
         try {
-            changes = this.bookshelf.seriesManager.planSeriesAssignment({
-                seriesName: this.overlay.querySelector('.series-editor-name').value,
-                checkedVolumes: checkedBooks.map(book => ({
-                    bookId: book.bookId,
-                    title: book.title,
-                    volumeInput: this.findVolumeInput(book)
-                })),
-                removedBookIds
-            });
+            changes = this.bookshelf.seriesManager.planSeriesAssignment(request);
         } catch (error) {
             if (!(error instanceof InvalidSeriesOverrideError)) {
                 throw error;
@@ -326,9 +356,10 @@ class SeriesEditor {
 
         const seriesOverrides = { ...this.bookshelf.userData.seriesOverrides, ...changes };
         const removedBookIdSet = new Set(removedBookIds);
+        const currentSeriesBookIds = [...this.bookshelf.bookToSeriesMap.keys()];
         const keptBookIds = [
             ...checkedBooks.map(book => book.bookId),
-            ...[...this.bookshelf.bookToSeriesMap.keys()].filter(bookId => !removedBookIdSet.has(bookId))
+            ...currentSeriesBookIds.filter(bookId => !removedBookIdSet.has(bookId))
         ];
         if (!this.confirmIfNotGrouped(keptBookIds, seriesOverrides)) {
             return;
@@ -355,6 +386,8 @@ class SeriesEditor {
      * @returns {boolean} 保存してよければ true。まとまらなくなる本が無いときも true
      */
     confirmIfNotGrouped(keptBookIds, seriesOverrides) {
+        // 本棚の SeriesManager は判定結果を持っていて本棚の表示に使うため、保存前の試算は別のインスタンスで行い、
+        // 取りやめたときに本棚のシリーズが変わらないようにする
         const { bookToSeriesMap } = new SeriesManager().detectAndGroupSeries(this.bookshelf.books, seriesOverrides);
         if (keptBookIds.every(bookId => bookToSeriesMap.has(bookId))) {
             return true;

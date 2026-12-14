@@ -114,7 +114,7 @@ class SeriesManager {
                     return a.volumeNumber - b.volumeNumber;
                 });
 
-                // 代表本を設定（1巻があれば1巻、なければ最初の巻）
+                // いちばん小さい巻（手動の設定なら 0 巻もありうる）をシリーズの表紙に使う
                 const representativeBook = seriesData.volumes[0].book;
 
                 const seriesInfo = {
@@ -180,13 +180,14 @@ class SeriesManager {
      * 戻り値を今の手動の設定に上書きでマージして使う（ここに無い本の設定は変えない）。
      *
      * @param {Object} request - 画面での選択
-     * @param {string} request.seriesName - 入力されたシリーズ名。前後の空白は除く。
+     * @param {string} request.seriesName - 入力されたシリーズ名。前後の空白はこの関数で除く。
      *     シリーズに入れる本が無い（外すだけの）場合は使わない
      * @param {CheckedSeriesVolume[]} request.checkedVolumes - シリーズに入れる本
      * @param {string[]} request.removedBookIds - シリーズから外す本の bookId。checkedVolumes と重ならないこと
      * @returns {Object<string, SeriesOverride>} bookId をキーにした、書き換える手動のシリーズ設定
      * @throws {InvalidSeriesOverrideError} シリーズに入れる本があるのにシリーズ名が空・記号だけの場合、
      *     または巻数が 0 以上の整数でない本がある場合（そうした本のタイトルをすべてメッセージに含める）
+     * @throws {Error} checkedVolumes と removedBookIds に同じ本がある場合（呼び出し側の誤り）
      *
      * @example
      * planSeriesAssignment({
@@ -197,13 +198,19 @@ class SeriesManager {
      * // => { B1: { seriesName: '冒険譚', volumeNumber: 9 }, B2: { excluded: true } }
      */
     planSeriesAssignment({ seriesName, checkedVolumes, removedBookIds }) {
+        const checkedBookIds = new Set(checkedVolumes.map(({ bookId }) => bookId));
+        const conflictingBookIds = removedBookIds.filter(bookId => checkedBookIds.has(bookId));
+        if (conflictingBookIds.length > 0) {
+            throw new Error(`シリーズに入れる本と外す本が重なっています: ${conflictingBookIds.join(', ')}`);
+        }
+
         const trimmedSeriesName = seriesName.trim();
         if (checkedVolumes.length > 0 && this.normalizeForId(trimmedSeriesName) === '') {
             throw new InvalidSeriesOverrideError('シリーズ名を入力してください（空白や記号だけの名前は使えません）');
         }
 
         const invalidTitles = checkedVolumes
-            .filter(({ volumeInput }) => !/^\d+$/.test(this.normalizeString(volumeInput)))
+            .filter(({ volumeInput }) => this.parseVolumeInputOrNull(volumeInput) === null)
             .map(({ title }) => title);
         if (invalidTitles.length > 0) {
             throw new InvalidSeriesOverrideError(
@@ -215,13 +222,24 @@ class SeriesManager {
         checkedVolumes.forEach(({ bookId, volumeInput }) => {
             changes[bookId] = {
                 seriesName: trimmedSeriesName,
-                volumeNumber: parseInt(this.normalizeString(volumeInput), 10)
+                volumeNumber: this.parseVolumeInputOrNull(volumeInput)
             };
         });
         removedBookIds.forEach(bookId => {
             changes[bookId] = { excluded: true };
         });
         return changes;
+    }
+
+    /**
+     * 巻数欄に入力された文字列を巻数として読み取る。
+     *
+     * @param {string} volumeInput - 入力された巻数。全角数字も可
+     * @returns {number|null} 0 以上の整数として読めなければ null（空欄・小数・負の数・数字以外を含む場合）
+     */
+    parseVolumeInputOrNull(volumeInput) {
+        const normalizedInput = this.normalizeString(volumeInput);
+        return /^\d+$/.test(normalizedInput) ? parseInt(normalizedInput, 10) : null;
     }
 
     /**
@@ -240,29 +258,36 @@ class SeriesManager {
             );
         }
         Object.entries(seriesOverrides).forEach(([bookId, override]) => {
-            this.assertValidSeriesOverride(override, `本 ${bookId} の手動のシリーズ設定`);
+            this.assertValidSeriesOverride(bookId, override);
         });
     }
 
     /**
-     * 手動のシリーズ設定として正しい形かを確かめる。
+     * 1 冊分の手動のシリーズ設定が正しい形かを確かめる。
      *
+     * @param {string} bookId - 設定の対象の本。エラーメッセージでどの本の設定かを示すのに使う
      * @param {*} override - 確かめる値
-     * @param {string} subject - エラーメッセージで何の設定かを示す語句
-     * @throws {InvalidSeriesOverrideError} 正しい形でない場合
+     * @throws {InvalidSeriesOverrideError} 正しい形でない場合（どちらの形でも、余分なキーがあれば不正とする）
      */
-    assertValidSeriesOverride(override, subject) {
+    assertValidSeriesOverride(bookId, override) {
+        const subject = `本 ${bookId} の手動のシリーズ設定`;
         if (override === null || typeof override !== 'object' || Array.isArray(override)) {
             throw new InvalidSeriesOverrideError(`${subject}がオブジェクトではありません: ${JSON.stringify(override)}`);
         }
+        const keys = Object.keys(override);
         if (Object.hasOwn(override, 'excluded')) {
-            const keys = Object.keys(override);
             if (override.excluded !== true || keys.length !== 1) {
                 throw new InvalidSeriesOverrideError(
                     `${subject}は「シリーズにしない」なら { "excluded": true } だけにしてください: ${JSON.stringify(override)}`
                 );
             }
             return;
+        }
+        const unknownKeys = keys.filter(key => key !== 'seriesName' && key !== 'volumeNumber');
+        if (unknownKeys.length > 0) {
+            throw new InvalidSeriesOverrideError(
+                `${subject}に使えないキーがあります（seriesName と volumeNumber だけにしてください）: ${JSON.stringify(override)}`
+            );
         }
         if (typeof override.seriesName !== 'string' || this.normalizeForId(override.seriesName) === '') {
             throw new InvalidSeriesOverrideError(

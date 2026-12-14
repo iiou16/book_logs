@@ -1457,7 +1457,7 @@ class VirtualBookshelf {
             });
         }
 
-        // 編集画面で巻を足し外しすると、このシリーズ詳細の内容は古くなるため、閉じてから開く
+        // 編集画面で巻を足したり外したりすると、このシリーズ詳細の内容は古くなるため、閉じてから開く
         overlay.querySelector('.series-edit-button').addEventListener('click', () => {
             this.closeSeriesModal();
             this.seriesEditor.open(series.seriesId);
