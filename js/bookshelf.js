@@ -857,7 +857,7 @@ class VirtualBookshelf {
                     ${this.renderPrimaryLinkHtml(linkTargets)}
                     <a href="#" class="book-link detail-link">詳細</a>
                 </div>
-                ${userNote && userNote.memo ? `<div class="book-memo">📝 ${this.formatMemoForDisplay(userNote.memo, memoMaxLength)}</div>` : ''}
+                ${userNote?.memo ? `<div class="book-memo">📝 ${this.formatMemoForDisplay(userNote.memo, memoMaxLength)}</div>` : ''}
                 ${this.displayStarRating(userNote?.rating)}
             </div>
         `;
