@@ -165,8 +165,9 @@ virtual-bookshelf/
 │   └── _env.sh            # .env 読み込みの共通処理
 ├── sample/
 │   └── sample_books.json  # サンプル蔵書データ（参考用）
-├── tests/                  # ユニットテスト（node --test で実行）
-├── package.json           # テスト実行用のスクリプト定義（依存パッケージなし）
+├── tests/                  # ユニットテスト（node --test）と E2E テスト（tests/e2e/、Playwright）
+├── package.json           # テスト実行用のスクリプトと E2E テスト用の依存パッケージ
+├── playwright.config.js   # E2E テストの設定
 ├── .env.example           # ローカル設定の見本（コピーして .env を作る）
 └── .gitignore             # Git除外設定
 ```
@@ -213,11 +214,22 @@ php -S localhost:8000
 
 ### テスト
 
-Node.js（22 以上）の組み込みテストランナーで実行します。依存パッケージのインストールは不要です。
+ユニットテストは Node.js（22 以上）の組み込みテストランナーで実行します。依存パッケージのインストールは不要です。
 
 ```bash
 npm test
 ```
+
+E2E テスト（`tests/e2e/`）は Playwright で、ブラウザを実際に操作して画面を確かめます。
+初回だけ依存パッケージとブラウザを入れてから実行します。ページの配信に Python 3 を使います。
+
+```bash
+npm install
+npx playwright install chromium-headless-shell
+npm run test:e2e
+```
+
+E2E テストは `data/` の蔵書を読まず、`tests/e2e/fixtures/` のテスト用データを使います。
 
 ## 💾 データフォーマット
 
