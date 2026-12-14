@@ -88,6 +88,39 @@
       "addedDate": 1700000000000,
       "memo": "",
       "rating": 0
+    },
+    "B000000011": {
+      "title": "星座の本 1",
+      "authors": "著者C",
+      "acquiredTime": 1700000000000,
+      "readStatus": "READ",
+      "productImage": "",
+      "source": "manual_add",
+      "addedDate": 1700000000000,
+      "memo": "",
+      "rating": 0
+    },
+    "B000000012": {
+      "title": "星座の本 2",
+      "authors": "著者C",
+      "acquiredTime": 1700000000000,
+      "readStatus": "READ",
+      "productImage": "",
+      "source": "manual_add",
+      "addedDate": 1700000000000,
+      "memo": "",
+      "rating": 0
+    },
+    "B000000013": {
+      "title": "星座の本 3",
+      "authors": "著者C",
+      "acquiredTime": 1700000000000,
+      "readStatus": "READ",
+      "productImage": "",
+      "source": "manual_add",
+      "addedDate": 1700000000000,
+      "memo": "",
+      "rating": 0
     }
   },
   "bookshelves": [],
@@ -104,7 +137,7 @@
     }
   },
   "stats": {
-    "totalBooks": 8,
+    "totalBooks": 11,
     "notesCount": 0
   },
   "version": "2.0"
