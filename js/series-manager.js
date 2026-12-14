@@ -12,10 +12,22 @@
  */
 
 /**
- * 自動判定の代わりに使う、手動で設定した 1 冊分のシリーズ情報。
- * @typedef {Object} SeriesOverride
- * @property {string} seriesName - シリーズ名。空白・記号だけの名前は不可
- * @property {number} volumeNumber - 巻数。0 以上の整数
+ * 自動判定の代わりに使う、手動で設定した 1 冊分のシリーズ情報。次のどちらかの形をとる。
+ *
+ * - シリーズに入れる: `{ seriesName, volumeNumber }`
+ *   - seriesName: シリーズ名。空白・記号だけの名前は不可
+ *   - volumeNumber: 巻数。0 以上の整数
+ * - シリーズにしない: `{ excluded: true }`（タイトルからの自動判定でもシリーズに入れない）
+ *
+ * @typedef {{seriesName: string, volumeNumber: number}|{excluded: true}} SeriesOverride
+ */
+
+/**
+ * 「シリーズにまとめる」画面で、シリーズに入れると選んだ 1 冊。
+ * @typedef {Object} CheckedSeriesVolume
+ * @property {string} bookId - 本の bookId
+ * @property {string} title - 本のタイトル。エラーメッセージでどの本かを示すのに使う
+ * @property {string} volumeInput - 入力された巻数。全角数字も可
  */
 
 /**
@@ -39,7 +51,8 @@ class SeriesManager {
     /**
      * 蔵書からシリーズを検出・グループ化
      *
-     * 手動のシリーズ設定がある本は、タイトルからの自動判定よりその設定を優先する。
+     * 手動のシリーズ設定がある本は、タイトルからの自動判定よりその設定を優先する
+     * （「シリーズにしない」設定の本はどのシリーズにも入れない）。
      * 手動の設定でも自動判定と同じくシリーズ名を正規化して比べるので、
      * 自動判定されたシリーズと同じ名前を設定すれば、そのシリーズに加わる。
      * 判定結果はキャッシュするため、本や手動の設定を変えたら clearCache() してから呼ぶ。
@@ -138,13 +151,16 @@ class SeriesManager {
      * @param {Object} book - 蔵書の本
      * @param {Object<string, SeriesOverride>} seriesOverrides - bookId をキーにした手動のシリーズ設定。
      *     assertValidSeriesOverrides で確かめ済みであること
-     * @returns {{seriesName: string, volumeNumber: number}|null} シリーズ候補にならない
-     *     （手動の設定が無く、タイトル・著者が無いか巻数を読み取れない）場合は null
+     * @returns {{seriesName: string, volumeNumber: number}|null} シリーズ候補にならない場合は null。
+     *     「シリーズにしない」設定の本、または手動の設定が無く、タイトル・著者が無いか巻数を読み取れない本
      */
     findSeriesCandidateOrNull(book, seriesOverrides) {
         if (Object.hasOwn(seriesOverrides, book.bookId)) {
-            const { seriesName, volumeNumber } = seriesOverrides[book.bookId];
-            return { seriesName, volumeNumber };
+            const override = seriesOverrides[book.bookId];
+            if (override.excluded === true) {
+                return null;
+            }
+            return { seriesName: override.seriesName, volumeNumber: override.volumeNumber };
         }
 
         if (!book.title || !book.authors) {
@@ -158,44 +174,54 @@ class SeriesManager {
     }
 
     /**
-     * 本の編集画面の入力から、手動のシリーズ設定を作る。
+     * 「シリーズにまとめる」画面での選択から、書き換える手動のシリーズ設定を作る。
      *
-     * 巻数を空欄にした場合は、タイトルから自動で読み取った巻数を使う。
-     * 巻数は全角数字でも受け付ける。
+     * 選んだ本はそのシリーズに入れる設定、外した本は「シリーズにしない」設定にする。
+     * 戻り値を今の手動の設定に上書きでマージして使う（ここに無い本の設定は変えない）。
      *
-     * @param {string} bookTitle - 設定する本のタイトル。巻数が空欄のときの読み取りに使う
-     * @param {string} seriesNameInput - 入力されたシリーズ名。前後の空白は除く
-     * @param {string} volumeNumberInput - 入力された巻数。空欄可
-     * @returns {SeriesOverride|null} シリーズ名・巻数がどちらも空欄なら null（手動の設定を消す指示）
-     * @throws {InvalidSeriesOverrideError} 巻数だけが入力された、巻数が 0 以上の整数でない、
-     *     巻数が空欄でタイトルからも読み取れない、シリーズ名が記号だけ、のいずれかの場合
+     * @param {Object} request - 画面での選択
+     * @param {string} request.seriesName - 入力されたシリーズ名。前後の空白は除く。
+     *     シリーズに入れる本が無い（外すだけの）場合は使わない
+     * @param {CheckedSeriesVolume[]} request.checkedVolumes - シリーズに入れる本
+     * @param {string[]} request.removedBookIds - シリーズから外す本の bookId。checkedVolumes と重ならないこと
+     * @returns {Object<string, SeriesOverride>} bookId をキーにした、書き換える手動のシリーズ設定
+     * @throws {InvalidSeriesOverrideError} シリーズに入れる本があるのにシリーズ名が空・記号だけの場合、
+     *     または巻数が 0 以上の整数でない本がある場合（そうした本のタイトルをすべてメッセージに含める）
+     *
+     * @example
+     * planSeriesAssignment({
+     *     seriesName: '冒険譚',
+     *     checkedVolumes: [{ bookId: 'B1', title: '冒険譚 外伝', volumeInput: '９' }],
+     *     removedBookIds: ['B2']
+     * });
+     * // => { B1: { seriesName: '冒険譚', volumeNumber: 9 }, B2: { excluded: true } }
      */
-    parseSeriesOverrideOrNull(bookTitle, seriesNameInput, volumeNumberInput) {
-        const seriesName = seriesNameInput.trim();
-        const volumeText = this.normalizeString(volumeNumberInput);
-
-        if (seriesName === '' && volumeText === '') {
-            return null;
-        }
-        if (seriesName === '') {
-            throw new InvalidSeriesOverrideError('シリーズ名を入力してください（巻数だけでは設定できません）');
+    planSeriesAssignment({ seriesName, checkedVolumes, removedBookIds }) {
+        const trimmedSeriesName = seriesName.trim();
+        if (checkedVolumes.length > 0 && this.normalizeForId(trimmedSeriesName) === '') {
+            throw new InvalidSeriesOverrideError('シリーズ名を入力してください（空白や記号だけの名前は使えません）');
         }
 
-        let volumeNumber;
-        if (volumeText === '') {
-            volumeNumber = this.extractVolumeNumber(bookTitle).volumeNumber;
-            if (volumeNumber === null) {
-                throw new InvalidSeriesOverrideError('タイトルから巻数を読み取れません。巻数を入力してください');
-            }
-        } else if (/^\d+$/.test(volumeText)) {
-            volumeNumber = parseInt(volumeText, 10);
-        } else {
-            throw new InvalidSeriesOverrideError(`巻数は 0 以上の整数で入力してください: ${volumeNumberInput}`);
+        const invalidTitles = checkedVolumes
+            .filter(({ volumeInput }) => !/^\d+$/.test(this.normalizeString(volumeInput)))
+            .map(({ title }) => title);
+        if (invalidTitles.length > 0) {
+            throw new InvalidSeriesOverrideError(
+                `巻数を 0 以上の整数で入力してください: ${invalidTitles.join('、')}`
+            );
         }
 
-        const override = { seriesName, volumeNumber };
-        this.assertValidSeriesOverride(override, '入力したシリーズ設定');
-        return override;
+        const changes = {};
+        checkedVolumes.forEach(({ bookId, volumeInput }) => {
+            changes[bookId] = {
+                seriesName: trimmedSeriesName,
+                volumeNumber: parseInt(this.normalizeString(volumeInput), 10)
+            };
+        });
+        removedBookIds.forEach(bookId => {
+            changes[bookId] = { excluded: true };
+        });
+        return changes;
     }
 
     /**
@@ -226,8 +252,17 @@ class SeriesManager {
      * @throws {InvalidSeriesOverrideError} 正しい形でない場合
      */
     assertValidSeriesOverride(override, subject) {
-        if (override === null || typeof override !== 'object') {
+        if (override === null || typeof override !== 'object' || Array.isArray(override)) {
             throw new InvalidSeriesOverrideError(`${subject}がオブジェクトではありません: ${JSON.stringify(override)}`);
+        }
+        if (Object.hasOwn(override, 'excluded')) {
+            const keys = Object.keys(override);
+            if (override.excluded !== true || keys.length !== 1) {
+                throw new InvalidSeriesOverrideError(
+                    `${subject}は「シリーズにしない」なら { "excluded": true } だけにしてください: ${JSON.stringify(override)}`
+                );
+            }
+            return;
         }
         if (typeof override.seriesName !== 'string' || this.normalizeForId(override.seriesName) === '') {
             throw new InvalidSeriesOverrideError(

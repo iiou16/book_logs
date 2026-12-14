@@ -158,6 +158,7 @@ class VirtualBookshelf {
 
         this.seriesManager = new SeriesManager();
         this.reloadBooksAndSeries();
+        this.seriesEditor = new SeriesEditor(this);
 
         // Load series grouping setting
         this.enableSeriesGrouping = this.userData.settings.enableSeriesGrouping || false;
@@ -234,6 +235,10 @@ class VirtualBookshelf {
                 this.setSeriesGroupingEnabled(e.target.checked);
             });
         }
+
+        document.getElementById('open-series-editor').addEventListener('click', () => {
+            this.seriesEditor.open(null);
+        });
 
         // Sort
         document.getElementById('sort-order').addEventListener('change', (e) => {
@@ -1132,16 +1137,6 @@ class VirtualBookshelf {
                                 <input type="text" class="edit-updated-asin" data-book-id="${book.bookId}" value="${book.updatedAsin || ''}" placeholder="新しい商品コードがある場合のみ入力" maxlength="10" pattern="[A-Z0-9]{10}" />
                                 <small class="field-help">※ Amazonで商品コードが変更された場合の新しいコードを入力</small>
                             </div>
-                            <div class="edit-field">
-                                <label>📚 シリーズ名（手動設定）</label>
-                                <input type="text" class="edit-series-name" data-book-id="${book.bookId}" list="series-name-options" />
-                                <datalist id="series-name-options"></datalist>
-                                <small class="field-help">※ 既存のシリーズと同じ名前にすると、そのシリーズに加わります。シリーズ名と巻数を両方空にすると自動判定に戻ります</small>
-                            </div>
-                            <div class="edit-field">
-                                <label>🔢 巻数（手動設定）</label>
-                                <input type="text" inputmode="numeric" class="edit-volume-number" data-book-id="${book.bookId}" />
-                            </div>
                             <div class="edit-actions" style="margin-top: 1rem; display: flex; gap: 0.5rem;">
                                 <button class="btn btn-small save-book-changes" data-book-id="${book.bookId}">💾 変更を保存</button>
                                 <button class="btn btn-small btn-secondary cancel-edit-btn" data-book-id="${book.bookId}">❌ キャンセル</button>
@@ -1222,9 +1217,7 @@ class VirtualBookshelf {
                 </div>
             </div>
         `;
-
-        this.fillSeriesOverrideFields(modalBody, book);
-
+        
         // Setup modal event listeners
         const noteTextarea = modalBody.querySelector('.note-textarea');
         noteTextarea.addEventListener('blur', (e) => {
@@ -1365,40 +1358,6 @@ class VirtualBookshelf {
     }
 
     /**
-     * 本の編集画面のシリーズ名・巻数の欄に、今の手動の設定と入力の手がかりを入れる。
-     *
-     * 手動の設定が無ければ欄は空のままにし、タイトルからの読み取り結果をプレースホルダーで示す
-     * （読み取り結果を値として入れると、ほかの項目を直して保存しただけで手動の設定になるため）。
-     * 値は文字列の HTML に埋め込まず DOM で入れる（シリーズ名の引用符で属性が壊れないように）。
-     *
-     * @param {HTMLElement} modalBody - showBookDetail が中身を描いた詳細モーダルの本体
-     * @param {Object} book - 詳細を表示している本
-     */
-    fillSeriesOverrideFields(modalBody, book) {
-        const seriesNameInput = modalBody.querySelector('.edit-series-name');
-        const volumeNumberInput = modalBody.querySelector('.edit-volume-number');
-
-        const override = this.userData.seriesOverrides[book.bookId];
-        if (override) {
-            seriesNameInput.value = override.seriesName;
-            volumeNumberInput.value = String(override.volumeNumber);
-        }
-
-        const { volumeNumber, normalizedTitle } = this.seriesManager.extractVolumeNumber(book.title);
-        if (volumeNumber === null) {
-            seriesNameInput.placeholder = 'タイトルからはシリーズ名を読み取れません';
-            volumeNumberInput.placeholder = 'タイトルから巻数を読み取れないので入力が必要です';
-        } else {
-            seriesNameInput.placeholder = `タイトルから読み取ったシリーズ名: ${normalizedTitle}`;
-            volumeNumberInput.placeholder = `空欄ならタイトルから読み取った巻数（${volumeNumber}）を使います`;
-        }
-
-        modalBody.querySelector('#series-name-options').replaceChildren(
-            ...this.seriesGroups.map(series => new Option(series.seriesName))
-        );
-    }
-
-    /**
      * シリーズ詳細モーダルを表示する。
      *
      * 巻の並びは TOP ページの表示モード（表紙／リスト）で開き、モーダル内のボタンで切り替えられる。
@@ -1441,6 +1400,9 @@ class VirtualBookshelf {
                     <div class="series-view-toggle">
                         <button class="btn" data-view="covers">表紙表示</button>
                         <button class="btn" data-view="list">リスト表示</button>
+                    </div>
+                    <div>
+                        <button class="btn series-edit-button">✏️ シリーズを編集（巻の追加・除外）</button>
                     </div>
                     <div class="series-bookshelf-add">
                         <select id="series-bookshelf-select" class="form-select">
@@ -1494,6 +1456,12 @@ class VirtualBookshelf {
                 this.addSeriesToBookshelf(seriesId);
             });
         }
+
+        // 編集画面で巻を足し外しすると、このシリーズ詳細の内容は古くなるため、閉じてから開く
+        overlay.querySelector('.series-edit-button').addEventListener('click', () => {
+            this.closeSeriesModal();
+            this.seriesEditor.open(series.seriesId);
+        });
 
         // シリーズ全巻を本棚から削除
         const removeSeriesBtn = overlay.querySelector('#remove-series-from-bookshelf');
@@ -2337,8 +2305,6 @@ class VirtualBookshelf {
         const acquiredTimeInput = document.querySelector(`.edit-acquired-time[data-book-id="${asin}"]`);
         const originalAsinInput = document.querySelector(`.edit-original-asin[data-book-id="${asin}"]`);
         const updatedAsinInput = document.querySelector(`.edit-updated-asin[data-book-id="${asin}"]`);
-        const seriesNameInput = document.querySelector(`.edit-series-name[data-book-id="${asin}"]`);
-        const volumeNumberInput = document.querySelector(`.edit-volume-number[data-book-id="${asin}"]`);
 
         const newTitle = titleInput.value.trim();
         const newAuthors = authorsInput.value.trim();
@@ -2370,19 +2336,6 @@ class VirtualBookshelf {
                 alert('🔖 この商品コードは既に使用されています');
                 return;
             }
-        }
-
-        let seriesOverride;
-        try {
-            seriesOverride = this.seriesManager.parseSeriesOverrideOrNull(
-                newTitle, seriesNameInput.value, volumeNumberInput.value
-            );
-        } catch (error) {
-            if (!(error instanceof InvalidSeriesOverrideError)) {
-                throw error;
-            }
-            alert(`📚 ${error.message}`);
-            return;
         }
 
         try {
@@ -2420,13 +2373,6 @@ class VirtualBookshelf {
                 if (newOriginalAsin !== asin) {
                     this.migrateUserData(asin, newOriginalAsin);
                 }
-
-                if (seriesOverride === null) {
-                    delete this.userData.seriesOverrides[newOriginalAsin];
-                } else {
-                    this.userData.seriesOverrides[newOriginalAsin] = seriesOverride;
-                }
-                this.saveUserData();
 
                 // 表示を更新
                 this.reloadBooksAndSeries();

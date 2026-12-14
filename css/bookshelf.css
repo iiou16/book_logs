@@ -1864,8 +1864,9 @@ body {
     white-space: nowrap;
 }
 
-/* シリーズモーダル */
-.series-modal-overlay {
+/* シリーズモーダル（「シリーズにまとめる」画面も同じ見た目を使う） */
+.series-modal-overlay,
+.series-editor-overlay {
     position: fixed;
     top: 0;
     left: 0;
@@ -1881,7 +1882,8 @@ body {
     transition: opacity 0.3s ease, visibility 0.3s ease;
 }
 
-.series-modal-overlay.active {
+.series-modal-overlay.active,
+.series-editor-overlay.active {
     opacity: 1;
     visibility: visible;
 }
@@ -1952,7 +1954,8 @@ body {
     gap: 0.5rem;
 }
 
-.series-view-toggle .btn {
+.series-view-toggle .btn,
+.series-edit-button {
     background: white;
     color: #333;
     border: 1px solid #ddd;
@@ -2089,4 +2092,86 @@ body {
 
 #google-volume-id:valid:not(:placeholder-shown) {
     border-color: #28a745;
+}
+
+/* 「シリーズにまとめる」画面 */
+#open-series-editor {
+    margin-top: 0.5rem;
+}
+
+.series-editor-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.9rem;
+    color: #495057;
+}
+
+.series-editor-field input {
+    padding: 0.5rem;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    font-size: 0.9rem;
+}
+
+.series-editor-help,
+.series-editor-note {
+    margin: 0;
+    font-size: 0.8rem;
+    color: #666;
+}
+
+.series-editor-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid #eee;
+}
+
+.series-editor-row-main {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: 1;
+    min-width: 0;
+    cursor: pointer;
+}
+
+.series-editor-row-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.series-editor-row-title {
+    overflow-wrap: anywhere;
+}
+
+.series-editor-row-meta {
+    font-size: 0.75rem;
+    color: #888;
+}
+
+.series-editor-row-volume {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.85rem;
+}
+
+.series-editor-volume {
+    width: 4rem;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    text-align: right;
+}
+
+.series-editor-footer {
+    padding: 1rem 1.5rem;
+    border-top: 1px solid #eee;
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
 }
