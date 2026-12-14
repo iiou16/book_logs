@@ -57,7 +57,9 @@ class SeriesEditor {
         this.setupEventListeners();
         this.renderRows();
 
-        requestAnimationFrame(() => this.overlay.classList.add('active'));
+        // 次の描画までに閉じられると this.overlay は null になるため、開いた画面を変数で持っておく
+        const overlay = this.overlay;
+        requestAnimationFrame(() => overlay.classList.add('active'));
     }
 
     /**
@@ -323,7 +325,12 @@ class SeriesEditor {
         }
 
         const seriesOverrides = { ...this.bookshelf.userData.seriesOverrides, ...changes };
-        if (!this.confirmIfNotGrouped(checkedBooks, seriesOverrides)) {
+        const removedBookIdSet = new Set(removedBookIds);
+        const keptBookIds = [
+            ...checkedBooks.map(book => book.bookId),
+            ...[...this.bookshelf.bookToSeriesMap.keys()].filter(bookId => !removedBookIdSet.has(bookId))
+        ];
+        if (!this.confirmIfNotGrouped(keptBookIds, seriesOverrides)) {
             return;
         }
 
@@ -336,15 +343,20 @@ class SeriesEditor {
     }
 
     /**
-     * 保存後の設定でシリーズにまとまらない本（同じシリーズの本が 1 冊だけ）があれば、保存してよいかを確かめる。
+     * シリーズに入っているはずの本が、保存後の設定でシリーズにまとまらなくなる（同じシリーズの本が 1 冊だけになる）
+     * 場合に、保存してよいかを確かめる。
      *
-     * @param {Object[]} checkedBooks - シリーズに入れる本
+     * チェックした本に加えて、今シリーズに入っている本も見る。別のシリーズへ移した本の元のシリーズが
+     * 1 冊だけ残る場合も、利用者が気付かないうちにシリーズが無くなるため。
+     *
+     * @param {string[]} keptBookIds - シリーズに入っているはずの本の bookId。チェックした本と、
+     *     今シリーズに入っている本のうち外すと選んでいない本
      * @param {Object<string, SeriesOverride>} seriesOverrides - 保存しようとしている手動のシリーズ設定全体
-     * @returns {boolean} 保存してよければ true。まとまらない本が無いときも true
+     * @returns {boolean} 保存してよければ true。まとまらなくなる本が無いときも true
      */
-    confirmIfNotGrouped(checkedBooks, seriesOverrides) {
+    confirmIfNotGrouped(keptBookIds, seriesOverrides) {
         const { bookToSeriesMap } = new SeriesManager().detectAndGroupSeries(this.bookshelf.books, seriesOverrides);
-        if (checkedBooks.every(book => bookToSeriesMap.has(book.bookId))) {
+        if (keptBookIds.every(bookId => bookToSeriesMap.has(bookId))) {
             return true;
         }
         return confirm('📚 同じシリーズの本が 1 冊だけなので、シリーズとしてまとめて表示されません。このまま保存しますか？');
