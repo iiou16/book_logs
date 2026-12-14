@@ -17,7 +17,18 @@ module.exports = defineConfig({
         trace: 'retain-on-failure'
     },
     projects: [
-        { name: 'chromium', use: { ...devices['Desktop Chrome'] } }
+        {
+            name: 'chromium',
+            use: {
+                ...devices['Desktop Chrome'],
+                launchOptions: {
+                    // GPU を Linux 側に渡す WSL などでは、Chromium が GPU で描こうとして描画のコマが進まなくなり、
+                    // Playwright のクリック前の安定確認が待ち続けて時間切れになる。
+                    // テストは操作と保存された状態を確かめるもので見た目は比べないため、どの環境でも GPU を使わない
+                    args: ['--use-gl=disabled']
+                }
+            }
+        }
     ],
     webServer: {
         command: `python3 -m http.server ${E2E_SERVER_PORT} --bind 127.0.0.1`,

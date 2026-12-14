@@ -17,12 +17,6 @@ const FIXTURE_FILES = {
 const FIXTURE_BOOK_COUNT = 11;
 
 /**
- * 本棚の初期化を確かめる間隔（ミリ秒）。既定の requestAnimationFrame ごとの確認は、
- * 描画が止まりがちなヘッドレスの環境で待ち続けるため、一定の間隔で確かめる。
- */
-const BOOKSHELF_READY_POLLING_MS = 100;
-
-/**
  * data/ 以下の読み込みをテスト用のファイルに差し替える。用意していないファイルは 404 にする。
  * @param {import('@playwright/test').Page} page
  */
@@ -46,8 +40,7 @@ async function serveFixtureData(page) {
 async function waitForBookshelf(page) {
     await page.waitForFunction(
         count => window.bookshelf?.seriesEditor !== undefined && window.bookshelf.books.length === count,
-        FIXTURE_BOOK_COUNT,
-        { polling: BOOKSHELF_READY_POLLING_MS }
+        FIXTURE_BOOK_COUNT
     );
 }
 
