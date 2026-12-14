@@ -1864,13 +1864,6 @@ body {
     white-space: nowrap;
 }
 
-/* シリーズ進捗表示 */
-.series-progress {
-    font-size: 0.85rem;
-    color: #666;
-    margin-top: 4px;
-}
-
 /* シリーズモーダル */
 .series-modal-overlay {
     position: fixed;
@@ -1922,14 +1915,6 @@ body {
 .series-modal-author {
     color: #666;
     margin-top: 0.25rem;
-}
-
-.series-modal-progress {
-    background: #f0f0f0;
-    padding: 0.5rem 1rem;
-    border-radius: 20px;
-    font-size: 0.9rem;
-    color: #666;
 }
 
 .series-modal-close {

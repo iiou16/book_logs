@@ -11,13 +11,6 @@
  * @property {number} totalVolumes - 総巻数
  */
 
-/**
- * @typedef {Object} SeriesProgress
- * @property {number} total - 総巻数
- * @property {number} read - 読了巻数
- * @property {number} unread - 未読巻数
- */
-
 class SeriesManager {
     constructor() {
         // キャッシュ
@@ -287,33 +280,6 @@ class SeriesManager {
             // スペース・記号を除去（ID比較用）
             .replace(/[\s\-:;·・、。,.!?'"()[\]<>]/g, '')
             .trim();
-    }
-
-    /**
-     * シリーズの読書進捗を取得
-     * @param {SeriesInfo} series - シリーズ情報
-     * @returns {SeriesProgress}
-     */
-    getSeriesProgress(series) {
-        if (!series || !series.volumes) {
-            return { total: 0, read: 0, unread: 0 };
-        }
-
-        const total = series.volumes.length;
-        let read = 0;
-
-        series.volumes.forEach(({ book }) => {
-            // readStatusが 'read' または 'Read' の場合を読了とみなす
-            if (book.readStatus && book.readStatus.toLowerCase() === 'read') {
-                read++;
-            }
-        });
-
-        return {
-            total,
-            read,
-            unread: total - read
-        };
     }
 
     /**
