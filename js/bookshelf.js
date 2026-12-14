@@ -897,7 +897,11 @@ class VirtualBookshelf {
     }
 
     /**
-     * シリーズ表示要素を生成
+     * シリーズ表示要素を生成する。
+     *
+     * 表紙を押すとシリーズ詳細を開く。どの巻を読むかは詳細画面で選ぶので、
+     * カードには特定の巻へ飛ぶリンクを置かない。
+     *
      * @param {SeriesInfo} series - シリーズ情報
      * @param {string} displayType - 表示タイプ（covers/list）
      * @returns {HTMLElement}
@@ -909,61 +913,30 @@ class VirtualBookshelf {
 
         const representativeBook = series.representativeBook;
         const totalVolumes = series.filteredVolumes ? series.filteredVolumes.length : series.totalVolumes;
-        const progress = this.seriesManager.getSeriesProgress(series);
-        const linkTargets = this.getBookLinkTargets(representativeBook);
+        const isCoverView = displayType === 'cover' || displayType === 'covers';
+        const placeholderHtml = isCoverView
+            ? `<div class="book-cover-placeholder">${this.escapeHtml(series.seriesName)}</div>`
+            : '<div class="book-cover-placeholder">📚</div>';
 
-        if (displayType === 'cover' || displayType === 'covers') {
-            seriesElement.innerHTML = `
-                <div class="book-cover-container series-cover-container">
-                    <div class="series-badge">全${totalVolumes}巻</div>
-                    <a href="${linkTargets.coverUrl}" target="_blank" rel="noopener noreferrer" class="book-cover-link">
-                        ${representativeBook.productImage ?
-                            `<img class="book-cover lazy" data-src="${this.escapeHtml(this.bookManager.getProductImageUrl(representativeBook))}" alt="${this.escapeHtml(series.seriesName)}">` :
-                            `<div class="book-cover-placeholder">${this.escapeHtml(series.seriesName)}</div>`
-                        }
-                    </a>
-                </div>
-                <div class="book-info">
-                    <div class="book-title">${this.escapeHtml(series.seriesName)}</div>
-                    <div class="book-author">${this.escapeHtml(series.authors)}</div>
-                    <div class="book-links">
-                        ${this.renderPrimaryLinkHtml(linkTargets)}
-                        <a href="#" class="book-link series-detail-link" data-series-id="${series.seriesId}">シリーズ詳細</a>
-                    </div>
-                </div>
-            `;
-        } else {
-            // リスト表示
-            seriesElement.innerHTML = `
-                <div class="book-cover-container series-cover-container">
-                    <div class="series-badge">全${totalVolumes}巻</div>
-                    <a href="${linkTargets.coverUrl}" target="_blank" rel="noopener noreferrer" class="book-cover-link">
-                        ${representativeBook.productImage ?
-                            `<img class="book-cover lazy" data-src="${this.escapeHtml(this.bookManager.getProductImageUrl(representativeBook))}" alt="${this.escapeHtml(series.seriesName)}">` :
-                            '<div class="book-cover-placeholder">📚</div>'
-                        }
-                    </a>
-                </div>
-                <div class="book-info">
-                    <div class="book-title">${this.escapeHtml(series.seriesName)}</div>
-                    <div class="book-author">${this.escapeHtml(series.authors)}</div>
-                    <div class="book-links">
-                        ${this.renderPrimaryLinkHtml(linkTargets)}
-                        <a href="#" class="book-link series-detail-link" data-series-id="${series.seriesId}">シリーズ詳細</a>
-                    </div>
-                </div>
-            `;
-        }
+        seriesElement.innerHTML = `
+            <div class="book-cover-container series-cover-container">
+                <div class="series-badge">全${totalVolumes}巻</div>
+                <a href="#" class="book-cover-link series-cover-link" title="シリーズ詳細を開く">
+                    ${representativeBook.productImage ?
+                        `<img class="book-cover lazy" data-src="${this.escapeHtml(this.bookManager.getProductImageUrl(representativeBook))}" alt="${this.escapeHtml(series.seriesName)}">` :
+                        placeholderHtml
+                    }
+                </a>
+            </div>
+            <div class="book-info">
+                <div class="book-title">${this.escapeHtml(series.seriesName)}</div>
+                <div class="book-author">${this.escapeHtml(series.authors)}</div>
+            </div>
+        `;
 
-        // シリーズ詳細リンクのクリックイベント
-        seriesElement.addEventListener('click', (e) => {
-            if (e.target.classList.contains('series-detail-link') || e.target.closest('.series-detail-link')) {
-                e.preventDefault();
-                e.stopPropagation();
-                this.showSeriesDetail(series.seriesId);
-                return;
-            }
-            // 表紙やAmazonリンクはそのまま遷移させる
+        seriesElement.querySelector('.series-cover-link').addEventListener('click', (e) => {
+            e.preventDefault();
+            this.showSeriesDetail(series.seriesId);
         });
 
         return seriesElement;

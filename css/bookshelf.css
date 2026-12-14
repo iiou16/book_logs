@@ -1871,11 +1871,6 @@ body {
     margin-top: 4px;
 }
 
-/* シリーズ詳細リンク */
-.series-detail-link {
-    cursor: pointer;
-}
-
 /* シリーズモーダル */
 .series-modal-overlay {
     position: fixed;
