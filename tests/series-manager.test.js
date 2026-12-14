@@ -174,7 +174,15 @@ describe('assertValidSeriesOverrides: 読み込んだ手動の設定全体の検
         });
     }
 
-    for (const [label, invalidOverrides] of [['null', null], ['配列', []], ['文字列', '冒険譚']]) {
+    test('シリーズに入れる設定に余分なキーがあれば InvalidSeriesOverrideError を投げる', () => {
+        assert.throws(
+            () => seriesManager.assertValidSeriesOverrides({ b1: { seriesName: '冒険譚', volumeNumber: 1, note: '' } }),
+            InvalidSeriesOverrideError
+        );
+    });
+
+    const nonObjectOverrides = [['null', null], ['配列', []], ['文字列', '冒険譚']];
+    for (const [label, invalidOverrides] of nonObjectOverrides) {
         test(`設定全体がオブジェクトでなければ InvalidSeriesOverrideError を投げる（${label}）`, () => {
             assert.throws(() => seriesManager.assertValidSeriesOverrides(invalidOverrides), InvalidSeriesOverrideError);
         });
@@ -206,7 +214,7 @@ describe('planSeriesAssignment: 「シリーズにまとめる」画面の選択
             removedBookIds: ['b2']
         });
 
-        assert.deepEqual({ ...changes }, {
+        assert.deepEqual(changes, {
             b1: { seriesName: '冒険譚', volumeNumber: 1 },
             b3: { seriesName: '冒険譚', volumeNumber: 9 },
             b2: { excluded: true }
@@ -220,7 +228,7 @@ describe('planSeriesAssignment: 「シリーズにまとめる」画面の選択
             removedBookIds: ['b1']
         });
 
-        assert.deepEqual({ ...changes }, { b1: { excluded: true } });
+        assert.deepEqual(changes, { b1: { excluded: true } });
     });
 
     test('作った設定は、そのまま保存できる正しい形になっている', () => {
@@ -245,6 +253,17 @@ describe('planSeriesAssignment: 「シリーズにまとめる」画面の選択
             );
         });
     }
+
+    test('入れる本と外す本に同じ本があれば、黙って上書きせずにエラーを投げる', () => {
+        assert.throws(
+            () => seriesManager.planSeriesAssignment({
+                seriesName: '冒険譚',
+                checkedVolumes: [{ bookId: 'b1', title: '冒険譚 1', volumeInput: '1' }],
+                removedBookIds: ['b1']
+            }),
+            error => !(error instanceof InvalidSeriesOverrideError) && error.message.includes('b1')
+        );
+    });
 
     test('巻数が 0 以上の整数でない本があれば、そのタイトルをすべて含めて InvalidSeriesOverrideError を投げる', () => {
         const checkedVolumes = [
