@@ -43,8 +43,12 @@ temp/
 backup/
 *.backup
 
-# Node modules (if used in future)
+# Node modules
 node_modules/
+
+# Playwright の E2E テストの結果
+test-results/
+playwright-report/
 
 .serena/
 
