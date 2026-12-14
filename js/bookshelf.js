@@ -14,7 +14,7 @@ function debugError(...args) {
     }
 }
 
-// 本のカードに出すメモの最大文字数。リスト表示は横幅に余裕があるので長めに出す
+// 本のカードに出すメモの最大文字数（表示モード別）
 const COVER_VIEW_MEMO_MAX_LENGTH = 300;
 const LIST_VIEW_MEMO_MAX_LENGTH = 400;
 
@@ -819,8 +819,12 @@ class VirtualBookshelf {
      * 本のカード要素を生成する。
      *
      * TOP ページの本棚とシリーズ詳細で、本の見た目と押したときの動きを揃えるために共用する。
-     * 表紙は Kindle の本なら Kindle for Web、それ以外はストアのページを別タブで開く。
+     * 表紙は Kindle の本なら Kindle for Web、それ以外はストアのページを別タブで開く
+     * （ストアの URL を作れない本はリンク先が '#' になる）。
      * ドラッグでの並べ替えは付けない（TOP ページだけの機能なので createBookElement で付ける）。
+     *
+     * 前提: 表紙画像は遅延読み込み（class="lazy"）なので、#bookshelf の外に置く場合は
+     * DOM に入れたあとで window.lazyLoader.observe() を呼ぶこと。
      *
      * @param {Object} book - 書籍オブジェクト
      * @param {string} displayType - 'covers'（または 'cover'）なら表紙表示、それ以外はリスト表示
@@ -1446,7 +1450,7 @@ class VirtualBookshelf {
         };
         document.addEventListener('keydown', escHandler);
 
-        // 巻のカードを作る途中で例外が出ても閉じられるよう、操作のイベントを付け終えてから描く
+        // 巻のカード生成は例外を投げうるので、閉じる操作（×・オーバーレイ・ESC）を先に有効にしてから描く
         this.renderSeriesVolumes(overlay, series, this.currentView);
     }
 
@@ -1457,7 +1461,7 @@ class VirtualBookshelf {
      * （両方のモーダルが重なると、本の詳細で変えた評価やメモが裏のカードに反映されないため）。
      *
      * @param {HTMLElement} overlay - showSeriesDetail が作ったモーダルのオーバーレイ
-     * @param {SeriesInfo} series - 表示するシリーズ。全巻（series.volumes）を巻数順に並べる
+     * @param {SeriesInfo} series - 表示するシリーズ。全巻（series.volumes）をその並び順のまま描く
      * @param {string} view - 'covers' なら表紙表示、'list' ならリスト表示
      */
     renderSeriesVolumes(overlay, series, view) {
