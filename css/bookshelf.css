@@ -1864,13 +1864,6 @@ body {
     white-space: nowrap;
 }
 
-/* シリーズ進捗表示 */
-.series-progress {
-    font-size: 0.85rem;
-    color: #666;
-    margin-top: 4px;
-}
-
 /* シリーズモーダル */
 .series-modal-overlay {
     position: fixed;
@@ -1924,14 +1917,6 @@ body {
     margin-top: 0.25rem;
 }
 
-.series-modal-progress {
-    background: #f0f0f0;
-    padding: 0.5rem 1rem;
-    border-radius: 20px;
-    font-size: 0.9rem;
-    color: #666;
-}
-
 .series-modal-close {
     background: none;
     border: none;
@@ -1951,6 +1936,32 @@ body {
     padding: 1rem 1.5rem;
     background: #f8f9fa;
     border-bottom: 1px solid #eee;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+/* モーダル本体に余白があるので、本棚グリッドの下余白は付けない */
+.series-volumes-list.bookshelf {
+    margin-bottom: 0;
+}
+
+/* シリーズモーダルの表示モード切り替え（明るい背景なので TOP ページとは別の配色にする） */
+.series-view-toggle {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.series-view-toggle .btn {
+    background: white;
+    color: #333;
+    border: 1px solid #ddd;
+}
+
+.series-view-toggle .btn.active {
+    background-color: var(--accent-color);
+    border-color: var(--accent-color);
+    color: white;
 }
 
 .series-bookshelf-add {
@@ -1978,87 +1989,6 @@ body {
     padding: 1.5rem;
     overflow-y: auto;
     flex: 1;
-}
-
-/* シリーズ巻リスト */
-.series-volumes-list {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-}
-
-.series-volume-item {
-    display: flex;
-    gap: 1rem;
-    padding: 1rem;
-    background: #f8f9fa;
-    border-radius: 8px;
-    cursor: pointer;
-    transition: background 0.2s, transform 0.2s;
-}
-
-.series-volume-item:hover {
-    background: #e9ecef;
-    transform: translateX(4px);
-}
-
-.series-volume-cover {
-    width: 60px;
-    height: 90px;
-    object-fit: cover;
-    border-radius: 4px;
-    flex-shrink: 0;
-}
-
-.series-volume-cover-placeholder {
-    width: 60px;
-    height: 90px;
-    background: #ddd;
-    border-radius: 4px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 1.5rem;
-    flex-shrink: 0;
-}
-
-.series-volume-info {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-}
-
-.series-volume-number {
-    font-weight: bold;
-    color: var(--secondary-color);
-    font-size: 0.85rem;
-}
-
-.series-volume-title {
-    font-size: 1rem;
-    margin: 0.25rem 0;
-    color: #333;
-}
-
-.series-volume-status {
-    font-size: 0.8rem;
-    color: #666;
-}
-
-.series-volume-status.read {
-    color: #27ae60;
-}
-
-.series-volume-icons {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-    margin-left: auto;
-}
-
-.series-volume-icon {
-    font-size: 1rem;
 }
 
 /* リスト表示でのシリーズ */
