@@ -1,4 +1,4 @@
-# 📚 Virtual Bookshelf Template
+# 📖 book_log Template
 
 あなたの個人読書ライブラリを美しく展示するWebアプリケーションテンプレートです。
 
@@ -143,6 +143,7 @@ virtual-bookshelf/
 │   └── bookshelf.css      # スタイルシート
 ├── js/
 │   ├── bookshelf.js       # メイン機能
+│   ├── storage-keys.js    # ブラウザ（localStorage）に保存するときのキー名と、旧いキー名からの引き継ぎ
 │   ├── book-manager.js    # 蔵書CRUD管理（Amazon/Google Books対応）
 │   ├── highlights.js      # ハイライト表示
 │   ├── series-manager.js  # 漫画シリーズ検出・グループ化
@@ -238,6 +239,18 @@ develop と main に向けた PR では、GitHub Actions（`.github/workflows/te
 E2E テストが失敗したときは、実行結果のページから、原因を調べるためのトレース（`playwright-test-results`、7 日間保持）をダウンロードできます。
 
 ## 💾 データフォーマット
+
+### ブラウザに保存されるデータ
+
+画面で変えた内容は、ブラウザの localStorage に次のキーで保存されます。
+
+| キー | 内容 |
+| --- | --- |
+| `bookLog_library` | 蔵書 |
+| `bookLog_userData` | 本棚・メモ・星評価・並び順・手動のシリーズ設定・表示設定 |
+
+アプリ名が Virtual Bookshelf だったころのキー（`virtualBookshelf_library`、`virtualBookshelf_userData`）で保存されたデータは、初めて開いたときに新しいキーへ自動で引き継ぎ、旧いキーは消します。
+旧いキーと新しいキーの両方にデータがある場合は、どちらかのデータを失わないように引き継ぎを止め、画面にエラーを出します。どちらを残すか決めて、もう片方をブラウザの開発者ツール（Application → Local Storage）で消してから開き直してください。
 
 ### 蔵書データ (data/library.json)
 
@@ -473,7 +486,7 @@ git push origin main
 
 ### 機能の追加
 
-- 新機能は適切なクラス（VirtualBookshelf/BookManager等）に追加
+- 新機能は適切なクラス（BookLogApp/BookManager等）に追加
 - スタイリングは`css/bookshelf.css`に追加
 
 ### Amazon Associatesの設定
