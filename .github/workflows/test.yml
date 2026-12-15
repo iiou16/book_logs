@@ -1,5 +1,6 @@
 # develop と main に向けた PR ごとに、ユニットテストと E2E テストを流す。
-# ジョブ名（unit-test / e2e-test）は保護ルールでマージの条件に指定しているので、変えるときは保護ルールも合わせて変える
+# ジョブ名（unit-test / e2e-test）は、develop・main の保護ルール（ruleset）の必須チェックがこの名前で参照している。
+# 変えるときは保護ルールも合わせて変える
 name: test
 
 on:
@@ -41,7 +42,8 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium-headless-shell
       - run: npm run test:e2e
-      # 失敗したテストのトレース（playwright.config.js の retain-on-failure）を、原因を調べられるように残す
+      # 失敗したテストのトレース（playwright.config.js の trace: retain-on-failure で、既定の出力先 test-results/ に
+      # 保存される）を、原因を調べられるように残す
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

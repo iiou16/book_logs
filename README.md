@@ -233,7 +233,9 @@ npm run test:e2e
 E2E テストは `data/` の蔵書を読まず、`tests/e2e/fixtures/` のテスト用データを使います。
 
 develop と main に向けた PR では、GitHub Actions（`.github/workflows/test.yml`）がユニットテストと E2E テストを自動で流します。
-どちらかが失敗している PR はマージできません。E2E テストが失敗したときは、実行結果のページから原因を調べるためのトレース（`playwright-test-results`）をダウンロードできます。
+どちらのジョブ（`unit-test`、`e2e-test`）も保護ルールの必須チェックにしているので、どちらかが失敗している PR はマージできません。
+
+E2E テストが失敗したときは、実行結果のページから、原因を調べるためのトレース（`playwright-test-results`、7 日間保持）をダウンロードできます。
 
 ## 💾 データフォーマット
 
