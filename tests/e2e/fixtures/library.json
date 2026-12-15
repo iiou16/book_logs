@@ -1,0 +1,144 @@
+{
+  "exportDate": "2026-12-14T00:00:00Z",
+  "books": {
+    "B000000001": {
+      "title": "冒険譚 1",
+      "authors": "著者A",
+      "acquiredTime": 1700000000000,
+      "readStatus": "READ",
+      "productImage": "",
+      "source": "manual_add",
+      "addedDate": 1700000000000,
+      "memo": "",
+      "rating": 0
+    },
+    "B000000002": {
+      "title": "冒険譚 2",
+      "authors": "著者A",
+      "acquiredTime": 1700000000000,
+      "readStatus": "READ",
+      "productImage": "",
+      "source": "manual_add",
+      "addedDate": 1700000000000,
+      "memo": "",
+      "rating": 0
+    },
+    "B000000003": {
+      "title": "冒険譚 完結編",
+      "authors": "著者A",
+      "acquiredTime": 1700000000000,
+      "readStatus": "READ",
+      "productImage": "",
+      "source": "manual_add",
+      "addedDate": 1700000000000,
+      "memo": "",
+      "rating": 0
+    },
+    "B000000004": {
+      "title": "春の章",
+      "authors": "著者A",
+      "acquiredTime": 1700000000000,
+      "readStatus": "READ",
+      "productImage": "",
+      "source": "manual_add",
+      "addedDate": 1700000000000,
+      "memo": "",
+      "rating": 0
+    },
+    "B000000005": {
+      "title": "夏の章",
+      "authors": "著者A",
+      "acquiredTime": 1700000000000,
+      "readStatus": "READ",
+      "productImage": "",
+      "source": "manual_add",
+      "addedDate": 1700000000000,
+      "memo": "",
+      "rating": 0
+    },
+    "B000000006": {
+      "title": "単発の本",
+      "authors": "著者A",
+      "acquiredTime": 1700000000000,
+      "readStatus": "READ",
+      "productImage": "",
+      "source": "manual_add",
+      "addedDate": 1700000000000,
+      "memo": "",
+      "rating": 0
+    },
+    "B000000007": {
+      "title": "星の物語",
+      "authors": "著者B",
+      "acquiredTime": 1700000000000,
+      "readStatus": "READ",
+      "productImage": "",
+      "source": "manual_add",
+      "addedDate": 1700000000000,
+      "memo": "",
+      "rating": 0
+    },
+    "B000000008": {
+      "title": "月の物語",
+      "authors": "著者B",
+      "acquiredTime": 1700000000000,
+      "readStatus": "READ",
+      "productImage": "",
+      "source": "manual_add",
+      "addedDate": 1700000000000,
+      "memo": "",
+      "rating": 0
+    },
+    "B000000011": {
+      "title": "星座の本 1",
+      "authors": "著者C",
+      "acquiredTime": 1700000000000,
+      "readStatus": "READ",
+      "productImage": "",
+      "source": "manual_add",
+      "addedDate": 1700000000000,
+      "memo": "",
+      "rating": 0
+    },
+    "B000000012": {
+      "title": "星座の本 2",
+      "authors": "著者C",
+      "acquiredTime": 1700000000000,
+      "readStatus": "READ",
+      "productImage": "",
+      "source": "manual_add",
+      "addedDate": 1700000000000,
+      "memo": "",
+      "rating": 0
+    },
+    "B000000013": {
+      "title": "星座の本 3",
+      "authors": "著者C",
+      "acquiredTime": 1700000000000,
+      "readStatus": "READ",
+      "productImage": "",
+      "source": "manual_add",
+      "addedDate": 1700000000000,
+      "memo": "",
+      "rating": 0
+    }
+  },
+  "bookshelves": [],
+  "settings": {},
+  "bookOrder": {},
+  "seriesOverrides": {
+    "B000000004": {
+      "seriesName": "四季物語",
+      "volumeNumber": 1
+    },
+    "B000000005": {
+      "seriesName": "四季物語",
+      "volumeNumber": 2
+    }
+  },
+  "stats": {
+    "totalBooks": 11,
+    "notesCount": 0
+  },
+  "version": "2.0"
+}

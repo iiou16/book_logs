@@ -82,6 +82,7 @@ class VirtualBookshelf {
         if (savedUserData) {
             // Use localStorage data as primary source
             this.userData = JSON.parse(savedUserData);
+            this.userData.seriesOverrides = this.readSeriesOverrides(this.userData);
         } else {
             // Fallback to file if localStorage is empty
             try {
@@ -104,6 +105,7 @@ class VirtualBookshelf {
                         notes: {},
                         settings: libraryData.settings || this.getDefaultSettings(),
                         bookOrder: libraryData.bookOrder || {},
+                        seriesOverrides: this.readSeriesOverrides(libraryData),
                         stats: libraryData.stats || { totalBooks: 0, notesCount: 0 },
                         version: libraryData.version || '2.0'
                     };
@@ -156,6 +158,7 @@ class VirtualBookshelf {
 
         this.seriesManager = new SeriesManager();
         this.reloadBooksAndSeries();
+        this.seriesEditor = new SeriesEditor(this);
 
         // Load series grouping setting
         this.enableSeriesGrouping = this.userData.settings.enableSeriesGrouping || false;
@@ -177,6 +180,19 @@ class VirtualBookshelf {
     }
 
     /**
+     * 読み込んだデータ（localStorage の userData・library.json）から手動のシリーズ設定を取り出す。
+     *
+     * キーが無いデータは、手動のシリーズ設定が無いものとして空の設定を返す。
+     * キーがあれば値をそのまま返し、null などの不正な値は SeriesManager の検証で落とす。
+     *
+     * @param {Object} data - 読み込んだデータ
+     * @returns {*} bookId をキーにした手動のシリーズ設定。正しい形かはまだ確かめていない
+     */
+    readSeriesOverrides(data) {
+        return Object.hasOwn(data, 'seriesOverrides') ? data.seriesOverrides : {};
+    }
+
+    /**
      * BookManager が持つ最新の蔵書を読み込み、シリーズの判定をやり直す。
      *
      * 本を取り込み・追加・削除・編集・全消去したあとに呼ぶ。
@@ -186,7 +202,9 @@ class VirtualBookshelf {
     reloadBooksAndSeries() {
         this.books = this.bookManager.getAllBooks();
         this.seriesManager.clearCache();
-        const { seriesGroups, bookToSeriesMap } = this.seriesManager.detectAndGroupSeries(this.books);
+        const { seriesGroups, bookToSeriesMap } = this.seriesManager.detectAndGroupSeries(
+            this.books, this.userData.seriesOverrides
+        );
         this.seriesGroups = seriesGroups;
         this.bookToSeriesMap = bookToSeriesMap;
     }
@@ -217,6 +235,10 @@ class VirtualBookshelf {
                 this.setSeriesGroupingEnabled(e.target.checked);
             });
         }
+
+        document.getElementById('open-series-editor').addEventListener('click', () => {
+            this.seriesEditor.open(null);
+        });
 
         // Sort
         document.getElementById('sort-order').addEventListener('change', (e) => {
@@ -1379,6 +1401,9 @@ class VirtualBookshelf {
                         <button class="btn" data-view="covers">表紙表示</button>
                         <button class="btn" data-view="list">リスト表示</button>
                     </div>
+                    <div>
+                        <button class="btn series-edit-button">✏️ シリーズを編集（巻の追加・除外）</button>
+                    </div>
                     <div class="series-bookshelf-add">
                         <select id="series-bookshelf-select" class="form-select">
                             <option value="">本棚を選択...</option>
@@ -1431,6 +1456,12 @@ class VirtualBookshelf {
                 this.addSeriesToBookshelf(seriesId);
             });
         }
+
+        // 編集画面で巻を足したり外したりすると、このシリーズ詳細の内容は古くなるため、閉じてから開く
+        overlay.querySelector('.series-edit-button').addEventListener('click', () => {
+            this.closeSeriesModal();
+            this.seriesEditor.open(series.seriesId);
+        });
 
         // シリーズ全巻を本棚から削除
         const removeSeriesBtn = overlay.querySelector('#remove-series-from-bookshelf');
@@ -1603,6 +1634,7 @@ class VirtualBookshelf {
             notes: {},
             settings: this.getDefaultSettings(),
             bookOrder: {},
+            seriesOverrides: {},
             stats: { totalBooks: 0, notesCount: 0 },
             version: '2.0'
         };
@@ -2081,6 +2113,7 @@ class VirtualBookshelf {
             if (this.userData.notes[asin]) {
                 delete this.userData.notes[asin];
             }
+            delete this.userData.seriesOverrides[asin];
             
             // 全ての本棚から削除
             if (this.userData.bookshelves) {
@@ -2375,6 +2408,11 @@ class VirtualBookshelf {
         if (this.userData.notes[oldAsin]) {
             this.userData.notes[newAsin] = this.userData.notes[oldAsin];
             delete this.userData.notes[oldAsin];
+        }
+
+        if (Object.hasOwn(this.userData.seriesOverrides, oldAsin)) {
+            this.userData.seriesOverrides[newAsin] = this.userData.seriesOverrides[oldAsin];
+            delete this.userData.seriesOverrides[oldAsin];
         }
 
         // 非表示設定を移行
@@ -2916,6 +2954,7 @@ class VirtualBookshelf {
                 return settingsWithoutAffiliateId;
             })(),
             bookOrder: this.userData.bookOrder || {},
+            seriesOverrides: this.userData.seriesOverrides,
             stats: {
                 totalBooks: 0,
                 notesCount: Object.keys(this.userData.notes || {}).length
@@ -3075,6 +3114,10 @@ class VirtualBookshelf {
             const libraryData = JSON.parse(text);
             console.log('📥 library.json を読み込みました:', libraryData);
 
+            // 不正な設定を localStorage に保存すると、以後の起動がすべて失敗するため、保存より前に確かめる
+            const seriesOverrides = this.readSeriesOverrides(libraryData);
+            this.seriesManager.assertValidSeriesOverrides(seriesOverrides);
+
             // BookManager のデータを更新
             if (libraryData.books) {
                 this.bookManager.library = {
@@ -3110,6 +3153,7 @@ class VirtualBookshelf {
                 notes: {},
                 settings: { ...this.userData.settings, ...(libraryData.settings || {}) },
                 bookOrder: libraryData.bookOrder || {},
+                seriesOverrides,
                 stats: libraryData.stats || { totalBooks: 0, notesCount: 0 },
                 version: libraryData.version || '2.0'
             };
@@ -3182,7 +3226,9 @@ class VirtualBookshelf {
                 
                 // 並び順データを完全クリア
                 this.userData.bookOrder = {};
-                
+
+                this.userData.seriesOverrides = {};
+
                 // 統計データもリセット
                 this.userData.stats = {
                     totalBooks: 0,
