@@ -21,7 +21,7 @@ async function describeSeries(page) {
  */
 async function readStoredSeriesOverrides(page) {
     return page.evaluate(() =>
-        JSON.parse(localStorage.getItem('virtualBookshelf_userData')).seriesOverrides);
+        JSON.parse(localStorage.getItem(window.STORAGE_KEYS.userData)).seriesOverrides);
 }
 
 /**

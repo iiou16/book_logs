@@ -23,7 +23,7 @@ class BookManager {
      */
     async initialize() {
         // まずLocalStorageから確認
-        const savedLibrary = localStorage.getItem('virtualBookshelf_library');
+        const savedLibrary = localStorage.getItem(STORAGE_KEYS.library);
         if (savedLibrary) {
             try {
                 const parsedLibrary = JSON.parse(savedLibrary);
@@ -666,7 +666,7 @@ class BookManager {
      */
     async saveLibrary() {
         // LocalStorage に保存
-        localStorage.setItem('virtualBookshelf_library', JSON.stringify(this.library));
+        localStorage.setItem(STORAGE_KEYS.library, JSON.stringify(this.library));
 
         // ダウンロード可能な形でエクスポート
         return this.library;

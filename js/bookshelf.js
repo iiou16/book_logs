@@ -41,6 +41,8 @@ class VirtualBookshelf {
 
     async init() {
         try {
+            // BookManager と loadData がそれぞれ localStorage を読むため、どちらよりも前に移す
+            migrateLegacyStorageKeys(localStorage);
             await this.loadData();
             this.setupEventListeners();
             this.updateBookshelfSelector();
@@ -56,7 +58,8 @@ class VirtualBookshelf {
             this.hideLoading();
         } catch (error) {
             console.error('初期化エラー:', error);
-            this.showError('データの読み込みに失敗しました。');
+            // キーの衝突は利用者が自分で直すしかないため、直し方を含むメッセージをそのまま見せる
+            this.showError(error instanceof StorageKeyConflictError ? error.message : 'データの読み込みに失敗しました。');
             this.hideLoading();
         }
     }
@@ -77,7 +80,7 @@ class VirtualBookshelf {
         }
         
         // Check localStorage first for user data
-        const savedUserData = localStorage.getItem('virtualBookshelf_userData');
+        const savedUserData = localStorage.getItem(STORAGE_KEYS.userData);
         
         if (savedUserData) {
             // Use localStorage data as primary source
@@ -1653,7 +1656,7 @@ class VirtualBookshelf {
     }
 
     saveUserData() {
-        localStorage.setItem('virtualBookshelf_userData', JSON.stringify(this.userData));
+        localStorage.setItem(STORAGE_KEYS.userData, JSON.stringify(this.userData));
     }
 
     // exportUserData function removed - replaced with exportUnifiedData
