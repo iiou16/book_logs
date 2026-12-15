@@ -168,6 +168,7 @@ virtual-bookshelf/
 ├── tests/                  # ユニットテスト（node --test）と E2E テスト（tests/e2e/、Playwright）
 ├── package.json           # テスト実行用のスクリプトと E2E テスト用の依存パッケージ
 ├── playwright.config.js   # E2E テストの設定
+├── .github/workflows/      # PR ごとにテストを流す CI（GitHub Actions）
 ├── .env.example           # ローカル設定の見本（コピーして .env を作る）
 └── .gitignore             # Git除外設定
 ```
@@ -230,6 +231,9 @@ npm run test:e2e
 ```
 
 E2E テストは `data/` の蔵書を読まず、`tests/e2e/fixtures/` のテスト用データを使います。
+
+develop と main に向けた PR では、GitHub Actions（`.github/workflows/test.yml`）がユニットテストと E2E テストを自動で流します。
+どちらかが失敗している PR はマージできません。E2E テストが失敗したときは、実行結果のページから原因を調べるためのトレース（`playwright-test-results`）をダウンロードできます。
 
 ## 💾 データフォーマット
 
