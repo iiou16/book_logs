@@ -1,6 +1,7 @@
 /**
  * StaticBookshelfGenerator - 静的本棚ページ生成機能
- * 公開本棚を、GitHub Pages などにそのまま置ける静的HTMLファイルとして書き出す
+ * 公開本棚を静的HTMLファイルとして書き出す。出力はアプリの CSS を相対パスで読むため、
+ * アプリと同じ場所の static/ に置いて GitHub Pages などで配信する
  */
 class StaticBookshelfGenerator {
     constructor(bookManager, userData) {
@@ -119,7 +120,6 @@ class StaticBookshelfGenerator {
             '{{BOOKSHELF_COVER_IMAGE}}': coverImage,
             '{{TOTAL_BOOKS}}': books.length,
             '{{CREATED_DATE}}': this.formatDate(bookshelf.createdDate || now),
-
             '{{BOOKS_HTML}}': booksHtml
         };
 
