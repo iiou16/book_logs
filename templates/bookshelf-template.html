@@ -6,19 +6,13 @@
     <title>{{BOOKSHELF_NAME}} - Virtual Bookshelf</title>
     <meta name="description" content="{{BOOKSHELF_DESCRIPTION}}">
 
-    <!-- Open Graph for SNS sharing -->
+    <!-- URL を貼り付けたときにタイトル・説明・画像のプレビューを出すための Open Graph -->
     <meta property="og:title" content="{{BOOKSHELF_NAME}} - Virtual Bookshelf">
     <meta property="og:description" content="{{BOOKSHELF_DESCRIPTION}}">
     <meta property="og:type" content="website">
     <meta property="og:url" content="{{BOOKSHELF_URL}}">
     <meta property="og:image" content="{{BOOKSHELF_COVER_IMAGE}}">
     <meta property="og:site_name" content="Virtual Bookshelf">
-
-    <!-- Twitter Card -->
-    <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="{{BOOKSHELF_NAME}} - Virtual Bookshelf">
-    <meta name="twitter:description" content="{{BOOKSHELF_DESCRIPTION}}">
-    <meta name="twitter:image" content="{{BOOKSHELF_COVER_IMAGE}}">
 
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
     <link rel="stylesheet" href="../css/bookshelf.css">
@@ -136,37 +130,6 @@
             background: #f8f9fa;
             border-radius: 10px;
         }
-
-        .share-buttons {
-            display: flex;
-            justify-content: center;
-            gap: 1rem;
-            margin-top: 1rem;
-            flex-wrap: wrap;
-        }
-
-        .share-btn {
-            padding: 0.5rem 1rem;
-            border: none;
-            border-radius: 5px;
-            color: white;
-            text-decoration: none;
-            font-size: 0.9rem;
-            font-weight: 500;
-            transition: opacity 0.2s;
-        }
-
-        .share-btn:hover {
-            opacity: 0.8;
-        }
-
-        .share-twitter { background: #1da1f2; }
-        .share-facebook { background: #4267B2; }
-        .share-line { background: #00B900; }
-        .share-copy {
-            background: #343a40;
-            color: white;
-        }
     </style>
 </head>
 <body>
@@ -186,34 +149,10 @@
         </main>
 
         <footer class="footer-info">
-            <h3>📤 この本棚をシェア</h3>
-            <div class="share-buttons">
-                <a href="https://twitter.com/intent/tweet?text={{ENCODED_BOOKSHELF_NAME}}%20%23vbshelf%20{{ENCODED_URL}}"
-                   target="_blank" class="share-btn share-twitter">🐦 Twitter</a>
-                <button onclick="copyToClipboard('{{BOOKSHELF_NAME}} #vbshelf {{BOOKSHELF_URL}}')" class="share-btn share-copy">📋 テキストコピー</button>
-            </div>
-
-            <p style="margin-top: 2rem; color: #666;">
+            <p style="color: #666;">
                 Powered by <a href="../index.html" style="color: #667eea;">Virtual Bookshelf</a>
             </p>
         </footer>
     </div>
-
-    <script>
-        function copyToClipboard(text) {
-            navigator.clipboard.writeText(text).then(() => {
-                alert('URLをクリップボードにコピーしました！');
-            }).catch(() => {
-                // フォールバック
-                const textArea = document.createElement('textarea');
-                textArea.value = text;
-                document.body.appendChild(textArea);
-                textArea.select();
-                document.execCommand('copy');
-                document.body.removeChild(textArea);
-                alert('URLをクリップボードにコピーしました！');
-            });
-        }
-    </script>
 </body>
 </html>
