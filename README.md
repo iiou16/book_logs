@@ -315,7 +315,7 @@ E2E テストが失敗したときは、実行結果のページから、原因�
   - `rating`: 星評価`1`〜`5`。未評価なら`0`
 - `bookshelves`の各本棚
   - `lastUpdated`: 本棚を編集したことがある場合だけ付く
-  - `staticPageInfo`: 共有ページを生成したことがある場合だけ付く（`filename`、`lastGenerated`、`url`）
+  - `staticPageInfo`: 静的ページを生成したことがある場合だけ付く（`filename`、`lastGenerated`、`url`）
 - `settings`: 画面で変更した表示設定。`affiliateId`は書き出されない（`data/config.json`で管理する）
 - `seriesOverrides`: 手動で設定したシリーズ。キーは bookId で、ここにある本はタイトルからの自動判定を使わない。このキーが無いファイルは手動の設定が無いものとして読み込む
   - シリーズに入れる本: シリーズ名（`seriesName`）と巻数（`volumeNumber`、0 以上の整数）
