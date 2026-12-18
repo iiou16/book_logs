@@ -41,7 +41,7 @@ class BookLogApp {
 
     async init() {
         try {
-            // BookManager と loadData がそれぞれ localStorage を読むため、どちらよりも前に移す
+            // loadData が蔵書（BookManager の初期化）とユーザーデータを localStorage から読むため、その前に移す
             migrateLegacyStorageKeys(localStorage);
             await this.loadData();
             this.setupEventListeners();
