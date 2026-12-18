@@ -197,7 +197,7 @@ class BookManager {
      * @param {object} importedBook - 取り込むファイルに入っている 1 冊分の記録
      * @returns {string|undefined} bookId、無ければ asin。どちらも無ければ undefined
      */
-    getImportedBookId(importedBook) {
+    tryGetImportedBookId(importedBook) {
         return importedBook.bookId || importedBook.asin;
     }
 
@@ -211,7 +211,7 @@ class BookManager {
 
         for (const book of selectedBooks) {
             try {
-                const bookId = this.getImportedBookId(book);
+                const bookId = this.tryGetImportedBookId(book);
                 // 重複チェック
                 if (existingBookIds.has(bookId)) {
                     duplicateBooks.push({
@@ -236,7 +236,7 @@ class BookManager {
                 console.error(`本の処理エラー: ${book.title}`, error);
                 errorBooks.push({
                     title: book.title,
-                    bookId: this.getImportedBookId(book),
+                    bookId: this.tryGetImportedBookId(book),
                     reason: error.message
                 });
             }

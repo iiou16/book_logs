@@ -2173,7 +2173,7 @@ class BookLogApp {
         // フィルター設定を取得
         const hideExisting = document.getElementById('hide-existing-books').checked;
 
-        const isExistingBook = book => existingBookIds.has(this.bookManager.getImportedBookId(book));
+        const isExistingBook = book => existingBookIds.has(this.bookManager.tryGetImportedBookId(book));
 
         let visibleCount = 0;
         books.forEach((book, index) => {
