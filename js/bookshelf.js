@@ -1117,7 +1117,7 @@ class BookLogApp {
                             <p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>著者:</strong> ${book.authors}</p>
                             <p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>購入日:</strong> ${new Date(book.acquiredTime).toLocaleDateString('ja-JP')}</p>
                             <p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>商品コード:</strong> ${book.bookId}</p>
-                            ${book.updatedAsin ? `<p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>変更後商品コード:</strong> ${book.updatedAsin}</p>` : ''}
+                            ${book.updatedBookId ? `<p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>変更後商品コード:</strong> ${book.updatedBookId}</p>` : ''}
                         </div>
                         <div class="book-edit-section" ${!isEditMode ? 'style="display: none;"' : ''}>
                             <div class="edit-field">
@@ -1139,7 +1139,7 @@ class BookLogApp {
                             </div>
                             <div class="edit-field">
                                 <label>🔗 変更後商品コード（オプション）</label>
-                                <input type="text" class="edit-updated-asin" data-book-id="${book.bookId}" value="${book.updatedAsin || ''}" placeholder="新しい商品コードがある場合のみ入力" maxlength="10" pattern="[A-Z0-9]{10}" />
+                                <input type="text" class="edit-updated-asin" data-book-id="${book.bookId}" value="${book.updatedBookId || ''}" placeholder="新しい商品コードがある場合のみ入力" maxlength="10" pattern="[A-Z0-9]{10}" />
                                 <small class="field-help">※ Amazonで商品コードが変更された場合の新しいコードを入力</small>
                             </div>
                             <div class="edit-actions" style="margin-top: 1rem; display: flex; gap: 0.5rem;">
@@ -3002,8 +3002,7 @@ class BookLogApp {
                         addedDate: book.addedDate || Date.now(),
                         memo: this.userData.notes?.[asin]?.memo || '',
                         rating: this.userData.notes?.[asin]?.rating || 0,
-                        // updatedAsinフィールドも含める
-                        ...(book.updatedAsin && book.updatedAsin.trim() !== '' && { updatedAsin: book.updatedAsin })
+                        ...(book.updatedBookId && { updatedBookId: book.updatedBookId })
                     };
                 }
             });
