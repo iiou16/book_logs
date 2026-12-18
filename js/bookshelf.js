@@ -2204,7 +2204,7 @@ class BookLogApp {
         this.updateBookListStats(books.length, visibleCount, existingBookCount);
     }
 
-    updateBookListStats(totalBooks, visibleBooks, existingBookCount) {
+    updateBookListStats(totalBookCount, visibleBookCount, existingBookCount) {
         // 統計情報を表示する要素を追加/更新
         let statsElement = document.getElementById('book-list-stats');
         if (!statsElement) {
@@ -2214,9 +2214,9 @@ class BookLogApp {
             document.getElementById('book-list').parentNode.insertBefore(statsElement, document.getElementById('book-list'));
         }
 
-        const newBooks = totalBooks - existingBookCount;
+        const newBookCount = totalBookCount - existingBookCount;
         statsElement.innerHTML = `
-            📊 総数: ${totalBooks}冊 | 新規: ${newBooks}冊 | インポート済み: ${existingBookCount}冊 | 表示中: ${visibleBooks}冊
+            📊 総数: ${totalBookCount}冊 | 新規: ${newBookCount}冊 | インポート済み: ${existingBookCount}冊 | 表示中: ${visibleBookCount}冊
         `;
     }
     
