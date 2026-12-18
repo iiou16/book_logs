@@ -326,6 +326,7 @@ E2E テストが失敗したときは、実行結果のページから、原因�
   - `readStatus`: `"READ"`（読了）または`"UNKNOWN"`（未読・不明）
   - `memo`: 個人メモ（Markdown可）。未入力なら`""`
   - `rating`: 星評価`1`〜`5`。未評価なら`0`
+  - `updatedBookId`: 変更後商品コード（ASIN/ISBN-10）。詳細画面の編集で入れた本にだけ付く。Amazonで商品コードが変わった本のリンクと表紙画像は、元の商品コードの代わりにこちらを使う。以前の形式の`updatedAsin`で書かれたファイルも読み込める
 - `bookshelves`の各本棚
   - `lastUpdated`: 本棚を編集したことがある場合だけ付く
   - `staticPageInfo`: 静的ページを生成したことがある場合だけ付く（`filename`、`lastGenerated`、`url`）
