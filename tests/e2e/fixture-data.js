@@ -1,8 +1,10 @@
 // @ts-check
 // E2E テストで共通に使う、テスト用データの配信とアプリの起動待ち
+const fs = require('node:fs');
 const path = require('node:path');
 
 const FIXTURES_DIR = path.join(__dirname, 'fixtures');
+const FIXTURE_LIBRARY_PATH = path.join(FIXTURES_DIR, 'library.json');
 
 /**
  * テストで使う data/ 以下のファイル。実際の data/ は利用者の蔵書なので、テストでは読まずにこれを返す。
@@ -10,7 +12,7 @@ const FIXTURES_DIR = path.join(__dirname, 'fixtures');
  * 「春の章」「夏の章」は手動の設定で「四季物語」にまとまる。「冒険譚 完結編」は巻数を読み取れずシリーズに入らない。
  */
 const FIXTURE_FILES = {
-    'library.json': path.join(FIXTURES_DIR, 'library.json'),
+    'library.json': FIXTURE_LIBRARY_PATH,
     'config.json': path.join(FIXTURES_DIR, 'config.json')
 };
 const FIXTURE_BOOK_COUNT = 11;
@@ -44,4 +46,39 @@ async function waitForBookshelf(page, expectedBookCount) {
     );
 }
 
-module.exports = { FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf };
+/**
+ * data/library.json の読み込みを、指定した中身に差し替える。serveFixtureData より後に呼ぶ。
+ * @param {import('@playwright/test').Page} page
+ * @param {object} libraryData - library.json として返す中身
+ */
+async function serveLibraryJson(page, libraryData) {
+    await page.route('**/data/library.json', route => route.fulfill({ json: libraryData }));
+}
+
+/**
+ * 「💾 データエクスポート」で書き出された library.json の中身を返す。詳細画面は閉じてから呼ぶ。
+ * @param {import('@playwright/test').Page} page
+ * @returns {Promise<any>}
+ */
+async function exportLibrary(page) {
+    const downloadPromise = page.waitForEvent('download');
+    await page.locator('#export-unified').click();
+    const download = await downloadPromise;
+    return JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
+}
+
+/**
+ * localStorage を空にして開き直し、data/library.json から蔵書を読み込ませる。
+ * @param {import('@playwright/test').Page} page
+ * @param {number} expectedBookCount - 読み込まれるはずの冊数
+ */
+async function reloadFromLibraryJson(page, expectedBookCount) {
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await waitForBookshelf(page, expectedBookCount);
+}
+
+module.exports = {
+    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, waitForBookshelf,
+    serveLibraryJson, exportLibrary, reloadFromLibraryJson
+};

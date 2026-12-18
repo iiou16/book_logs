@@ -9,7 +9,7 @@ const JS_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'j
 
 /**
  * 層のフォルダ名と、その層が import してよい層。内側の層ほど、依存できる相手が少ない。
- * js/ 直下のファイルは層に分ける前のコードで、どの層を import してもよい。
+ * js/ 直下のファイルは層に属さず、どの層を import してもよい。
  */
 const ALLOWED_LAYERS = {
     domain: ['domain'],

@@ -1,15 +1,16 @@
 // @ts-check
 // 詳細画面で入れる「変更後商品コード」が、表示・エクスポート・復元を通して残るかを確かめる E2E テスト
 const fs = require('node:fs');
-const path = require('node:path');
 const { test, expect } = require('@playwright/test');
-const { FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf } = require('./fixture-data');
+const {
+    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, waitForBookshelf,
+    serveLibraryJson, exportLibrary, reloadFromLibraryJson
+} = require('./fixture-data');
 
 /** 変更後商品コードを入れる本。テスト用の library.json にある、シリーズに入らない 1 冊 */
 const TARGET_BOOK_ID = 'B000000006';
 const TARGET_BOOK_TITLE = '単発の本';
 const UPDATED_BOOK_ID = 'B0UPDATED1';
-const FIXTURE_LIBRARY_PATH = path.join(__dirname, 'fixtures', 'library.json');
 
 /**
  * 変更後商品コードを保存すると表紙画像の URL が Amazon を向くため、テストから外へ取りに行かせない。
@@ -17,15 +18,6 @@ const FIXTURE_LIBRARY_PATH = path.join(__dirname, 'fixtures', 'library.json');
  */
 async function blockAmazonImages(page) {
     await page.route('https://images-na.ssl-images-amazon.com/**', route => route.abort());
-}
-
-/**
- * data/library.json の読み込みを、指定した中身に差し替える。serveFixtureData より後に呼ぶ。
- * @param {import('@playwright/test').Page} page
- * @param {object} libraryData - library.json として返す中身
- */
-async function serveLibraryJson(page, libraryData) {
-    await page.route('**/data/library.json', route => route.fulfill({ json: libraryData }));
 }
 
 /**
@@ -58,29 +50,6 @@ async function saveUpdatedBookId(page, updatedBookId) {
 async function closeBookDetail(page) {
     await page.locator('#modal-close').click();
     await expect(page.locator('#book-modal')).toBeHidden();
-}
-
-/**
- * 「💾 データエクスポート」で書き出された library.json の中身を返す。詳細画面は閉じてから呼ぶ。
- * @param {import('@playwright/test').Page} page
- * @returns {Promise<any>}
- */
-async function exportLibrary(page) {
-    const downloadPromise = page.waitForEvent('download');
-    await page.locator('#export-unified').click();
-    const download = await downloadPromise;
-    return JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
-}
-
-/**
- * localStorage を空にして開き直し、data/library.json から蔵書を読み込ませる。
- * @param {import('@playwright/test').Page} page
- * @param {number} expectedBookCount - 読み込まれるはずの冊数
- */
-async function reloadFromLibraryJson(page, expectedBookCount) {
-    await page.evaluate(() => localStorage.clear());
-    await page.reload();
-    await waitForBookshelf(page, expectedBookCount);
 }
 
 /**
