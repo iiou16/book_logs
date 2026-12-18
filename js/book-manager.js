@@ -1,4 +1,6 @@
 import { STORAGE_KEYS } from './adapters/storage-keys.js';
+import { createBookRecord } from './domain/book.js';
+import { parseLibraryFile } from './domain/library-file.js';
 
 // Amazon は外部サイトへの埋め込み（iframe）を禁じているため、この URL へのリンクは別タブ（target="_blank"）で開くこと
 const KINDLE_READER_BASE_URL = 'https://read.amazon.co.jp/';
@@ -44,7 +46,7 @@ class BookManager {
             const libraryData = await response.json();
             // 新しいデータ構造から変換（後方互換性付き）
             this.library = {
-                books: Object.entries(libraryData.books).map(([key, book]) => this.normalizeBook(book, key)),
+                books: parseLibraryFile(libraryData).books,
                 metadata: {
                     totalBooks: libraryData.stats?.totalBooks || Object.keys(libraryData.books).length,
                     manuallyAdded: 0,
@@ -73,29 +75,8 @@ class BookManager {
      */
     normalizeLibrary(library) {
         return {
-            books: library.books.map(book => this.normalizeBook(book, null)),
+            books: library.books.map(book => createBookRecord(book, null)),
             metadata: library.metadata
-        };
-    }
-
-    /**
-     * 書籍データを正規化（asin → bookId の後方互換性対応）
-     */
-    normalizeBook(book, key) {
-        return {
-            bookId: book.bookId || book.asin || key,  // bookId優先、なければasin、なければキー
-            title: book.title,
-            authors: book.authors,
-            acquiredTime: book.acquiredTime,
-            readStatus: book.readStatus,
-            productImage: book.productImage,
-            source: book.source,
-            addedDate: book.addedDate,
-            // 追加フィールドも含める
-            ...(book.memo && { memo: book.memo }),
-            ...(book.rating && { rating: book.rating }),
-            ...(book.updatedBookId && { updatedBookId: book.updatedBookId }),
-            ...(book.updatedAsin && { updatedBookId: book.updatedAsin })  // 旧形式対応
         };
     }
 
@@ -108,7 +89,7 @@ class BookManager {
             const kindleBooks = await response.json();
 
             this.library.books = kindleBooks.map(book => ({
-                ...this.normalizeBook(book, book.asin),
+                ...createBookRecord(book, book.asin),
                 source: 'kindle_import',
                 addedDate: Date.now()
             }));
@@ -172,7 +153,7 @@ class BookManager {
             } else {
                 // 新規書籍の追加
                 this.library.books.push({
-                    ...this.normalizeBook(kindleBook, bookId),
+                    ...createBookRecord(kindleBook, bookId),
                     source: 'kindle_import',
                     addedDate: Date.now()
                 });
@@ -226,7 +207,7 @@ class BookManager {
 
                 // 本を追加
                 const bookToAdd = {
-                    ...this.normalizeBook(book, bookId),
+                    ...createBookRecord(book, bookId),
                     source: 'kindle_import',
                     addedDate: Date.now()
                 };
