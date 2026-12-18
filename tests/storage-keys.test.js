@@ -36,6 +36,16 @@ function createStorage(initialItems) {
     };
 }
 
+describe('LEGACY_STORAGE_KEYS', () => {
+    test('どの旧いキーにも、同じ名前の今のキーがある', () => {
+        const legacyNames = Object.keys(LEGACY_STORAGE_KEYS);
+
+        const namesWithoutCurrentKey = legacyNames.filter(name => !Object.hasOwn(STORAGE_KEYS, name));
+
+        assert.deepEqual(namesWithoutCurrentKey, []);
+    });
+});
+
 describe('migrateLegacyStorageKeys', () => {
     test('旧いキーだけにデータがあれば、今のキーへ移して旧いキーを消す', () => {
         const storage = createStorage({

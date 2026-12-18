@@ -11,7 +11,7 @@ const STORAGE_KEYS = Object.freeze({
 });
 
 /**
- * アプリ名が Virtual Bookshelf だったころのキー名。STORAGE_KEYS と同じ名前で対応させる。
+ * アプリ名が Virtual Bookshelf だったころのキー名。どの名前も STORAGE_KEYS に同じ名前のキーがあること（移し先になる）。
  * このキーで保存されたデータは、起動時に migrateLegacyStorageKeys で STORAGE_KEYS へ移す。
  */
 const LEGACY_STORAGE_KEYS = Object.freeze({
@@ -44,7 +44,8 @@ class StorageKeyConflictError extends Error {
  *     メッセージに両方のキー名と直し方を含める
  */
 function migrateLegacyStorageKeys(storage) {
-    const keyPairs = Object.keys(STORAGE_KEYS).map(name => ({
+    // 旧名のない新しいキーを STORAGE_KEYS に足しても困らないよう、旧いキーの側から対応を引く
+    const keyPairs = Object.keys(LEGACY_STORAGE_KEYS).map(name => ({
         legacyKey: LEGACY_STORAGE_KEYS[name],
         currentKey: STORAGE_KEYS[name]
     }));
