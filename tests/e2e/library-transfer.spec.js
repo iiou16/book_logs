@@ -63,6 +63,15 @@ async function applyServerData(page) {
     return messages[messages.length - 1];
 }
 
+/**
+ * localStorage に保存されている中身を、キーと値のまま返す。
+ * @param {import('@playwright/test').Page} page
+ * @returns {Promise<Object<string, string>>}
+ */
+async function readStoredItems(page) {
+    return page.evaluate(() => ({ ...localStorage }));
+}
+
 test.beforeEach(async ({ page }) => {
     await serveFixtureData(page);
 });
@@ -155,4 +164,48 @@ test('books のない library.json は適用せず、理由を出して今の蔵
     expect(resultMessage).toContain('books');
     expect(await page.evaluate(() => window.bookshelf.books.length)).toBe(FIXTURE_BOOK_COUNT);
     expect((await readUserData(page)).bookshelves).toEqual([]);
+});
+
+test('本のデータが不正な library.json は適用せず、どの本かを出して、蔵書も保存データも変えない', async ({ page }) => {
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+    const storedBefore = await readStoredItems(page);
+    const library = createLibraryWithUserData();
+    library.books.B000000001 = 'x';
+    await serveLibraryJson(page, library);
+
+    const resultMessage = await applyServerData(page);
+
+    expect(resultMessage).toContain('サーバーデータの適用に失敗しました');
+    expect(resultMessage).toContain('B000000001');
+    expect(await page.evaluate(() => window.bookshelf.books.length)).toBe(FIXTURE_BOOK_COUNT);
+    expect((await readUserData(page)).bookshelves).toEqual([]);
+    expect(await readStoredItems(page)).toEqual(storedBefore);
+});
+
+test('起動時に読む library.json の本のデータが不正なら、空の蔵書で始めずに、どの本かを画面に出す', async ({ page }) => {
+    const library = createLibraryWithUserData();
+    library.books.B000000001 = 'x';
+    await serveLibraryJson(page, library);
+
+    await page.goto('/');
+
+    await expect(page.locator('.error-message')).toContainText('データの読み込みに失敗しました');
+    await expect(page.locator('.error-message')).toContainText('B000000001');
+});
+
+test('ブラウザに保存した蔵書に ID のない本があれば、library.json に置き換えずに、理由を画面に出して保存データを保つ', async ({ page }) => {
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+    const storedLibrary = JSON.stringify({
+        books: [{ bookId: 'S000000001', title: '保存済みの本' }, { title: 'ID のない本' }],
+        metadata: { totalBooks: 2, manuallyAdded: 2, importedFromKindle: 0, lastImportDate: null }
+    });
+    await page.evaluate(library => localStorage.setItem(window.STORAGE_KEYS.library, library), storedLibrary);
+
+    await page.reload();
+
+    await expect(page.locator('.error-message')).toContainText('ブラウザに保存されている蔵書');
+    await expect(page.locator('.error-message')).toContainText('ID のない本');
+    expect(await page.evaluate(() => localStorage.getItem(window.STORAGE_KEYS.library))).toBe(storedLibrary);
 });

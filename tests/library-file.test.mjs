@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLibraryFile, serializeLibraryFile } from '../js/domain/library-file.js';
-import { InvalidLibraryFileError } from '../js/domain/errors.js';
+import { InvalidBookRecordError, InvalidLibraryFileError } from '../js/domain/errors.js';
 
 const EXPORTED_AT = new Date('2026-12-19T01:02:03.000Z');
 
@@ -186,6 +186,18 @@ describe('parseLibraryFile', () => {
 
     test('本のデータがオブジェクトでなければ、どの本かが分かる InvalidLibraryFileError を投げる', () => {
         assert.throws(() => parseLibraryFile({ books: { B000000001: 'x' } }), error =>
-            error instanceof InvalidLibraryFileError && error.message.includes('B000000001'));
+            error instanceof InvalidLibraryFileError && error.message.includes('B000000001')
+                && error.cause instanceof InvalidBookRecordError);
+    });
+});
+
+describe('serializeLibraryFile: 蔵書にない本のメモ', () => {
+    test('蔵書にない本のメモは本の中に書き出さないが、notesCount には数える', () => {
+        const content = { ...createFullContent(), notes: { B000000001: { memo: 'ある本', rating: 0 }, GONE000001: { memo: 'ない本', rating: 2 } } };
+
+        const fileData = serializeLibraryFile(content, EXPORTED_AT);
+
+        assert.equal(Object.hasOwn(fileData.books, 'GONE000001'), false);
+        assert.equal(fileData.stats.notesCount, 2);
     });
 });
