@@ -142,11 +142,15 @@ virtual-bookshelf/
 ├── css/
 │   └── bookshelf.css      # スタイルシート
 ├── js/
+│   ├── main.js            # 起動（ES モジュールの入口。index.html はこれだけを読み込む）
+│   ├── package.json       # js/ 以下を ES モジュールとして扱う指定（Node.js でのテスト用）
+│   ├── domain/            # ドメイン層（DOM・保存先・通信に触れない）
+│   │   └── series.js      # 漫画シリーズ検出・グループ化
+│   ├── adapters/          # アダプター層（保存先や外部とのやり取り）
+│   │   └── storage-keys.js # ブラウザ（localStorage）に保存するときのキー名と、旧いキー名からの引き継ぎ
 │   ├── bookshelf.js       # メイン機能
-│   ├── storage-keys.js    # ブラウザ（localStorage）に保存するときのキー名と、旧いキー名からの引き継ぎ
 │   ├── book-manager.js    # 蔵書CRUD管理（Amazon/Google Books対応）
 │   ├── highlights.js      # ハイライト表示
-│   ├── series-manager.js  # 漫画シリーズ検出・グループ化
 │   ├── series-editor.js   # 「シリーズにまとめる」画面
 │   └── static-bookshelf-generator.js # 静的ページ生成
 ├── templates/
