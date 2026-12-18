@@ -2173,9 +2173,11 @@ class BookLogApp {
         // フィルター設定を取得
         const hideExisting = document.getElementById('hide-existing-books').checked;
 
+        const isExistingBook = book => existingBookIds.has(this.bookManager.getImportedBookId(book));
+
         let visibleCount = 0;
         books.forEach((book, index) => {
-            const isExisting = existingBookIds.has(book.bookId);
+            const isExisting = isExistingBook(book);
 
             // フィルター適用: インポート済みを非表示にする場合はスキップ
             if (hideExisting && isExisting) {
@@ -2197,8 +2199,8 @@ class BookLogApp {
             bookList.appendChild(bookItem);
         });
 
-        // 非表示にした本も含めて数え、フィルターを切り替えても新規とインポート済みの冊数を変えない
-        const existingBookCount = books.filter(book => existingBookIds.has(book.bookId)).length;
+        // インポート済みの冊数は非表示にした本も含めて数える。フィルターを切り替えても新規・インポート済みの冊数を変えないため
+        const existingBookCount = books.filter(isExistingBook).length;
         this.updateBookListStats(books.length, visibleCount, existingBookCount);
     }
 

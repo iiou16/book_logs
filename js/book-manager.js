@@ -189,6 +189,18 @@ class BookManager {
         return importResults;
     }
 
+    /**
+     * 取り込むファイルの本が、蔵書のどの本にあたるかを見分ける ID を返す。
+     *
+     * 古い形式のファイルは bookId の代わりに asin を持つため、bookId が無ければ asin を使う。
+     * 取り込む本を選ぶ画面と取り込み処理で同じ見分け方をするために、ここにまとめている。
+     * @param {object} importedBook - 取り込むファイルに入っている 1 冊分の記録
+     * @returns {string|undefined} bookId、無ければ asin。どちらも無ければ undefined
+     */
+    getImportedBookId(importedBook) {
+        return importedBook.bookId || importedBook.asin;
+    }
+
     async importSelectedBooks(selectedBooks) {
         const importedBooks = [];
         const duplicateBooks = [];
@@ -199,7 +211,7 @@ class BookManager {
 
         for (const book of selectedBooks) {
             try {
-                const bookId = book.bookId || book.asin;
+                const bookId = this.getImportedBookId(book);
                 // 重複チェック
                 if (existingBookIds.has(bookId)) {
                     duplicateBooks.push({
@@ -224,7 +236,7 @@ class BookManager {
                 console.error(`本の処理エラー: ${book.title}`, error);
                 errorBooks.push({
                     title: book.title,
-                    bookId: book.bookId || book.asin,
+                    bookId: this.getImportedBookId(book),
                     reason: error.message
                 });
             }
