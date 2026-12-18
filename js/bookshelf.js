@@ -2304,11 +2304,17 @@ class BookLogApp {
     }
     
     cancelImport() {
-        // 選択UIを非表示にしてインポートオプションを表示
+        this.showImportFileOptions();
+    }
+
+    /**
+     * 取り込み画面を、ファイルを選ぶ欄だけが出ている最初の状態に戻す。
+     * 本を選ぶ画面を隠し、読み込んだファイルの本の一覧（this.pendingImportBooks）と読み込み元も捨てる。
+     */
+    showImportFileOptions() {
         document.getElementById('book-selection').style.display = 'none';
         document.querySelector('.import-options').style.display = 'block';
-        
-        // 一時データをクリア
+
         this.pendingImportBooks = null;
         this.importSource = null;
     }
@@ -2499,9 +2505,11 @@ class BookLogApp {
     }
 
     /**
-     * Kindleインポートモーダルを表示
+     * Kindleインポートモーダルを、ファイルを選ぶ欄から始まる状態で表示する。
+     * 前回は取り込みを終えた後や本を選ぶ途中で閉じられていることがあるため、開くたびに最初の状態に戻す。
      */
     showImportModal() {
+        this.showImportFileOptions();
         const modal = document.getElementById('import-modal');
         modal.classList.add('show');
     }
