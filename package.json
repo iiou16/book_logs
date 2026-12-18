@@ -2,7 +2,7 @@
   "name": "book_log",
   "private": true,
   "scripts": {
-    "test": "node --test \"tests/**/*.test.js\"",
+    "test": "node --test \"tests/**/*.test.mjs\"",
     "test:e2e": "playwright test"
   },
   "devDependencies": {

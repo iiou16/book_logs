@@ -1,26 +1,11 @@
-const { describe, test } = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-
-/**
- * ブラウザ向けの js/storage-keys.js を読み込み、window に公開される値を返す。
- *
- * 本体はモジュールではなく window に代入して公開するので、window の代わりのオブジェクトを渡して実行する。
- */
-function loadStorageKeysModule() {
-    const source = fs.readFileSync(path.join(__dirname, '..', 'js', 'storage-keys.js'), 'utf8');
-    const windowStub = {};
-    new Function('window', source)(windowStub);
-    return windowStub;
-}
-
-const {
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
     STORAGE_KEYS,
     LEGACY_STORAGE_KEYS,
     StorageKeyConflictError,
     migrateLegacyStorageKeys
-} = loadStorageKeysModule();
+} from '../js/adapters/storage-keys.js';
 
 /**
  * localStorage と同じ読み書きができる、メモリ上の保存場所を作る。

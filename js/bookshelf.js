@@ -1,3 +1,10 @@
+import { STORAGE_KEYS, StorageKeyConflictError, migrateLegacyStorageKeys } from './adapters/storage-keys.js';
+import { BookManager } from './book-manager.js';
+import { HighlightsManager } from './highlights.js';
+import { SeriesManager } from './domain/series.js';
+import { SeriesEditor } from './series-editor.js';
+import { StaticBookshelfGenerator } from './static-bookshelf-generator.js';
+
 // book_log - Main JavaScript
 // Debug flag system
 const DEBUG = false; // Set to false for production
@@ -3754,20 +3761,4 @@ function fallbackCopyToClipboard(text) {
     document.body.removeChild(textArea);
 }
 
-// Initialize when DOM is loaded
-document.addEventListener('DOMContentLoaded', () => {
-    window.bookshelf = new BookLogApp();
-    window.lazyLoader = new LazyLoader();
-
-    // Bookshelf management event listeners are handled in setupEventListeners
-
-    // Set up mutation observer to handle dynamically added images
-    const mutationObserver = new MutationObserver(() => {
-        window.lazyLoader.observe();
-    });
-
-    mutationObserver.observe(document.getElementById('bookshelf'), {
-        childList: true,
-        subtree: true
-    });
-});
+export { BookLogApp, LazyLoader };

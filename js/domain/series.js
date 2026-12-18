@@ -516,6 +516,4 @@ class SeriesManager {
     }
 }
 
-// グローバルに公開
-window.SeriesManager = SeriesManager;
-window.InvalidSeriesOverrideError = InvalidSeriesOverrideError;
+export { SeriesManager, InvalidSeriesOverrideError };
