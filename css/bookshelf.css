@@ -1737,34 +1737,6 @@ body {
     background: #f9f9f9;
 }
 
-.social-share-buttons {
-    display: flex;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-    margin-top: 0.5rem;
-}
-
-.share-btn {
-    padding: 0.5rem 1rem;
-    text-decoration: none;
-    color: white;
-    border-radius: 5px;
-    font-size: 0.9rem;
-    font-weight: 500;
-    transition: opacity 0.2s;
-    display: inline-block;
-}
-
-.share-btn:hover {
-    opacity: 0.8;
-    color: white;
-    text-decoration: none;
-}
-
-.share-twitter { background: #1da1f2; }
-.share-facebook { background: #4267B2; }
-.share-line { background: #00B900; }
-
 .success-message {
     text-align: center;
 }

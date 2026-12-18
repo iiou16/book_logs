@@ -1,6 +1,7 @@
 /**
  * StaticBookshelfGenerator - 静的本棚ページ生成機能
- * 本棚データから静的HTMLファイルを生成してSNSシェア可能にする
+ * 公開本棚を静的HTMLファイルとして書き出す。出力はアプリの CSS を相対パスで読むため、
+ * アプリと同じ場所の static/ に置いて GitHub Pages などで配信する
  */
 class StaticBookshelfGenerator {
     constructor(bookManager, userData) {
@@ -110,8 +111,6 @@ class StaticBookshelfGenerator {
 
         // URL生成（本棚IDベースで固定）
         const bookshelfUrl = `${this.baseUrl}static/${bookshelf.id}.html`;
-        const encodedUrl = encodeURIComponent(bookshelfUrl);
-        const encodedTitle = encodeURIComponent(`${bookshelf.name} - Virtual Bookshelf`);
 
         const replacements = {
             '{{BOOKSHELF_NAME}}': this.escapeHtml(bookshelf.name),
@@ -121,11 +120,7 @@ class StaticBookshelfGenerator {
             '{{BOOKSHELF_COVER_IMAGE}}': coverImage,
             '{{TOTAL_BOOKS}}': books.length,
             '{{CREATED_DATE}}': this.formatDate(bookshelf.createdDate || now),
-
-            '{{BOOKS_HTML}}': booksHtml,
-            '{{ENCODED_URL}}': encodedUrl,
-            '{{ENCODED_TITLE}}': encodedTitle,
-            '{{ENCODED_BOOKSHELF_NAME}}': encodeURIComponent(bookshelf.name)
+            '{{BOOKS_HTML}}': booksHtml
         };
 
         let populatedTemplate = template;
