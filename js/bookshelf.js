@@ -192,12 +192,12 @@ class BookLogApp {
     }
 
     /**
-     * 読み込んだデータ（localStorage の userData・library.json）から手動のシリーズ設定を取り出す。
+     * localStorage から読んだユーザーデータから、手動のシリーズ設定を取り出す。
      *
      * キーが無いデータは、手動のシリーズ設定が無いものとして空の設定を返す。
      * キーがあれば値をそのまま返し、null などの不正な値は SeriesManager の検証で落とす。
      *
-     * @param {Object} data - 読み込んだデータ
+     * @param {Object} data - localStorage から読んだユーザーデータ
      * @returns {*} bookId をキーにした手動のシリーズ設定。正しい形かはまだ確かめていない
      */
     readSeriesOverrides(data) {
