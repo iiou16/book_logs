@@ -79,6 +79,33 @@ test('旧いキーだけにデータがあれば、蔵書・メモ・シリー�
     expect(await readStoredKeys(page)).toEqual([LIBRARY_KEY, USER_DATA_KEY]);
 });
 
+test('引き継いだあとに開き直しても、引き継いだデータで起動する', async ({ page }) => {
+    await reloadWithStoredItems(page, {
+        [LEGACY_LIBRARY_KEY]: LEGACY_LIBRARY,
+        [LEGACY_USER_DATA_KEY]: LEGACY_USER_DATA
+    });
+    await waitForBookshelf(page, LEGACY_LIBRARY.books.length);
+
+    await page.reload();
+    await waitForBookshelf(page, LEGACY_LIBRARY.books.length);
+
+    const memo = await page.evaluate(() => window.bookshelf.userData.notes.L000000001.memo);
+    expect(memo).toBe('旧いキーで書いたメモ');
+    await expect(page.locator('.error-message')).toHaveCount(0);
+});
+
+test('旧いキーと今のキーの両方にデータがあれば、蔵書を読み込まずに止まる', async ({ page }) => {
+    await reloadWithStoredItems(page, {
+        [LEGACY_USER_DATA_KEY]: LEGACY_USER_DATA,
+        [USER_DATA_KEY]: { ...LEGACY_USER_DATA, notes: {} }
+    });
+    await expect(page.locator('.error-message')).toBeVisible();
+
+    const loadedBookCount = await page.evaluate(() => window.bookshelf.books.length);
+
+    expect(loadedBookCount).toBe(0);
+});
+
 test('旧いキーと今のキーの両方にデータがあれば、直し方を画面に出し、どちらのデータも変えない', async ({ page }) => {
     const storedItems = {
         [LEGACY_USER_DATA_KEY]: LEGACY_USER_DATA,

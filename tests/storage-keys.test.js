@@ -62,17 +62,15 @@ describe('migrateLegacyStorageKeys', () => {
     });
 
     test('今のキーだけにデータがあれば、何も変えない', () => {
-        const storage = createStorage({
+        const initialItems = {
             [STORAGE_KEYS.library]: '{"books":[]}',
             [STORAGE_KEYS.userData]: '{"notes":{}}'
-        });
+        };
+        const storage = createStorage(initialItems);
 
         migrateLegacyStorageKeys(storage);
 
-        assert.deepEqual(storage.snapshot(), {
-            [STORAGE_KEYS.library]: '{"books":[]}',
-            [STORAGE_KEYS.userData]: '{"notes":{}}'
-        });
+        assert.deepEqual(storage.snapshot(), initialItems);
     });
 
     test('どちらのキーにもデータがなければ、何も書かない', () => {
@@ -97,7 +95,7 @@ describe('migrateLegacyStorageKeys', () => {
         });
     });
 
-    test('旧いキーと今のキーの両方にデータがあれば、両方のキー名を含む例外を投げる', () => {
+    test('旧いキーと今のキーの両方にデータがあれば、両方のキー名と直し方を含む例外を投げる', () => {
         const storage = createStorage({
             [LEGACY_STORAGE_KEYS.userData]: '{"notes":{"old":{}}}',
             [STORAGE_KEYS.userData]: '{"notes":{"new":{}}}'
@@ -107,7 +105,8 @@ describe('migrateLegacyStorageKeys', () => {
             () => migrateLegacyStorageKeys(storage),
             error => error instanceof StorageKeyConflictError &&
                 error.message.includes(LEGACY_STORAGE_KEYS.userData) &&
-                error.message.includes(STORAGE_KEYS.userData)
+                error.message.includes(STORAGE_KEYS.userData) &&
+                error.message.includes('Local Storage')
         );
     });
 
