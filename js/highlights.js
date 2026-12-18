@@ -237,7 +237,7 @@ class HighlightsManager {
         });
 
         setTimeout(() => {
-            this.downloadJSON(exportData, 'virtual-bookshelf-highlights.json');
+            this.downloadJSON(exportData, 'book-log-highlights.json');
         }, 1000); // Wait for async operations
     }
 

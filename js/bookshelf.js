@@ -1,4 +1,4 @@
-// Virtual Bookshelf - Main JavaScript
+// book_log - Main JavaScript
 // Debug flag system
 const DEBUG = false; // Set to false for production
 
@@ -18,7 +18,7 @@ function debugError(...args) {
 const COVER_VIEW_MEMO_MAX_LENGTH = 300;
 const LIST_VIEW_MEMO_MAX_LENGTH = 400;
 
-class VirtualBookshelf {
+class BookLogApp {
     constructor() {
         this.books = [];
         this.userData = null;
@@ -3031,7 +3031,7 @@ class VirtualBookshelf {
         }
 
         const exportSettings = {};
-        VirtualBookshelf.EXPORTABLE_SETTINGS.forEach(key => {
+        BookLogApp.EXPORTABLE_SETTINGS.forEach(key => {
             if (this.userData.settings[key] !== undefined) {
                 exportSettings[key] = this.userData.settings[key];
             }
@@ -3731,7 +3731,7 @@ function fallbackCopyToClipboard(text) {
 
 // Initialize when DOM is loaded
 document.addEventListener('DOMContentLoaded', () => {
-    window.bookshelf = new VirtualBookshelf();
+    window.bookshelf = new BookLogApp();
     window.lazyLoader = new LazyLoader();
 
     // Bookshelf management event listeners are handled in setupEventListeners

@@ -27,11 +27,11 @@ const SERIES_EDITOR_MAX_SEARCH_RESULTS = 100;
  *   本を足す・チェックを外して外す（「シリーズにしない」設定にする）・名前を変える、ができる
  *
  * どの本を入れる・外すかはチェックだけで決まり、検索やシリーズ名を変えても変わらない。
- * 保存先は VirtualBookshelf の userData.seriesOverrides。
+ * 保存先は BookLogApp の userData.seriesOverrides。
  */
 class SeriesEditor {
     /**
-     * @param {VirtualBookshelf} bookshelf - 蔵書・シリーズ判定・ユーザーデータを持つ本棚。初期化済みであること
+     * @param {BookLogApp} bookshelf - 蔵書・シリーズ判定・ユーザーデータを持つ本棚。初期化済みであること
      */
     constructor(bookshelf) {
         this.bookshelf = bookshelf;
