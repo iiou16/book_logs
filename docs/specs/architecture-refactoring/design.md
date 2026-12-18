@@ -10,7 +10,7 @@
 
 | ファイル | 行数 | 中身 |
 | --- | --- | --- |
-| `js/bookshelf.js` | 3,772 | `BookLogApp`（メソッド 112 個）。下の表のとおり、ほぼすべてを受け持つ |
+| `js/bookshelf.js` | 3,772 | `BookLogApp`（メソッド 110 個）。下の表のとおり、ほぼすべてを受け持つ |
 | `js/book-manager.js` | 882 | 蔵書の保持と保存、読み込み時の変換、Kindle の取り込み、Google Books の問い合わせ、リンクの組み立て |
 | `js/series-manager.js` | 521 | シリーズの判定と検証（DOM に触れない。ユニットテストあり） |
 | `js/series-editor.js` | 400 | 「シリーズにまとめる」画面。`BookLogApp` のプロパティを直接読み書きする |
@@ -20,19 +20,19 @@
 
 `BookLogApp` のメソッドを役割で分けると、次のようになる。
 
-| 役割 | メソッド数の目安 | 例 |
-| --- | --- | --- |
-| 起動、読み込み、イベントの登録 | 6 | `init` `loadData` `setupEventListeners`（1 メソッドで 270 行） |
-| 一覧の絞り込み、並び替え、ページ送り | 14 | `applyFilters` `applySorting` `applySeriesGrouping` `setupPagination` |
-| 本のカードとドラッグでの並び替え | 10 | `createBookCardElement` `handleDrop` `reorderBooks` |
-| 本の詳細、編集、メモ、星評価 | 12 | `showBookDetail`（280 行） `saveBookChanges` `migrateUserData` |
-| シリーズ詳細 | 3 | `showSeriesDetail` |
-| 本棚の管理と一覧 | 22 | `saveBookshelfForm` `addSeriesToBookshelf` `renderBookshelfOverview` |
-| 取り込み | 11 | `importFromFile` `showBookSelectionForImport` |
-| 本の追加（商品コード、Google Books） | 13 | `fetchBookInfoFromASIN` `addBookFromGoogle` |
-| エクスポート、サーバーデータの適用、クリア | 6 | `exportUnifiedData` `syncFromServer` `clearLibrary` |
-| 共有ページ | 6 | `generateStaticPage` |
-| 表示の小道具 | 9 | `escapeHtml` `formatMemoForDisplay` `generateStarRating` |
+| 役割 | 例 |
+| --- | --- |
+| 起動、読み込み、イベントの登録 | `init` `loadData` `setupEventListeners`（1 メソッドで 270 行） |
+| 一覧の絞り込み、並び替え、ページ送り | `applyFilters` `applySorting` `applySeriesGrouping` `setupPagination` |
+| 本のカードとドラッグでの並び替え | `createBookCardElement` `handleDrop` `reorderBooks` |
+| 本の詳細、編集、メモ、星評価 | `showBookDetail`（272 行） `saveBookChanges` `migrateUserData` |
+| シリーズ詳細 | `showSeriesDetail` |
+| 本棚の管理と一覧 | `saveBookshelfForm` `addSeriesToBookshelf` `renderBookshelfOverview` |
+| 取り込み | `importFromFile` `showBookSelectionForImport` |
+| 本の追加（商品コード、Google Books） | `fetchBookInfoFromASIN` `addBookFromGoogle` |
+| エクスポート、サーバーデータの適用、クリア | `exportUnifiedData` `syncFromServer` `clearLibrary` |
+| 共有ページ | `generateStaticPage` |
+| 表示の小道具 | `escapeHtml` `formatMemoForDisplay` `generateStarRating` |
 
 ### 分かっている問題
 
@@ -42,12 +42,18 @@
    `normalizeBook` がそれを本に残し、`loadData` が同じ値から `userData.notes` も作る。画面は `notes` だけを使うので、
    本に残った方は古くなる
 3. **蔵書を読む経路が 2 つある**: `BookManager.initialize` と `BookLogApp.loadData` が、別々に localStorage と
-   `data/library.json` を読む。どちらも失敗を握りつぶして、空のデータで続ける
-4. **HTML を文字列の連結で作る**: `innerHTML` への代入が 24 か所、`alert` `confirm` `prompt` が 58 か所ある。
+   `data/library.json` を読む。`BookManager.initialize` は、localStorage の蔵書が壊れていても `library.json` が読めなくても、
+   失敗を握りつぶして続ける。`loadData` は、`library.json` の読み込みの失敗を握りつぶして既定のデータで続ける
+   （localStorage のユーザーデータが壊れているときは例外になり、画面に出る）
+4. **HTML を文字列の連結で作る**: `innerHTML` への代入が 27 か所（`bookshelf.js` に 24、`series-editor.js` に 2、`highlights.js` に 1）、
+   `alert` `confirm` `prompt` が 61 か所（`bookshelf.js` に 58、`series-editor.js` に 3）ある。
    `onclick="bookshelf.goToPage(...)"` のように、グローバル変数を呼ぶ属性もある
-5. **部品が互いの中身に触る**: `SeriesEditor` は `bookshelf.books` `bookshelf.userData` `bookshelf.seriesManager` を
-   直接読み、`bookshelf.saveUserData()` `bookshelf.applyFilters()` `bookshelf.updateStats()` を順に呼ぶ
-6. **使われていない処理が残っている**: `autoSaveUserDataFile`、`AutoSaveManager`、古い名前の別名（`getEffectiveASIN` など）
+5. **部品が互いの中身に触る**: `SeriesEditor` は `bookshelf.books` `bookshelf.seriesGroups` `bookshelf.bookToSeriesMap`
+   `bookshelf.seriesManager` を直接読み、`bookshelf.userData.seriesOverrides` を直接書き換えたうえで、
+   `saveUserData()` `reloadBooksAndSeries()` `applyFilters()` `updateStats()` を順に呼ぶ。
+   `HighlightsManager` も `bookshelf.books` を直接読む
+6. **使われていない処理が残っている**: `autoSaveUserDataFile`、`AutoSaveManager`、呼び出し元のない古い名前の別名
+   （`getEffectiveASIN`、`getSeriesByBookAsin`）。同じ別名でも `findBookByASIN` は共有ページの生成が使っている
 
 ## 2. 目指す構成
 
@@ -84,14 +90,16 @@ js/
 | `usecases/library-session.js` | ユースケース | 蔵書とユーザーデータを 1 つの状態として持つ。操作（本の追加・編集・削除、メモ、星評価、本棚、並び順、シリーズ設定）を受け、保存し、購読者に知らせる | R-データ-3、R-データ-5、R-構成-5 |
 | `usecases/import-books.js` | ユースケース | 取り込む本と今の蔵書を比べ、新規と更新を決める | R-保持-1 |
 | `usecases/transfer-library.js` | ユースケース | エクスポート、サーバーデータの適用、蔵書のクリア | R-データ-5 |
+| `adapters/storage-keys.js` | アダプター | 今の `storage-keys.js`（localStorage のキーと、旧いキーからの引き継ぎ） | R-保持-2 |
 | `adapters/local-storage-repository.js` | アダプター | `LibraryRepository` の実装。今の 2 つのキーの形のまま読み書きする | R-データ-4、R-保持-2 |
 | `adapters/data-file-source.js` | アダプター | `data/library.json` `data/config.json` とハイライトの読み込み。「ない」と「読めない」を区別する | R-失敗-2 |
 | `adapters/google-books-client.js` | アダプター | Google Books の問い合わせ。通信の失敗を固有の例外に変える | R-失敗-3 |
 | `adapters/kindle-file-parser.js` | アダプター | Kindle のファイルを `BookRecord` の配列に変える | R-保持-1 |
 | `adapters/static-page-generator.js` | アダプター | 今の `static-bookshelf-generator.js` | R-保持-1 |
+| `adapters/file-download.js` | アダプター | エクスポートしたデータや共有ページを、ファイルとしてダウンロードさせる | R-保持-1 |
 | `ui/html.js` | 画面 | エスケープ付きの HTML の組み立て（2.4） | R-安全-1 |
 | `ui/dialogs.js` | 画面 | `alert` `confirm` `prompt` の窓口 | R-構成-2 |
-| `ui/*-view.js` | 画面 | 画面ごとに 1 ファイル。一覧、本のカード、本の詳細、シリーズ詳細、シリーズの編集、本棚の管理、本棚の一覧、取り込み、本の追加、共有、ハイライト | R-構成-4 |
+| `ui/*-view.js` | 画面 | 画面ごとに 1 ファイル。一覧、本の詳細、シリーズ詳細、シリーズの編集、本棚の管理、本棚の一覧、取り込み、本の追加、共有、データの出し入れ（エクスポート、サーバーデータの適用、蔵書のクリア）、ハイライト。複数の画面が使う本のカードは `ui/book-card.js` に置く | R-構成-4 |
 | `main.js` | 画面 | 部品を作ってつなぎ、起動時の失敗を画面に出す | R-失敗-1 |
 
 ### 2.3 データの形と流れ
@@ -150,6 +158,20 @@ js/
 localStorage の実装は、今と同じ 2 つのキーに同じ形で書く（R-保持-2）。保存先をサーバーに移すとき（Issue #17）は、
 この実装を差し替える。読み書きを非同期にしておくのは、そのためである。
 
+#### 2 つのキーに分けて書くことへの備え
+
+localStorage には、2 つのキーをまとめて書く手段がない。1 つめを書いた後に失敗すると（容量の上限、ページを閉じた）、
+蔵書とユーザーデータの世代がずれる。保存先を移す（Issue #17）までの間、次の決まりで、ずれてもデータを失わないようにする（R-データ-6）。
+
+- **書く順番**: 蔵書（`bookLog_library`）を先に、ユーザーデータ（`bookLog_userData`）を後に書く。
+  途中で失敗したときに残るずれを、「ユーザーデータが、蔵書にない本の ID を指している」「蔵書にある本の付随データがまだない」の
+  2 通りに限るためである。どちらも、本そのものは失わない
+- **保存は 1 つずつ**: 前の保存が終わる前に次の保存を始めない。セッションが保存を順に並べる
+- **読み込みはずれを許す**: 蔵書にない本の ID を指すメモ、本棚の中身、並び順、シリーズ設定があっても、エラーにしない。
+  データには残したまま、表示と集計の対象から外す。付随データのない本は、メモなし・星評価なしの本として扱う
+- **失敗は知らせる**: 保存の失敗は例外にして画面に出す（2.5）。画面の状態は、保存できた内容に戻さず、
+  再読み込みを促す
+
 ### 2.4 HTML の組み立て
 
 埋め込む値を必ずエスケープする、タグ付きテンプレートを使う（R-安全-1）。
@@ -165,12 +187,17 @@ setHtml(container, list);
 - 要素に入れるのは `setHtml(element, safeHtml)` だけにし、`ui/` で `innerHTML` に直接代入しない。
   直接の代入が残っていないことを、テストでソースを調べて確かめる
 - メモの Markdown のリンクは、エスケープした後に、決めた形のリンクだけを `html` で組み立てる
+- エスケープだけでは、リンク先の安全は守れない（`javascript:` で始まる URL は、エスケープしても動く）。
+  データ由来の URL を `href` や `src` に入れるときは、`safeUrl(value)` を通す（R-安全-3）。`safeUrl` は `URL` として解釈でき、
+  種類が `https:` か `http:` のものだけを通す。それ以外は、リンクにせず文字のまま表示する。
+  対象は、メモのリンク、表紙画像の URL、ストアへのリンク、共有ページの URL
 - `onclick="..."` の属性は使わず、`addEventListener` で受ける
 
 ### 2.5 失敗の扱い
 
 | 場面 | 今 | これから |
 | --- | --- | --- |
+| localStorage のユーザーデータが JSON として壊れている | 例外になり、「データの読み込みに失敗しました」と出る | 例外。どのデータが壊れているかと、直し方を出して止まる |
 | localStorage の蔵書が JSON として壊れている | 黙って `library.json` を読む | 例外。画面に「保存データが壊れている」ことと、直し方を出して止まる |
 | `data/library.json` がない（初めての起動） | 空の蔵書 | 空の蔵書（今と同じ） |
 | `data/library.json` があるが読めない、形が違う | 空の蔵書で続ける | 例外。どの項目がなぜ不正かを出して止まる |
@@ -186,7 +213,7 @@ setHtml(container, list);
 | --- | --- | --- | --- | --- |
 | 1 | スクリプトの読み込み方 | ES モジュール（`<script type="module">` と `import` / `export`）に変える | 依存が `import` 文として見え、向きをテストで確かめられる。ユニットテストはファイルをそのまま `import` できる。ビルドは要らない | 今のまま `window` に置く。変更は小さいが、依存の向きを確かめにくく、読み込み順を手で保つ必要がある |
 | 2 | 状態の持ち方 | `library-session` が 1 つの状態を持ち、変わったら購読者に知らせる | `saveUserData(); applyFilters(); updateStats();` のような、呼び忘れると画面が古くなる並びをなくせる | 今のまま、操作のたびに画面側が更新を呼ぶ |
-| 3 | 進める順番 | データの層（タスク 1〜4）を先に済ませ、読書ログ機能と Issue #17 はその上に作る。画面の分割（タスク 5 以降）は、それらと並行して進めてよい | 読書ログも #17 も、データの読み書きを変える。先に 1 か所にまとめておくと、足す場所が 1 つで済む | 画面の分割まで全部終えてから機能に進む。安全だが、機能の追加が遅れる |
+| 3 | 進める順番 | データの層（タスク 1〜4）を先に済ませ、読書ログ機能と Issue #17 はその上に作る。画面の分割（タスク 7 以降）は、それらと並行して進めてよい | 読書ログも #17 も、データの読み書きを変える。先に 1 か所にまとめておくと、足す場所が 1 つで済む | 画面の分割まで全部終えてから機能に進む。安全だが、機能の追加が遅れる |
 | 4 | 握りつぶしていた失敗の扱い | 2.5 のとおり、例外にして画面に出す | 開発フェーズでは、問題を早く見つけることを優先する | 今の振る舞いを保つ |
 
 ### ES モジュールにするときの注意
