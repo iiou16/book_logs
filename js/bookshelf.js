@@ -2197,11 +2197,12 @@ class BookLogApp {
             bookList.appendChild(bookItem);
         });
 
-        // 表示件数を更新
-        this.updateBookListStats(books.length, visibleCount, existingBookIds.size);
+        // 非表示にした本も含めて数え、フィルターを切り替えても新規とインポート済みの冊数を変えない
+        const existingBookCount = books.filter(book => existingBookIds.has(book.bookId)).length;
+        this.updateBookListStats(books.length, visibleCount, existingBookCount);
     }
 
-    updateBookListStats(totalBooks, visibleBooks, existingBooks) {
+    updateBookListStats(totalBooks, visibleBooks, existingBookCount) {
         // 統計情報を表示する要素を追加/更新
         let statsElement = document.getElementById('book-list-stats');
         if (!statsElement) {
@@ -2211,9 +2212,9 @@ class BookLogApp {
             document.getElementById('book-list').parentNode.insertBefore(statsElement, document.getElementById('book-list'));
         }
 
-        const newBooks = totalBooks - existingBooks;
+        const newBooks = totalBooks - existingBookCount;
         statsElement.innerHTML = `
-            📊 総数: ${totalBooks}冊 | 新規: ${newBooks}冊 | インポート済み: ${existingBooks}冊 | 表示中: ${visibleBooks}冊
+            📊 総数: ${totalBooks}冊 | 新規: ${newBooks}冊 | インポート済み: ${existingBookCount}冊 | 表示中: ${visibleBooks}冊
         `;
     }
     
