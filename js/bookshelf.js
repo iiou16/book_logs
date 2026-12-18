@@ -321,6 +321,7 @@ class BookLogApp {
         document.getElementById('import-from-file').addEventListener('click', () => {
             this.importFromFile();
         });
+        this.setupBookSelectionListeners();
 
         // Bookshelf display toggle
         const toggleBtn = document.getElementById('toggle-bookshelf-display');
@@ -2161,8 +2162,6 @@ class BookLogApp {
         // 本のリストを生成（フィルター機能付き）
         this.renderBookList(books, existingBookIds);
 
-        // イベントリスナーを追加
-        this.setupBookSelectionListeners();
         this.updateSelectedCount();
     }
 
@@ -2217,6 +2216,13 @@ class BookLogApp {
         `;
     }
     
+    /**
+     * 取り込む本を選ぶ画面のボタンとチェックボックスに、操作したときの処理を登録する。
+     *
+     * 前提: 起動時に setupEventListeners() から 1 回だけ呼ぶこと。addEventListener は
+     * 呼ぶたびに処理を足すため、画面を開くたびに呼ぶと 1 回の操作で処理が何度も走る。
+     * 登録した処理は操作されたときに this.pendingImportBooks を読むので、起動時に登録してよい。
+     */
     setupBookSelectionListeners() {
         // フィルター変更時にリストを再描画
         document.getElementById('hide-existing-books').addEventListener('change', () => {
