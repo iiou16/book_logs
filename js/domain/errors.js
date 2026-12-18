@@ -6,9 +6,10 @@
 class InvalidBookRecordError extends Error {
     /**
      * @param {string} message - どの本の、どの項目が、なぜ不正かを含むメッセージ
+     * @param {{cause?: unknown}} [options] - 別の例外から変換したときに、元の例外を cause に渡す
      */
-    constructor(message) {
-        super(message);
+    constructor(message, options) {
+        super(message, options);
         this.name = 'InvalidBookRecordError';
     }
 }
@@ -19,9 +20,10 @@ class InvalidBookRecordError extends Error {
 class InvalidLibraryFileError extends Error {
     /**
      * @param {string} message - どの項目が、なぜ不正かを含むメッセージ
+     * @param {{cause?: unknown}} [options] - 別の例外から変換したときに、元の例外を cause に渡す
      */
-    constructor(message) {
-        super(message);
+    constructor(message, options) {
+        super(message, options);
         this.name = 'InvalidLibraryFileError';
     }
 }

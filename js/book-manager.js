@@ -1,6 +1,7 @@
 import { STORAGE_KEYS } from './adapters/storage-keys.js';
 import { createBookRecord } from './domain/book.js';
 import { parseLibraryFile } from './domain/library-file.js';
+import { InvalidBookRecordError, InvalidLibraryFileError } from './domain/errors.js';
 
 // Amazon は外部サイトへの埋め込み（iframe）を禁じているため、この URL へのリンクは別タブ（target="_blank"）で開くこと
 const KINDLE_READER_BASE_URL = 'https://read.amazon.co.jp/';
@@ -36,6 +37,12 @@ class BookManager {
                 // Data restored from localStorage
                 return;
             } catch (error) {
+                // 本として扱えないデータを黙って library.json に置き換えると、次の保存でブラウザの蔵書を失うため、止めて知らせる
+                if (error instanceof InvalidBookRecordError) {
+                    throw new InvalidBookRecordError(
+                        `ブラウザに保存されている蔵書に、本として扱えないデータがあります: ${error.message}`, { cause: error }
+                    );
+                }
                 // LocalStorage loading error (fallback to file)
             }
         }
@@ -56,6 +63,10 @@ class BookManager {
             };
             // Data loaded from library.json
         } catch (error) {
+            // 形が不正なファイルを空の蔵書として扱うと、ファイルの誤りに気づけないため、止めて知らせる
+            if (error instanceof InvalidLibraryFileError) {
+                throw error;
+            }
             // ファイルが存在しない場合は空の蔵書で初期化（自動インポートしない）
             // Initializing empty library (no library.json found)
             this.library = {

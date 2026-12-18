@@ -1,6 +1,7 @@
 import { STORAGE_KEYS, StorageKeyConflictError, migrateLegacyStorageKeys } from './adapters/storage-keys.js';
 import { BookManager } from './book-manager.js';
 import { parseLibraryFile, serializeLibraryFile } from './domain/library-file.js';
+import { InvalidBookRecordError, InvalidLibraryFileError } from './domain/errors.js';
 import { HighlightsManager } from './highlights.js';
 import { SeriesManager } from './domain/series.js';
 import { SeriesEditor } from './series-editor.js';
@@ -66,10 +67,26 @@ class BookLogApp {
             this.hideLoading();
         } catch (error) {
             console.error('初期化エラー:', error);
-            // キーの衝突は利用者が自分で直すしかないため、直し方を含むメッセージをそのまま見せる
-            this.showError(error instanceof StorageKeyConflictError ? error.message : 'データの読み込みに失敗しました。');
+            this.showError(this.describeStartupError(error));
             this.hideLoading();
         }
+    }
+
+    /**
+     * 起動に失敗した理由を、画面に出す文にする。
+     * @param {Error} error - 起動の途中で投げられた例外
+     * @returns {string} 利用者に見せる文
+     */
+    describeStartupError(error) {
+        // キーの衝突は利用者が自分で直すしかないため、直し方を含むメッセージをそのまま見せる
+        if (error instanceof StorageKeyConflictError) {
+            return error.message;
+        }
+        // データのどこが不正かが分からないと直せないため、理由を添える
+        if (error instanceof InvalidBookRecordError || error instanceof InvalidLibraryFileError) {
+            return `データの読み込みに失敗しました。${error.message}`;
+        }
+        return 'データの読み込みに失敗しました。';
     }
 
     async loadData() {
@@ -114,6 +131,10 @@ class BookLogApp {
                     );
                 }
             } catch (error) {
+                // 形が不正なファイルを既定のデータに置き換えると、本棚やメモを持つファイルの誤りに気づけないため、止めて知らせる
+                if (error instanceof InvalidLibraryFileError) {
+                    throw error;
+                }
                 console.error('Failed to load library.json:', error);
                 console.log('Using default user data');
                 this.userData = this.createDefaultUserData();
@@ -3287,7 +3308,7 @@ class BookLogApp {
 
     showError(message) {
         const bookshelf = document.getElementById('bookshelf');
-        bookshelf.innerHTML = `<div class="error-message">❌ ${message}</div>`;
+        bookshelf.innerHTML = `<div class="error-message">❌ ${this.escapeHtml(message)}</div>`;
     }
     
     generateStarRating(rating) {

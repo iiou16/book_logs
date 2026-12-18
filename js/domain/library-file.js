@@ -33,7 +33,8 @@ const SETTINGS_EXCLUDED_FROM_FILE = Object.freeze(['affiliateId']);
 /**
  * @typedef {Object} LibraryFileContent
  * @property {import('./book.js').BookRecord[]} books
- * @property {Object<string, BookNote>} notes - bookId をキーにしたメモと星評価。蔵書にない本のキーは書き出さない
+ * @property {Object<string, BookNote>} notes - bookId をキーにしたメモと星評価。蔵書にない本のメモと星評価は書き出さないが、
+ *     stats.notesCount には notes のキーの数をそのまま書く
  * @property {Object[]} bookshelves
  * @property {Object<string, string[]>} bookOrder
  * @property {Object} seriesOverrides
@@ -64,7 +65,7 @@ function parseFileBook(bookKey, fileBook) {
         if (!(error instanceof InvalidBookRecordError)) {
             throw error;
         }
-        throw new InvalidLibraryFileError(`books["${bookKey}"] が不正です: ${error.message}`);
+        throw new InvalidLibraryFileError(`books["${bookKey}"] が不正です: ${error.message}`, { cause: error });
     }
 
     const hasNote = Boolean(fileBook.memo) || Boolean(fileBook.rating);
