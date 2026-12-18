@@ -60,6 +60,20 @@ async function openAndCloseBookSelection(page) {
 }
 
 /**
+ * 1 回目のファイルの本を選んで取り込み、取り込み画面を閉じる。
+ * 取り込みを終えた後に取り込み画面を開き直したときの状態を確かめるため、開き直す前に呼ぶ。
+ * @param {import('@playwright/test').Page} page
+ */
+async function importFirstFileAndCloseModal(page) {
+    await openBookSelection(page, FIRST_FILE_BOOKS);
+    await page.locator('#select-all-books').click();
+    await page.locator('#import-selected-books').click();
+    await expect(page.locator('#book-selection')).toBeHidden();
+    await page.locator('#import-modal-close').click();
+    await expect(page.locator('#import-modal')).toBeHidden();
+}
+
+/**
  * 呼ばれた回数を数えるメソッド。window.bookshelf から辿るパスで表す。
  * @typedef {'bookManager.importSelectedBooks' | 'cancelImport' | 'updateSelectedCount'} CountedMethodPath
  */
@@ -156,6 +170,39 @@ test('再読み込みせずに選択画面を開き直しても、「キャン�
 
     await expect(page.locator('#book-selection')).toBeHidden();
     expect(await readCallCount(page, 'cancelImport')).toBe(1);
+});
+
+test('本を取り込んだ後に再読み込みせずに取り込み画面を開き直すと、ファイルを選ぶ欄が表示される', async ({ page }) => {
+    await importFirstFileAndCloseModal(page);
+
+    await page.locator('#import-kindle').click();
+
+    await expect(page.locator('.import-options')).toBeVisible();
+    await expect(page.locator('#book-selection')).toBeHidden();
+});
+
+test('本を取り込んだ後に再読み込みせずに別のファイルを選ぶと、続けてそのファイルの本を取り込める', async ({ page }) => {
+    await importFirstFileAndCloseModal(page);
+    await openBookSelection(page, SECOND_FILE_BOOKS);
+
+    await page.locator('#select-all-books').click();
+    await page.locator('#import-selected-books').click();
+
+    await expect(page.locator('#book-selection')).toBeHidden();
+    const importedBookIds = await page.evaluate(() =>
+        window.bookshelf.books.map(book => book.bookId).filter(bookId => bookId.startsWith('K')).sort());
+    expect(importedBookIds).toEqual(['K000000001', 'K000000002', 'K000000003']);
+});
+
+test('本を選ぶ画面のまま取り込み画面を閉じて開き直すと、ファイルを選ぶ欄から始まる', async ({ page }) => {
+    await openBookSelection(page, FIRST_FILE_BOOKS);
+    await page.locator('#import-modal-close').click();
+    await expect(page.locator('#import-modal')).toBeHidden();
+
+    await page.locator('#import-kindle').click();
+
+    await expect(page.locator('.import-options')).toBeVisible();
+    await expect(page.locator('#book-selection')).toBeHidden();
 });
 
 test('蔵書より冊数が少なく、蔵書に無い本だけのファイルを選ぶと、新規にその冊数、インポート済みに 0 冊が出る', async ({ page }) => {
