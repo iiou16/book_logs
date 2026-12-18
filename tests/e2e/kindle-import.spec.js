@@ -172,7 +172,7 @@ test('再読み込みせずに選択画面を開き直しても、「キャン�
     expect(await readCallCount(page, 'cancelImport')).toBe(1);
 });
 
-test('本を取り込んだ後に再読み込みせずに取り込み画面を開き直すと、ファイルを選ぶ欄が表示される', async ({ page }) => {
+test('本を取り込んだ後に再読み込みせずに取り込み画面を開き直すと、ファイルを選ぶ欄から始まる',async ({ page }) => {
     await importFirstFileAndCloseModal(page);
 
     await page.locator('#import-kindle').click();
