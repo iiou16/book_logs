@@ -70,5 +70,4 @@ function migrateLegacyStorageKeys(storage) {
         });
 }
 
-// グローバルに公開
 export { STORAGE_KEYS, LEGACY_STORAGE_KEYS, StorageKeyConflictError, migrateLegacyStorageKeys };

@@ -516,5 +516,4 @@ class SeriesManager {
     }
 }
 
-// グローバルに公開
 export { SeriesManager, InvalidSeriesOverrideError };
