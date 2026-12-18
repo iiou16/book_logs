@@ -39,9 +39,10 @@ async function openBookDetail(page, bookId) {
 }
 
 /**
- * 詳細画面の編集で変更後商品コードを入れて保存する。保存完了の通知は閉じる。
+ * 詳細画面の編集で変更後商品コードを入れて保存し、表示の画面に戻るまで待つ。
+ * 保存完了の alert は beforeEach で登録したハンドラが閉じる。
  * @param {import('@playwright/test').Page} page
- * @param {string} updatedBookId - 変更後商品コード欄に入れる値
+ * @param {string} updatedBookId - 変更後商品コード欄に入れる値。空文字なら変更後商品コードを消す
  */
 async function saveUpdatedBookId(page, updatedBookId) {
     await page.locator('#book-modal .edit-mode-btn').click();
@@ -124,6 +125,18 @@ test('変更後商品コードはエクスポートした library.json に updat
     const exported = await exportLibrary(page);
 
     expect(exported.books[TARGET_BOOK_ID].updatedBookId).toBe(UPDATED_BOOK_ID);
+});
+
+test('変更後商品コードを空にして保存すると、詳細画面からもエクスポートからも消える', async ({ page }) => {
+    await openBookDetail(page, TARGET_BOOK_ID);
+    await saveUpdatedBookId(page, UPDATED_BOOK_ID);
+
+    await saveUpdatedBookId(page, '');
+
+    await expect(updatedBookIdLine(page)).toHaveCount(0);
+    await closeBookDetail(page);
+    const exported = await exportLibrary(page);
+    expect(exported.books[TARGET_BOOK_ID]).not.toHaveProperty('updatedBookId');
 });
 
 test('変更後商品コードのない本は、エクスポートに updatedBookId を含まない', async ({ page }) => {
