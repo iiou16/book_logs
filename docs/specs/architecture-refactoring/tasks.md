@@ -32,7 +32,7 @@
 - ブランチ: `refactor/library-file-codec`
 - 要件: R-データ-1、R-データ-2、R-保持-3、R-失敗-3
 - 内容
-  - `domain/book.js` `domain/user-data.js` `domain/library-file.js` `domain/errors.js` を作る
+  - `domain/book.js` `domain/library-file.js` `domain/errors.js` を作る
   - `BookManager.normalizeBook`、`BookLogApp.loadData` の変換、`syncFromServer` の変換、`exportUnifiedData` の組み立てを、`library-file.js` の呼び出しに置き換える
   - メモと星評価を `notes` だけに持つ（設計 2.3）
   - 本の項目を手で並べている、使われていない `autoSaveUserDataFile` を消す
@@ -40,7 +40,11 @@
   - 全項目を入れたデータが、書き出しと読み込みで元に戻る
   - 古い形式（`asin`、`updatedAsin`、`seriesOverrides` のないファイル）が読める
   - 形が不正なファイルは、どの項目がなぜ不正かを含む `InvalidLibraryFileError` になる
-- 完了の条件: 本の項目を並べている場所が、`domain/` の中だけになる
+- 完了の条件: 本の項目を並べている場所が、`domain/book.js` だけになる
+- 振る舞いの変更
+  - `books` のない `library.json` を「サーバーデータを適用」で読むと、適用せずにエラーを出す（今は、本棚や設定だけを適用していた）
+  - エクスポートで、本にない項目を作った値で埋めない（今は、購入日がなければ今の時刻、読書の状態がなければ `UNREAD` などを書いていた）
+  - `updatedBookId` と古い `updatedAsin` の両方がある本は、`updatedBookId` を使う（今は `updatedAsin` を使っていた）
 
 ### タスク 3: 保存と読み込みの経路を 1 つにする
 
@@ -62,7 +66,8 @@
 - ブランチ: `refactor/library-session`
 - 要件: R-データ-5、R-構成-5、R-テスト-1
 - 内容
-  - `usecases/library-session.js` を作り、蔵書とユーザーデータを 1 つの状態として持つ
+  - `usecases/library-session.js` と `domain/user-data.js` を作り、蔵書とユーザーデータを 1 つの状態として持つ
+  - `domain/settings.js` に設定のスキーマを作り、既定値を 1 か所にまとめる（設計 2.6）
   - 本と付随データの両方を変える操作（本の削除、商品コードの変更、蔵書のクリア、サーバーデータの適用）を、ドメインの関数とセッションの操作に移す
   - `BookLogApp`、`SeriesEditor`、`HighlightsManager`、共有ページの生成が、セッションを通して状態を読み書きするように直す
   - `usecases/transfer-library.js` にエクスポートとサーバーデータの適用を移す
@@ -110,4 +115,6 @@
 
 | タスク | 状態 | PR |
 | --- | --- | --- |
-| 1〜13 | 未着手 | — |
+| 1 | 完了 | #26 |
+| 2 | 実装済み（PR のレビュー中） | — |
+| 3〜13 | 未着手 | — |
