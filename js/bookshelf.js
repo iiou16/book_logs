@@ -724,10 +724,16 @@ class BookLogApp {
         }
     }
 
+    /**
+     * 文字列を、HTML の本文と属性値のどちらに埋め込んでも文字として表示される形にする。
+     * @param {string|null|undefined} text - 埋め込む文字列。null と undefined は空文字として扱う
+     * @returns {string} &, <, >, ", ' を文字参照に置き換えた文字列
+     */
     escapeHtml(text) {
         const div = document.createElement('div');
         div.textContent = text;
-        return div.innerHTML;
+        // innerHTML は引用符を置き換えないため、属性値に埋め込んでも値の外に出ないようにここで置き換える
+        return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
     /**
@@ -1117,7 +1123,7 @@ class BookLogApp {
                             <p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>著者:</strong> ${book.authors}</p>
                             <p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>購入日:</strong> ${new Date(book.acquiredTime).toLocaleDateString('ja-JP')}</p>
                             <p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>商品コード:</strong> ${book.bookId}</p>
-                            ${book.updatedBookId ? `<p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>変更後商品コード:</strong> ${book.updatedBookId}</p>` : ''}
+                            ${book.updatedBookId ? `<p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>変更後商品コード:</strong> ${this.escapeHtml(book.updatedBookId)}</p>` : ''}
                         </div>
                         <div class="book-edit-section" ${!isEditMode ? 'style="display: none;"' : ''}>
                             <div class="edit-field">
@@ -1139,7 +1145,7 @@ class BookLogApp {
                             </div>
                             <div class="edit-field">
                                 <label>🔗 変更後商品コード（オプション）</label>
-                                <input type="text" class="edit-updated-asin" data-book-id="${book.bookId}" value="${book.updatedBookId || ''}" placeholder="新しい商品コードがある場合のみ入力" maxlength="10" pattern="[A-Z0-9]{10}" />
+                                <input type="text" class="edit-updated-asin" data-book-id="${book.bookId}" value="${this.escapeHtml(book.updatedBookId)}" placeholder="新しい商品コードがある場合のみ入力" maxlength="10" pattern="[A-Z0-9]{10}" />
                                 <small class="field-help">※ Amazonで商品コードが変更された場合の新しいコードを入力</small>
                             </div>
                             <div class="edit-actions" style="margin-top: 1rem; display: flex; gap: 0.5rem;">
