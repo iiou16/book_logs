@@ -15,6 +15,11 @@ const SECOND_FILE_BOOKS = [
     { bookId: 'K000000002', title: '取り込み物語 2', authors: '著者K', acquiredTime: 1700000000000, readStatus: 'UNKNOWN', productImage: '' },
     { bookId: 'K000000003', title: '取り込み物語 3', authors: '著者K', acquiredTime: 1700000000000, readStatus: 'UNKNOWN', productImage: '' }
 ];
+// 蔵書に無い本 1 冊と、テスト用の蔵書にある「冒険譚 1」1 冊が入ったファイル
+const NEW_AND_EXISTING_FILE_BOOKS = [
+    { bookId: 'K000000004', title: '取り込み物語 4', authors: '著者K', acquiredTime: 1700000000000, readStatus: 'UNKNOWN', productImage: '' },
+    { bookId: 'B000000001', title: '冒険譚 1', authors: '著者A', acquiredTime: 1700000000000, readStatus: 'READ', productImage: '' }
+];
 
 /**
  * 「Kindleインポート」からファイルを選んで読み込み、本を選ぶ画面を出す。
@@ -141,4 +146,27 @@ test('再読み込みせずに選択画面を開き直しても、「キャン�
 
     await expect(page.locator('#book-selection')).toBeHidden();
     expect(await readCallCount(page, 'cancelImport')).toBe(1);
+});
+
+test('蔵書に無い本だけのファイルを選ぶと、新規にその冊数、インポート済みに 0 冊が出る', async ({ page }) => {
+    await openBookSelection(page, FIRST_FILE_BOOKS);
+
+    await expect(page.locator('#book-list-stats'))
+        .toHaveText('📊 総数: 1冊 | 新規: 1冊 | インポート済み: 0冊 | 表示中: 1冊');
+});
+
+test('蔵書にある本を含むファイルを選ぶと、インポート済みにファイルの本のうち登録済みの冊数が出る', async ({ page }) => {
+    await openBookSelection(page, NEW_AND_EXISTING_FILE_BOOKS);
+
+    await expect(page.locator('#book-list-stats'))
+        .toHaveText('📊 総数: 2冊 | 新規: 1冊 | インポート済み: 1冊 | 表示中: 1冊');
+});
+
+test('「インポート済みの本を非表示にする」を外しても、新規とインポート済みの冊数は変わらず表示中だけが変わる', async ({ page }) => {
+    await openBookSelection(page, NEW_AND_EXISTING_FILE_BOOKS);
+
+    await page.locator('#hide-existing-books').uncheck();
+
+    await expect(page.locator('#book-list-stats'))
+        .toHaveText('📊 総数: 2冊 | 新規: 1冊 | インポート済み: 1冊 | 表示中: 2冊');
 });
