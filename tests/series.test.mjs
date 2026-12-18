@@ -1,21 +1,6 @@
-const { describe, test } = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-
-/**
- * ブラウザ向けの js/series-manager.js を読み込み、window に公開されるクラスを返す。
- *
- * 本体はモジュールではなく window に代入して公開するので、window の代わりのオブジェクトを渡して実行する。
- */
-function loadSeriesModule() {
-    const source = fs.readFileSync(path.join(__dirname, '..', 'js', 'series-manager.js'), 'utf8');
-    const windowStub = {};
-    new Function('window', source)(windowStub);
-    return windowStub;
-}
-
-const { SeriesManager, InvalidSeriesOverrideError } = loadSeriesModule();
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { SeriesManager, InvalidSeriesOverrideError } from '../js/domain/series.js';
 
 function createBook(bookId, title) {
     return { bookId, title, authors: '著者A' };

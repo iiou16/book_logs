@@ -71,7 +71,4 @@ function migrateLegacyStorageKeys(storage) {
 }
 
 // グローバルに公開
-window.STORAGE_KEYS = STORAGE_KEYS;
-window.LEGACY_STORAGE_KEYS = LEGACY_STORAGE_KEYS;
-window.StorageKeyConflictError = StorageKeyConflictError;
-window.migrateLegacyStorageKeys = migrateLegacyStorageKeys;
+export { STORAGE_KEYS, LEGACY_STORAGE_KEYS, StorageKeyConflictError, migrateLegacyStorageKeys };

@@ -1,3 +1,5 @@
+import { SeriesManager, InvalidSeriesOverrideError } from './domain/series.js';
+
 // Series Editor - 「シリーズにまとめる」画面
 // 自動判定でシリーズにまとまらない本をまとめたり、誤ってまとまった本を外したりする
 
@@ -396,5 +398,4 @@ class SeriesEditor {
     }
 }
 
-// グローバルに公開
-window.SeriesEditor = SeriesEditor;
+export { SeriesEditor };

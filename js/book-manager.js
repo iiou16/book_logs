@@ -1,3 +1,5 @@
+import { STORAGE_KEYS } from './adapters/storage-keys.js';
+
 // Amazon は外部サイトへの埋め込み（iframe）を禁じているため、この URL へのリンクは別タブ（target="_blank"）で開くこと
 const KINDLE_READER_BASE_URL = 'https://read.amazon.co.jp/';
 
@@ -880,3 +882,5 @@ class AutoSaveManager {
         });
     }
 }
+
+export { BookManager };

@@ -267,3 +267,5 @@ class HighlightsManager {
 }
 
 // HighlightsManager is now initialized directly in bookshelf.js after bookshelf is ready
+
+export { HighlightsManager };
