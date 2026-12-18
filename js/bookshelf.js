@@ -2308,8 +2308,9 @@ class BookLogApp {
     }
 
     /**
-     * 取り込み画面を、ファイルを選ぶ欄だけが出ている最初の状態に戻す。
-     * 本を選ぶ画面を隠し、読み込んだファイルの本の一覧（this.pendingImportBooks）と読み込み元も捨てる。
+     * 取り込み画面を、本を選ぶ画面を隠してファイルを選ぶ欄を出した状態にする。
+     * 読み込んだファイルの本の一覧（this.pendingImportBooks）と読み込み元（this.importSource）も捨てる。
+     * ファイルを選ぶ欄で選んだファイルと、取り込み結果の表示はそのまま残す。
      */
     showImportFileOptions() {
         document.getElementById('book-selection').style.display = 'none';
@@ -2506,7 +2507,7 @@ class BookLogApp {
 
     /**
      * Kindleインポートモーダルを、ファイルを選ぶ欄から始まる状態で表示する。
-     * 前回は取り込みを終えた後や本を選ぶ途中で閉じられていることがあるため、開くたびに最初の状態に戻す。
+     * 前回は取り込みを終えた後や本を選ぶ途中で閉じられていることがあるため、開くたびにファイルを選ぶ欄へ戻す。
      */
     showImportModal() {
         this.showImportFileOptions();
