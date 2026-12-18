@@ -1,4 +1,4 @@
-// Virtual Bookshelf - Main JavaScript
+// book_log - Main JavaScript
 // Debug flag system
 const DEBUG = false; // Set to false for production
 
@@ -18,7 +18,7 @@ function debugError(...args) {
 const COVER_VIEW_MEMO_MAX_LENGTH = 300;
 const LIST_VIEW_MEMO_MAX_LENGTH = 400;
 
-class VirtualBookshelf {
+class BookLogApp {
     constructor() {
         this.books = [];
         this.userData = null;
@@ -41,6 +41,8 @@ class VirtualBookshelf {
 
     async init() {
         try {
+            // loadData が蔵書（BookManager の初期化）とユーザーデータを localStorage から読むため、その前に移す
+            migrateLegacyStorageKeys(localStorage);
             await this.loadData();
             this.setupEventListeners();
             this.updateBookshelfSelector();
@@ -56,7 +58,8 @@ class VirtualBookshelf {
             this.hideLoading();
         } catch (error) {
             console.error('初期化エラー:', error);
-            this.showError('データの読み込みに失敗しました。');
+            // キーの衝突は利用者が自分で直すしかないため、直し方を含むメッセージをそのまま見せる
+            this.showError(error instanceof StorageKeyConflictError ? error.message : 'データの読み込みに失敗しました。');
             this.hideLoading();
         }
     }
@@ -77,7 +80,7 @@ class VirtualBookshelf {
         }
         
         // Check localStorage first for user data
-        const savedUserData = localStorage.getItem('virtualBookshelf_userData');
+        const savedUserData = localStorage.getItem(STORAGE_KEYS.userData);
         
         if (savedUserData) {
             // Use localStorage data as primary source
@@ -1653,7 +1656,7 @@ class VirtualBookshelf {
     }
 
     saveUserData() {
-        localStorage.setItem('virtualBookshelf_userData', JSON.stringify(this.userData));
+        localStorage.setItem(STORAGE_KEYS.userData, JSON.stringify(this.userData));
     }
 
     // exportUserData function removed - replaced with exportUnifiedData
@@ -3028,7 +3031,7 @@ class VirtualBookshelf {
         }
 
         const exportSettings = {};
-        VirtualBookshelf.EXPORTABLE_SETTINGS.forEach(key => {
+        BookLogApp.EXPORTABLE_SETTINGS.forEach(key => {
             if (this.userData.settings[key] !== undefined) {
                 exportSettings[key] = this.userData.settings[key];
             }
@@ -3728,7 +3731,7 @@ function fallbackCopyToClipboard(text) {
 
 // Initialize when DOM is loaded
 document.addEventListener('DOMContentLoaded', () => {
-    window.bookshelf = new VirtualBookshelf();
+    window.bookshelf = new BookLogApp();
     window.lazyLoader = new LazyLoader();
 
     // Bookshelf management event listeners are handled in setupEventListeners

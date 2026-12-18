@@ -1,48 +1,7 @@
 // @ts-check
 // 「シリーズにまとめる」画面を、ブラウザで実際に操作して確かめる E2E テスト
-const path = require('node:path');
 const { test, expect } = require('@playwright/test');
-
-const FIXTURES_DIR = path.join(__dirname, 'fixtures');
-
-/**
- * テストで使う data/ 以下のファイル。実際の data/ は利用者の蔵書なので、テストでは読まずにこれを返す。
- * 蔵書は 11 冊で、「冒険譚 1」「冒険譚 2」と「星座の本 1〜3」はタイトルからの自動判定で、
- * 「春の章」「夏の章」は手動の設定で「四季物語」にまとまる。「冒険譚 完結編」は巻数を読み取れずシリーズに入らない。
- */
-const FIXTURE_FILES = {
-    'library.json': path.join(FIXTURES_DIR, 'library.json'),
-    'config.json': path.join(FIXTURES_DIR, 'config.json')
-};
-const FIXTURE_BOOK_COUNT = 11;
-
-/**
- * data/ 以下の読み込みをテスト用のファイルに差し替える。用意していないファイルは 404 にする。
- * @param {import('@playwright/test').Page} page
- */
-async function serveFixtureData(page) {
-    await page.route('**/data/**', route => {
-        const fileName = new URL(route.request().url()).pathname.split('/data/')[1];
-        if (fileName === 'highlights-index.json') {
-            return route.fulfill({ json: {} });
-        }
-        if (Object.hasOwn(FIXTURE_FILES, fileName)) {
-            return route.fulfill({ path: FIXTURE_FILES[fileName] });
-        }
-        return route.fulfill({ status: 404 });
-    });
-}
-
-/**
- * 本棚の初期化が終わるまで待つ。
- * @param {import('@playwright/test').Page} page
- */
-async function waitForBookshelf(page) {
-    await page.waitForFunction(
-        count => window.bookshelf?.seriesEditor !== undefined && window.bookshelf.books.length === count,
-        FIXTURE_BOOK_COUNT
-    );
-}
+const { FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf } = require('./fixture-data');
 
 /**
  * 今のシリーズを「シリーズ名: 巻数=タイトル / …」の形で返す。並び順はシリーズ名の順。
@@ -62,7 +21,7 @@ async function describeSeries(page) {
  */
 async function readStoredSeriesOverrides(page) {
     return page.evaluate(() =>
-        JSON.parse(localStorage.getItem('virtualBookshelf_userData')).seriesOverrides);
+        JSON.parse(localStorage.getItem(window.STORAGE_KEYS.userData)).seriesOverrides);
 }
 
 /**
@@ -142,7 +101,7 @@ test.beforeEach(async ({ page }) => {
     });
     await serveFixtureData(page);
     await page.goto('/');
-    await waitForBookshelf(page);
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
 });
 
 test('サイドバーから開き、検索した本に巻数を付けて既存のシリーズに足せる', async ({ page }) => {
@@ -197,7 +156,7 @@ test('シリーズ詳細から開いてチェックを外した本は、再読�
     await saveSeriesEditor(page);
 
     await page.reload();
-    await waitForBookshelf(page);
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
 
     expect(await describeSeries(page)).toContain('星座の本: 1=星座の本 1 / 3=星座の本 3');
     expect((await readStoredSeriesOverrides(page)).B000000012).toEqual({ excluded: true });
@@ -211,7 +170,7 @@ test('新しいシリーズを作ると、再読み込みしても残る', async
     await saveSeriesEditor(page);
 
     await page.reload();
-    await waitForBookshelf(page);
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
 
     expect(await describeSeries(page)).toContain('天体物語: 1=星の物語 / 2=月の物語');
 });
