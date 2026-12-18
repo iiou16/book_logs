@@ -28,14 +28,34 @@ function listModuleFiles() {
         .map(file => file.split(path.sep).join('/'));
 }
 
+/** 依存先のパスを取り出す書き方。import 文、export ... from 文、文字列を渡す動的な import() */
+const DEPENDENCY_PATTERNS = [
+    /^\s*import\s[^'"]*['"]([^'"]+)['"]/gm,
+    /^\s*export\s[^'";]*\sfrom\s*['"]([^'"]+)['"]/gm,
+    /\bimport\s*\(\s*['"]([^'"]+)['"]/g
+];
+
+/** 文字列でない値を渡す動的な import()。依存先をソースから読み取れない */
+const UNRESOLVABLE_IMPORT_PATTERN = /\bimport\s*\(\s*[^'"\s)]/;
+
 /**
- * モジュールが import しているファイルを、js/ からの相対パスで返す。
+ * モジュールのソースを読む。
+ * @param {string} moduleFile - js/ からの相対パス
+ * @returns {string}
+ */
+function readModuleSource(moduleFile) {
+    return fs.readFileSync(path.join(JS_ROOT, moduleFile), 'utf8');
+}
+
+/**
+ * モジュールが依存しているファイルを、js/ からの相対パスで返す。
  * @param {string} moduleFile - js/ からの相対パス
  * @returns {string[]}
  */
 function listImportedFiles(moduleFile) {
-    const source = fs.readFileSync(path.join(JS_ROOT, moduleFile), 'utf8');
-    const specifiers = [...source.matchAll(/^\s*import\s[^'"]*['"]([^'"]+)['"]/gm)].map(match => match[1]);
+    const source = readModuleSource(moduleFile);
+    const specifiers = DEPENDENCY_PATTERNS.flatMap(pattern =>
+        [...source.matchAll(pattern)].map(match => match[1]));
     return specifiers.map(specifier => path.posix.join(path.posix.dirname(moduleFile), specifier));
 }
 
@@ -51,6 +71,13 @@ function findLayerOrNull(moduleFile) {
 
 describe('モジュールの依存の向き', () => {
     const moduleFiles = listModuleFiles();
+
+    test('依存先をソースから読み取れない動的な import() を使っていない', () => {
+        const unresolvable = moduleFiles.filter(moduleFile =>
+            UNRESOLVABLE_IMPORT_PATTERN.test(readModuleSource(moduleFile)));
+
+        assert.deepEqual(unresolvable, []);
+    });
 
     test('import しているファイルがすべて js/ の中にある', () => {
         const missing = moduleFiles.flatMap(moduleFile =>
