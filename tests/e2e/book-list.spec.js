@@ -191,3 +191,144 @@ test('ページ送りのボタンを押すと、そのページの本を出し�
     await expect(page.locator('#bookshelf .book-item')).toHaveCount(FIXTURE_BOOK_COUNT - 10);
     await expect(page.locator('#pagination .next-page')).toBeDisabled();
 });
+
+/**
+ * テスト用の蔵書に手を加えたものを、蔵書ファイルとして返すようにする。
+ * @param {import('@playwright/test').Page} page
+ * @param {function(Object): void} modify - 蔵書ファイルの中身を受け取り、書き換える処理
+ */
+async function serveModifiedLibrary(page, modify) {
+    const library = JSON.parse(fs.readFileSync(FIXTURE_LIBRARY_PATH, 'utf8'));
+    modify(library);
+    await serveLibraryJson(page, library);
+}
+
+const SIX_BOOK_SHELF = {
+    id: 'shelf1', name: '棚',
+    books: ['B000000001', 'B000000002', 'B000000003', 'B000000004', 'B000000005', 'B000000006']
+};
+
+/**
+ * 5 冊ずつのページに分けた一覧を開き、2 ページ目へ移る。
+ * @param {import('@playwright/test').Page} page
+ */
+async function openSecondPage(page) {
+    await serveModifiedLibrary(page, library => {
+        library.bookshelves = [SIX_BOOK_SHELF];
+    });
+    await openUngroupedList(page);
+    await page.evaluate(() => window.bookshelf.bookListView.setBooksPerPage('5'));
+    await page.locator('#pagination .next-page').click();
+    await expect(page.locator('#pagination .current-page')).toHaveText('2');
+}
+
+const OPERATIONS_RETURNING_TO_FIRST_PAGE = [
+    { name: '検索する', operate: page => page.locator('#search-input').fill('の') },
+    { name: '並び順を変える', operate: page => page.locator('#sort-order').selectOption('title') },
+    { name: '本棚を切り替える', operate: page => page.locator('#bookshelf-selector').selectOption('shelf1') }
+];
+
+for (const { name, operate } of OPERATIONS_RETURNING_TO_FIRST_PAGE) {
+    test(`2 ページ目で${name}と、1 ページ目に戻る`, async ({ page }) => {
+        await openSecondPage(page);
+
+        await operate(page);
+
+        await expect(page.locator('#pagination .current-page')).toHaveText('1');
+        await expect(page.locator('#bookshelf .book-item')).toHaveCount(5);
+    });
+}
+
+test('2 ページ目で表示モードを切り替えても、2 ページ目のまま表示する', async ({ page }) => {
+    await openSecondPage(page);
+
+    await page.locator('#view-list').click();
+
+    await expect(page.locator('#bookshelf')).toHaveClass(/view-list/);
+    await expect(page.locator('#pagination .current-page')).toHaveText('2');
+});
+
+test('表示している本棚を消すと、全ての本の一覧に戻る', async ({ page }) => {
+    await serveModifiedLibrary(page, library => {
+        library.bookshelves = [SIX_BOOK_SHELF];
+    });
+    await openUngroupedList(page);
+    await page.locator('#bookshelf-selector').selectOption('shelf1');
+    await expect(page.locator('#bookshelf .book-item')).toHaveCount(SIX_BOOK_SHELF.books.length);
+
+    await page.locator('#manage-bookshelves').click();
+    await page.locator('.delete-bookshelf[data-id="shelf1"]').click();
+
+    await expect(page.locator('#bookshelf-selector')).toHaveValue('all');
+    await expect(page.locator('#bookshelf .book-item')).toHaveCount(FIXTURE_BOOK_COUNT);
+});
+
+test('保存されている表示の設定を、起動したときに一覧と操作部品に反映する', async ({ page }) => {
+    await page.route('**/data/config.json', route => route.fulfill({
+        json: {
+            defaultView: 'list', coverSize: 'large', booksPerPage: 25,
+            enableSeriesGrouping: false, sortOrder: 'title', sortDirection: 'asc'
+        }
+    }));
+
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+
+    await expect(page.locator('#bookshelf')).toHaveClass(/view-list/);
+    await expect(page.locator('#bookshelf')).toHaveClass(/size-large/);
+    await expect(page.locator('#bookshelf .book-item:not(.series-item)')).toHaveCount(FIXTURE_BOOK_COUNT);
+    await expect(page.locator('#cover-size')).toHaveValue('large');
+    await expect(page.locator('#books-per-page')).toHaveValue('25');
+    await expect(page.locator('#series-grouping')).not.toBeChecked();
+    await expect(page.locator('#sort-order')).toHaveValue('title');
+    await expect(page.locator('#sort-direction')).toHaveText('↑ 昇順（A→Z）');
+});
+
+test('表紙表示では切られる長さのメモを、リスト表示では最後まで出す', async ({ page }) => {
+    const memo = 'あ'.repeat(350);
+    await serveModifiedLibrary(page, library => {
+        library.books.B000000006.memo = memo;
+    });
+    await openUngroupedList(page);
+    const memoElement = page.locator('.book-item[data-book-id="B000000006"] .book-memo');
+    await expect(memoElement).toContainText('...');
+
+    await page.locator('#view-list').click();
+
+    await expect(memoElement).toHaveText(`📝 ${memo}`);
+});
+
+test('本棚を表示して本をドラッグすると、その本棚の並び順だけを書き換える', async ({ page }) => {
+    await serveModifiedLibrary(page, library => {
+        library.bookshelves = [{ id: 'shelf1', name: '棚', books: ['B000000006', 'B000000007', 'B000000008'] }];
+        library.bookOrder = { all: ['B000000013'] };
+    });
+    await openUngroupedList(page);
+    await page.locator('#bookshelf-selector').selectOption('shelf1');
+    await expect(page.locator('#bookshelf .book-item')).toHaveCount(3);
+
+    await page.locator('.book-item[data-book-id="B000000008"]')
+        .dragTo(page.locator('.book-item[data-book-id="B000000006"]'));
+
+    await expect(page.locator('#bookshelf .book-item').first()).toHaveAttribute('data-book-id', 'B000000008');
+    expect(await readListedBookIds(page)).toEqual(['B000000008', 'B000000006', 'B000000007']);
+    const bookOrder = await page.evaluate(() => window.bookshelf.userData.bookOrder);
+    expect(bookOrder).toEqual({ all: ['B000000013'], shelf1: ['B000000008', 'B000000006', 'B000000007'] });
+});
+
+test('表紙の画像を、カードを一覧に出した後で読み込む', async ({ page }) => {
+    const transparentPixelPng = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'
+    );
+    const imageUrl = 'https://images-na.ssl-images-amazon.com/images/I/cover.jpg';
+    await page.route(imageUrl, route => route.fulfill({ contentType: 'image/png', body: transparentPixelPng }));
+    await serveModifiedLibrary(page, library => {
+        library.books.B000000006.productImage = imageUrl;
+    });
+
+    await openUngroupedList(page);
+
+    const cover = page.locator('.book-item[data-book-id="B000000006"] img.book-cover');
+    await expect(cover).toHaveAttribute('src', imageUrl);
+    await expect(cover).not.toHaveClass(/lazy/);
+});
