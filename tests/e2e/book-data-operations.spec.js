@@ -311,3 +311,18 @@ test('Google Play Books の本を足すと、蔵書に入って保存される',
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT + 1);
     expect(await readStoredBookIds(page)).toContain('-DFzEAAAQBAJ');
 });
+
+test('操作を反映できなかったら、その理由を知らせる', async ({ page }) => {
+    const messages = [];
+    page.removeAllListeners('dialog');
+    page.on('dialog', dialog => {
+        messages.push(dialog.message());
+        return dialog.accept();
+    });
+
+    await page.evaluate(() => { window.bookshelf.setCoverSize('huge'); });
+
+    await expect.poll(() => messages).toHaveLength(1);
+    expect(messages[0]).toContain('操作を反映できませんでした');
+    expect(messages[0]).toContain('coverSize');
+});

@@ -1,6 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LibrarySession, openLibrarySession } from '../js/usecases/library-session.js';
+import { LibrarySession, SnapshotListenerError, openLibrarySession } from '../js/usecases/library-session.js';
+import { BookManager } from '../js/book-manager.js';
 import { applyLibraryFile, clearAllLibraryData, createLibraryFileData } from '../js/usecases/transfer-library.js';
 import { createLibrary } from '../js/domain/library.js';
 import { parseLibraryFile } from '../js/domain/library-file.js';
@@ -133,6 +134,20 @@ describe('LibrarySession: 状態の持ち方', () => {
         assert.equal(calls[0][1], before);
     });
 
+    test('購読者が例外を投げても、状態は入れ替え、残りの購読者にも知らせてから、SnapshotListenerError で拒否する', async () => {
+        const { session, repository } = createSession();
+        const notified = [];
+        session.subscribe(() => { throw new Error('描けません'); });
+        session.subscribe(snapshot => notified.push(snapshot));
+
+        await assert.rejects(session.setMemo('A', '新しいメモ'), error =>
+            error instanceof SnapshotListenerError && error.message.includes('描けません'));
+
+        assert.equal(session.userData.notes.A.memo, '新しいメモ');
+        assert.equal(repository.saved.length, 1);
+        assert.equal(notified.length, 1);
+    });
+
     test('ユーザーデータだけを変える操作は、蔵書のオブジェクトを同じまま保つ', async () => {
         const { session } = createSession();
         const libraryBefore = session.library;
@@ -210,6 +225,39 @@ describe('LibrarySession: 本の操作', () => {
         await assert.rejects(session.updateBook('A', { bookId: 'B' }), DuplicateBookError);
 
         assert.equal(session.snapshot, before);
+    });
+});
+
+describe('BookManager.importSelectedBooks', () => {
+    test('蔵書にない本だけを取り込み、蔵書にある本は重複として数える', async () => {
+        const { session } = createSession();
+
+        const result = await new BookManager(session).importSelectedBooks([
+            { bookId: 'A', title: '本 A' }, { bookId: 'C', title: '本 C' }
+        ]);
+
+        assert.deepEqual(session.books.map(book => book.bookId), ['A', 'B', 'C']);
+        assert.deepEqual([result.added, result.duplicates.map(book => book.bookId)], [1, ['A']]);
+    });
+
+    test('選んだ本どうしで ID が重なるときは、1 冊だけ取り込み、2 冊目を重複として数える', async () => {
+        const { session } = createSession();
+
+        const result = await new BookManager(session).importSelectedBooks([
+            { bookId: 'C', title: '本 C' }, { asin: 'C', title: '本 C（古い形式）' }
+        ]);
+
+        assert.deepEqual(session.books.map(book => book.bookId), ['A', 'B', 'C']);
+        assert.deepEqual([result.added, result.duplicates.map(book => book.bookId)], [1, ['C']]);
+    });
+
+    test('ID のない本は取り込まず、エラーとして数える', async () => {
+        const { session } = createSession();
+
+        const result = await new BookManager(session).importSelectedBooks([{ title: 'ID のない本' }]);
+
+        assert.equal(session.books.length, 2);
+        assert.deepEqual([result.added, result.errors.map(book => book.title)], [0, ['ID のない本']]);
     });
 });
 

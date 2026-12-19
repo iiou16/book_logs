@@ -39,6 +39,24 @@ function deepFreeze(value) {
     return Object.freeze(value);
 }
 
+/**
+ * 変更は保存できたが、それを知らせた購読者が例外を投げたことを表す。
+ * 状態は新しい内容に入れ替わっている。
+ */
+class SnapshotListenerError extends Error {
+    /**
+     * @param {unknown[]} listenerErrors - 購読者が投げた例外。呼んだ順
+     */
+    constructor(listenerErrors) {
+        const reasons = listenerErrors.map(error => (error instanceof Error ? error.message : String(error))).join(' / ');
+        super(`変更は保存しましたが、画面への反映に失敗しました。ページを再読み込みしてください: ${reasons}`, {
+            cause: listenerErrors[0]
+        });
+        this.name = 'SnapshotListenerError';
+        this.listenerErrors = listenerErrors;
+    }
+}
+
 class LibrarySession {
     /**
      * @param {LibraryRepository} repository - 状態の保存先
@@ -83,7 +101,8 @@ class LibrarySession {
      *
      * @param {(snapshot: LibrarySnapshot) => LibrarySnapshot} change - 今の状態から新しい状態を作る関数。
      *     渡された状態を書き換えてはならない
-     * @returns {Promise<void>} 保存と通知が済んだら解決する。change か保存が例外を投げたら、状態を変えずにその例外で拒否する
+     * @returns {Promise<void>} 保存と通知が済んだら解決する。change か保存が例外を投げたら、状態を変えずにその例外で拒否する。
+     *     購読者が例外を投げたら、状態は入れ替えたまま、残りの購読者にも知らせてから SnapshotListenerError で拒否する
      */
     applyChange(change) {
         const applied = this.lastChange.then(async () => {
@@ -91,11 +110,32 @@ class LibrarySession {
             const next = deepFreeze(change(previous));
             await this.repository.save(next, previous);
             this.snapshot = next;
-            this.listeners.forEach(listener => listener(next, previous));
+            this.notifyListeners(next, previous);
         });
         // 失敗は applied を受け取った呼び出し元に伝わる。次の変更まで止めないよう、順番待ちの側では失敗を引き継がない
         this.lastChange = applied.catch(() => undefined);
         return applied;
+    }
+
+    /**
+     * すべての購読者に、状態が変わったことを知らせる。
+     * @param {LibrarySnapshot} snapshot
+     * @param {LibrarySnapshot} previous
+     * @throws {SnapshotListenerError} 購読者が例外を投げたとき。残りの購読者にも知らせてから投げる
+     */
+    notifyListeners(snapshot, previous) {
+        const listenerErrors = [];
+        this.listeners.forEach(listener => {
+            try {
+                listener(snapshot, previous);
+            } catch (error) {
+                // 1 つの購読者の失敗で、ほかの購読者が古い状態のまま残らないよう、全員に知らせ終えてからまとめて投げる
+                listenerErrors.push(error);
+            }
+        });
+        if (listenerErrors.length > 0) {
+            throw new SnapshotListenerError(listenerErrors);
+        }
     }
 
     /**
@@ -321,4 +361,4 @@ function createInitialUserData(libraryFile, createdAt) {
         : userDataOperations.createUserDataFromLibraryFile(libraryFile, createdAt);
 }
 
-export { LibrarySession, openLibrarySession };
+export { LibrarySession, SnapshotListenerError, openLibrarySession };

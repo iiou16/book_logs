@@ -233,6 +233,8 @@ test('ブラウザへの保存に失敗したら、保存できなかったこ�
     await expect.poll(() => messages).toHaveLength(1);
     expect(messages[0]).toContain('ユーザーデータをブラウザに保存できませんでした');
     expect(messages[0]).toContain('保存されていません');
+    expect(await page.evaluate(() => window.bookshelf.userData.settings.coverSize)).toBe('medium');
+    await expect(page.locator('#bookshelf')).not.toHaveClass(/size-large/);
 });
 
 test('config.json を取得できなければ、起動を止めて、どのファイルかを画面に出す', async ({ page }) => {
