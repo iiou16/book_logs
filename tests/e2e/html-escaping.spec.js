@@ -20,6 +20,8 @@ const MEMO = `${injection('memo')} [押す](javascript:window.__injected=['memo-
 const SERIES_NAME = injection('series');
 const BOOKSHELF_ID = 'bookshelf_html';
 const BOOKSHELF_NAME = `棚${injection('shelf-name')}`;
+// テンプレートの置き換え箇所と、置き換えの指定に見える文字を含める。共有ページで、どちらも文字のまま出ることを確かめる
+const BOOKSHELF_DESCRIPTION = `${injection('shelf-description')} {{BOOKS_HTML}} $&`;
 
 const HTML_LIBRARY = {
     exportDate: '2026-01-01T00:00:00.000Z',
@@ -44,7 +46,7 @@ const HTML_LIBRARY = {
     },
     bookshelves: [{
         id: BOOKSHELF_ID, name: BOOKSHELF_NAME, emoji: injection('shelf-emoji'),
-        description: injection('shelf-description'), isPublic: true, books: [BOOK_ID, HTML_BOOK_ID]
+        description: BOOKSHELF_DESCRIPTION, isPublic: true, books: [BOOK_ID, HTML_BOOK_ID]
     }],
     settings: {},
     bookOrder: {},
@@ -125,11 +127,11 @@ test('本棚の一覧・選択欄・管理画面は、本棚の名前と説明�
     const preview = page.locator(`.bookshelf-preview[data-bookshelf-id="${BOOKSHELF_ID}"]`);
 
     await expect(preview.locator('h3')).toContainText(BOOKSHELF_NAME);
-    await expect(preview).toContainText(injection('shelf-description'));
+    await expect(preview).toContainText(BOOKSHELF_DESCRIPTION);
     await expect(page.locator('#bookshelf-selector')).toContainText(BOOKSHELF_NAME);
     await page.locator('#manage-bookshelves').click();
     await expect(page.locator('#bookshelves-list .bookshelf-info h4')).toContainText(BOOKSHELF_NAME);
-    await expect(page.locator('#bookshelves-list .bookshelf-info p')).toHaveText(injection('shelf-description'));
+    await expect(page.locator('#bookshelves-list .bookshelf-info p')).toHaveText(BOOKSHELF_DESCRIPTION);
     await expectNothingInjected(page);
 });
 
@@ -170,6 +172,8 @@ test('共有ページを開いても、本棚と本の HTML はスクリプト�
 
     await expect(sharedTab.locator('.static-book-title').first()).toHaveText(TITLE);
     await expect(sharedTab.locator('.static-book-memo a')).toHaveCount(1);
+    await expect(sharedTab.locator('.bookshelf-description')).toHaveText(BOOKSHELF_DESCRIPTION);
+    await expect(sharedTab.locator('meta[name="description"]')).toHaveAttribute('content', BOOKSHELF_DESCRIPTION);
     await expectNothingInjected(sharedTab);
 });
 

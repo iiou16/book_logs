@@ -40,7 +40,7 @@ window.addEventListener('error', event => notifyIfOperationFailed(event.error));
 window.addEventListener('unhandledrejection', event => notifyIfOperationFailed(event.reason));
 
 document.addEventListener('DOMContentLoaded', () => {
-    // 画面に埋め込んだ onclick 属性と E2E テストが、アプリの本体をこの名前で参照する
+    // E2E テストが、アプリの本体をこの名前で参照する
     window.bookshelf = new BookLogApp();
     window.lazyLoader = new LazyLoader();
 

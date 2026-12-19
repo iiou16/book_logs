@@ -118,6 +118,7 @@ class StaticBookshelfGenerator {
      * @param {Object} bookshelf - 共有する本棚
      * @param {Object[]} books - 本棚の本。この順に並べる
      * @returns {string} 共有ページの HTML。本棚と本の値は、エスケープして埋め込む
+     * @throws {Error} テンプレートに、知らない名前の置き換え箇所があるとき
      */
     populateTemplate(template, bookshelf, books) {
         const now = new Date();
@@ -132,11 +133,13 @@ class StaticBookshelfGenerator {
             BOOKS_HTML: this.generateBooksHtml(books)
         };
 
-        // 置き換える値に含まれる $ を、置き換えの指定として解釈させないため、関数で値を返す
-        return Object.entries(replacements).reduce(
-            (page, [name, value]) => page.replaceAll(`{{${name}}}`, () => String(value)),
-            template
-        );
+        // 入れた値に {{名前}} や $ が含まれていても、もう一度置き換えないよう、テンプレートを 1 回だけ走査する
+        return template.replace(/\{\{([A-Z_]+)\}\}/g, (placeholder, name) => {
+            if (!Object.hasOwn(replacements, name)) {
+                throw new Error(`共有ページのテンプレートに、知らない置き換え箇所があります: ${placeholder}`);
+            }
+            return String(replacements[name]);
+        });
     }
 
     /**

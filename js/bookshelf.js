@@ -1510,12 +1510,14 @@ class BookLogApp {
         }
 
         setHtml(pagination, html`
-            <button ${this.currentPage === 1 ? 'disabled' : ''} data-page="${this.currentPage - 1}">前へ</button>
+            <button class="previous-page" data-page="${this.currentPage - 1}">前へ</button>
             ${pageNumbers.map(page => html`
                 <button class="${page === this.currentPage ? 'current-page' : ''}" data-page="${page}">${page}</button>
             `)}
-            <button ${this.currentPage === totalPages ? 'disabled' : ''} data-page="${this.currentPage + 1}">次へ</button>
+            <button class="next-page" data-page="${this.currentPage + 1}">次へ</button>
         `);
+        pagination.querySelector('.previous-page').disabled = this.currentPage === 1;
+        pagination.querySelector('.next-page').disabled = this.currentPage === totalPages;
         pagination.querySelectorAll('button').forEach(button => {
             button.addEventListener('click', () => this.goToPage(Number(button.dataset.page)));
         });
@@ -1953,13 +1955,14 @@ class BookLogApp {
             bookItem.className = `book-selection-item ${isExisting ? 'existing-book' : ''}`;
             bookItem.dataset.bookIndex = index;
             setHtml(bookItem, html`
-                <input type="checkbox" id="book-${index}" value="${index}" ${isExisting ? 'disabled' : ''}>
+                <input type="checkbox" id="book-${index}" value="${index}">
                 <div class="book-selection-info">
                     <div class="book-selection-title">${book.title} ${isExisting ? '(既にインポート済み)' : ''}</div>
                     <div class="book-selection-author">${book.authors}</div>
                     <div class="book-selection-meta">${new Date(book.acquiredTime).toLocaleDateString('ja-JP')}</div>
                 </div>
             `);
+            bookItem.querySelector('input[type="checkbox"]').disabled = isExisting;
             bookList.appendChild(bookItem);
         });
 
