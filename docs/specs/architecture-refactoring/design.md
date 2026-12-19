@@ -227,7 +227,7 @@ setHtml(container, list);
 
 - `html` は「安全な HTML」を表すオブジェクトを返す。埋め込む値が文字列ならエスケープし、
   `html` の結果（とその配列）ならそのまま入れる。エスケープせずに文字列を入れる手段は用意しない。
-  数値は文字にし、`null` と `undefined` は何も出さない。それ以外（真偽値、オブジェクト）は `InvalidHtmlValueError` にし、`main.js` が利用者に知らせる
+  数値は文字にし、`null` と `undefined` は何も出さない。それ以外（真偽値、オブジェクト）は `InvalidHtmlValueError` にし、`ui/operation-failure-notice.js` が利用者に知らせる
 - 値を置けるのは、要素の内容と、引用符で囲んだ属性値だけにする。属性ごと出し分けるとき（`style="..."` を付ける・付けない）は、
   属性は地の文に書き、値だけを出し分ける
 - 要素に入れるのは `setHtml(element, safeHtml)` だけにし、`js/` のほかの場所で `innerHTML` に直接代入しない。
