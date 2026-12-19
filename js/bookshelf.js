@@ -1167,10 +1167,10 @@ class BookLogApp {
         // Rating reset button
         const ratingResetBtn = modalBody.querySelector('.rating-reset');
         if (ratingResetBtn) {
-            ratingResetBtn.addEventListener('click', (e) => {
+            ratingResetBtn.addEventListener('click', async (e) => {
                 const asin = e.target.dataset.bookId;
                 console.log(`🔄 評価リセット: ASIN: ${asin}`);
-                this.saveRating(asin, 0);
+                await this.saveRating(asin, 0);
 
                 // Update star display in modal
                 const starRating = modalBody.querySelector('.star-rating');
@@ -1245,12 +1245,12 @@ class BookLogApp {
                 });
             });
             
-            starRating.addEventListener('click', (e) => {
+            starRating.addEventListener('click', async (e) => {
                 if (e.target.classList.contains('star')) {
                     const rating = parseInt(e.target.dataset.rating);
                     const asin = starRating.dataset.bookId;
                     console.log(`⭐ 星評価: ${rating}星, ASIN: ${asin}`);
-                    this.saveRating(asin, rating);
+                    await this.saveRating(asin, rating);
                     
                     // Update current rating data
                     starRating.dataset.currentRating = rating;

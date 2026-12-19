@@ -79,6 +79,21 @@ describe('ユーザーデータを作る', () => {
         });
     });
 
+    test('createUserDataFromLibraryFile は、中の本を持たない本棚を、空の本棚として補う', () => {
+        const libraryFile = parseLibraryFile({ books: {}, bookshelves: [{ id: 'shelf1', name: '棚' }] });
+
+        const userData = createUserDataFromLibraryFile(libraryFile, CREATED_AT);
+
+        assert.deepEqual(userData.bookshelves, [{ id: 'shelf1', name: '棚', books: [] }]);
+        assert.deepEqual(removeBookReferences(userData, 'A').bookshelves, userData.bookshelves);
+    });
+
+    test('createUserDataFromLibraryFile は、本棚の中の本が配列でなければ InvalidUserDataError を投げる', () => {
+        const libraryFile = parseLibraryFile({ books: {}, bookshelves: [{ id: 'shelf1', books: 'A' }] });
+
+        assert.throws(() => createUserDataFromLibraryFile(libraryFile, CREATED_AT), InvalidUserDataError);
+    });
+
     test('createUserDataFromLibraryFile は、ファイルにない日時・設定・集計・版を補う', () => {
         const userData = createUserDataFromLibraryFile(parseLibraryFile({ books: {} }), CREATED_AT);
 

@@ -64,11 +64,12 @@ function createDefaultUserData(createdAt) {
  * @param {Date} createdAt - ファイルに書き出した日時がないときに使う、作った日時
  * @returns {UserData} 設定はファイルに書かれたまま（なければ空）。使う前に normalizeSettings で補うこと。
  *     シリーズ設定が正しい形かはまだ確かめていない
+ * @throws {InvalidUserDataError} 本棚が正しい形でないとき
  */
 function createUserDataFromLibraryFile(libraryFile, createdAt) {
     return {
         exportDate: libraryFile.exportDate || createdAt.toISOString(),
-        bookshelves: libraryFile.bookshelves,
+        bookshelves: readBookshelves(libraryFile.bookshelves),
         notes: libraryFile.notes,
         settings: libraryFile.settings ?? {},
         bookOrder: libraryFile.bookOrder,
@@ -98,6 +99,21 @@ function readStoredField(stored, key, isValid, valueWhenAbsent) {
 }
 
 /**
+ * 保存データや蔵書ファイルから読んだ本棚を、アプリの中で使う形にする。
+ * @param {Object[]} bookshelves - 読んだ本棚
+ * @returns {Bookshelf[]} 中の本（books）を持たない本棚は、空の本棚として補う。古い版が書いたデータには、books のない本棚がある
+ * @throws {InvalidUserDataError} 本棚がオブジェクトでないとき、books が配列でないとき
+ */
+function readBookshelves(bookshelves) {
+    return bookshelves.map(bookshelf => {
+        if (!isPlainObject(bookshelf)) {
+            throw new InvalidUserDataError(`ユーザーデータの本棚が正しい形ではありません: ${JSON.stringify(bookshelf)}`);
+        }
+        return { ...bookshelf, books: readStoredField(bookshelf, 'books', Array.isArray, []) };
+    });
+}
+
+/**
  * 保存されていたユーザーデータを、アプリの中で使う形にする。
  *
  * 古い版が保存したデータにない項目（本棚、メモ、並び順、シリーズ設定、設定、本棚の中の本）は、空として補う。
@@ -108,15 +124,9 @@ function readStoredField(stored, key, isValid, valueWhenAbsent) {
  * @throws {InvalidUserDataError} 項目が正しい形でないとき
  */
 function readStoredUserData(stored) {
-    const bookshelves = readStoredField(stored, 'bookshelves', Array.isArray, []).map(bookshelf => {
-        if (!isPlainObject(bookshelf)) {
-            throw new InvalidUserDataError(`ユーザーデータの本棚が正しい形ではありません: ${JSON.stringify(bookshelf)}`);
-        }
-        return { ...bookshelf, books: readStoredField(bookshelf, 'books', Array.isArray, []) };
-    });
     return {
         ...stored,
-        bookshelves,
+        bookshelves: readBookshelves(readStoredField(stored, 'bookshelves', Array.isArray, [])),
         notes: readStoredField(stored, 'notes', isPlainObject, {}),
         bookOrder: readStoredField(stored, 'bookOrder', isPlainObject, {}),
         seriesOverrides: readStoredField(stored, 'seriesOverrides', () => true, {}),

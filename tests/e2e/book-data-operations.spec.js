@@ -107,11 +107,15 @@ test('メモを書いて欄から離れると保存され、開き直しても�
 test('星を付けると保存され、リセットすると未評価に戻る', async ({ page }) => {
     await openBookDetailForEdit(page, BOOK_ID);
 
+    const cardStars = page.locator(`.book-item[data-book-id="${BOOK_ID}"] .book-rating .stars`);
+
     await page.locator('#book-modal .star-rating .star[data-rating="4"]').click();
     await expect.poll(async () => (await readStoredUserData(page)).notes[BOOK_ID].rating).toBe(4);
+    await expect(cardStars).toHaveText('⭐⭐⭐⭐');
     await page.locator('#book-modal .rating-reset').click();
 
     await expect.poll(async () => (await readStoredUserData(page)).notes[BOOK_ID].rating).toBe(0);
+    await expect(cardStars).toHaveCount(0);
 });
 
 test('本棚を作り、名前を変え、消せる', async ({ page }) => {
