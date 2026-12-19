@@ -50,6 +50,8 @@ function bindBookshelfDragReorder(container, onMove) {
         if (draggedItem !== null && target !== null && target !== draggedItem) {
             onMove(draggedItem.dataset.id, target.dataset.id);
         }
+        // 並びが描き直されると、動かしていた要素は文書から外れて dragend が入れ物まで届かないので、ここでも忘れる
+        draggedItem = null;
         clearDropMarks();
     });
     container.addEventListener('dragend', event => {
