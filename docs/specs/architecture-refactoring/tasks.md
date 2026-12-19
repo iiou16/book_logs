@@ -146,7 +146,7 @@
 | タスク | ブランチ | 移すもの | 行き先 |
 | --- | --- | --- | --- |
 | 7 | `refactor/book-list-view` | 一覧、本のカード、ページ送り、ドラッグでの並び替え、表示の設定 | `ui/book-list-view.js` `ui/book-card.js` `ui/pagination-view.js` `ui/book-drag-reorder.js` |
-| 8 | `refactor/book-detail-view` | 本の詳細、編集、メモ、星評価、ハイライト | `ui/book-detail-view.js` `ui/highlights-view.js`。ハイライトのファイルの読み込みは `adapters/data-file-source.js` |
+| 8 | `refactor/book-detail-view` | 本の詳細、編集、メモ、星評価、ハイライト | `ui/book-detail-view.js` `ui/book-detail-html.js` `ui/book-edit-form.js` `ui/highlights-view.js` `domain/highlights.js` `usecases/highlights-loader.js`。ハイライトのファイルの読み込みは `adapters/data-file-source.js` |
 | 9 | `refactor/series-views` | シリーズ詳細と「シリーズにまとめる」画面 | `ui/series-detail-view.js` `ui/series-editor-view.js` |
 | 10 | `refactor/bookshelf-views` | 本棚の管理、本棚の一覧、本棚への追加と削除 | `ui/bookshelf-manager-view.js` `ui/bookshelf-overview-view.js` |
 | 11 | `refactor/import-views` | Kindle の取り込み、本の追加（商品コード、Google Books） | `ui/import-view.js` `ui/add-book-view.js` `usecases/import-books.js` `adapters/kindle-file-parser.js` `adapters/google-books-client.js` |
@@ -171,6 +171,31 @@
   - サーバーデータを適用して表示の設定が変わったら、一覧と操作部品（表示モード、並び順、表紙の大きさ、1 ページの冊数、シリーズのまとめ）の両方に反映する（今は、表紙の大きさだけが一覧に反映され、操作部品は前の値のままだった）
   - 起動したときに、設定の表示モードに合わせて、押されているボタンを変える（今は、リスト表示で起動しても「表紙表示」が押された見た目のままだった）
 
+### タスク 8: 本の詳細の画面を分ける
+
+- ブランチ: `refactor/book-detail-view`
+- 要件: R-構成-4、R-構成-5、R-保持-4、R-失敗-2、R-テスト-1
+- 内容: 本の詳細（表示、編集、メモ、星評価、削除）を `ui/book-detail-view.js` に、その HTML を `ui/book-detail-html.js` に、
+  編集欄の読み取りと確かめを `ui/book-edit-form.js` に、ハイライトの欄を `ui/highlights-view.js` に移す。
+  ハイライトは、ファイルの取得を `adapters/data-file-source.js` に、Markdown の読み取りを `domain/highlights.js` に、
+  読み込みの流れを `usecases/highlights-loader.js` に分ける。`js/highlights.js` は消す。
+  本棚への追加と削除は、タスク 10 まで `BookLogApp` に残し、詳細画面からは受け取った処理を呼ぶ
+- テスト: 移す前に、詳細の表示、編集と保存、入力の不備の知らせ、キャンセル、メモのプレビュー、星評価、削除、ハイライトの出し入れの E2E テストを足した。
+  ハイライトの読み取りと読み込み、ファイルの取得、編集欄の確かめのユニットテスト
+- 振る舞いの変更
+  - ハイライトの一覧表を読めないとき（サーバーの失敗、JSON でない、形が違う）と、一覧表にあるファイルがないときは、
+    ハイライトの欄に、読めなかったことと理由を出す（今は「この本のハイライトはありません」と出していた）
+  - ハイライトの読み込みに失敗した結果を覚えない（今は、失敗を「ハイライトなし」として覚え、ページを開き直すまで読み直さなかった）
+  - 本の情報の保存と本の削除で起きた失敗は、ほかの操作と同じ文面で知らせる（今は「更新に失敗しました」「削除に失敗しました」と出していた）。
+    知らせるのは、保存できなかったときや、本が見つからないときなど、決めた種類の失敗に限る
+  - 星評価をリセットすると、星の色も付いていない色に戻す（今は、色だけが残っていた）
+  - ハイライトの「—」と「location:」の間の空白が、標準（空白 1 つ）と違う書き方も、ハイライトとして読む（今は、黙って捨てていた）
+  - 購入日に触らずに本の情報を保存したときに、購入日時を書き換えない（今は、時刻が UTC の 0 時に丸められていた）
+  - ハイライトの一覧表のファイル名が空のときは、一覧表の形の誤りとして、読めなかったことを出す
+  - 本の形が不正で書き換えられなかったときも、利用者に知らせる
+  - 詳細画面の要素に、どこからも使われていない属性（ボタンや入力欄の `data-book-id`、ハイライトの欄の `id`）を付けない
+  - どこからも呼ばれていなかった、ハイライトの検索・書き出し・集計の処理と、`window.highlightsManager` を消す
+
 ## 進み具合
 
 | タスク | 状態 | PR |
@@ -181,5 +206,6 @@
 | 4 | 完了 | #29 |
 | 5 | 完了 | #30 |
 | 6 | 完了 | #31 |
-| 7 | 実装済み（PR のレビュー中） | — |
-| 8〜13 | 未着手 | — |
+| 7 | 完了 | #32 |
+| 8 | 実装済み（PR のレビュー中） | — |
+| 9〜13 | 未着手 | — |

@@ -1,9 +1,11 @@
-// data/ 以下に置かれたファイル（蔵書ファイルと設定ファイル）を読み込む
+// data/ 以下に置かれたファイル（蔵書ファイル、設定ファイル、ハイライトのファイル）を読み込む
 import { parseLibraryFile } from '../domain/library-file.js';
 import { DataFileReadError } from './errors.js';
 
 const LIBRARY_FILE_URL = 'data/library.json';
 const CONFIG_FILE_URL = 'data/config.json';
+const HIGHLIGHT_INDEX_FILE_URL = 'data/highlights-index.json';
+const HIGHLIGHT_FILES_URL = 'data/HighlightsASCII/';
 const HTTP_STATUS_NOT_FOUND = 404;
 
 /**
@@ -82,4 +84,45 @@ async function fetchConfig() {
     return parseJsonFile(CONFIG_FILE_URL, await response.text());
 }
 
-export { fetchLibraryFileOrNull, fetchConfig };
+/**
+ * 本の ID からハイライトのファイル名を引く一覧表（data/highlights-index.json）を読み込む。
+ *
+ * ハイライトを使わない人は一覧表を置かないので、置かれていないときは null を返す。
+ * 一覧表はハイライトを取り込むたびに書き換わるので、ブラウザのキャッシュを使わずに取得する。
+ *
+ * @returns {Promise<Object<string, string>|null>} 本の ID をキー、ファイル名を値とする一覧表
+ * @throws {DataFileReadError} サーバーが 404 以外の失敗を返したとき、JSON として読めないとき、中身が一覧表の形でないとき
+ */
+async function fetchHighlightIndexOrNull() {
+    const response = await fetchFile(HIGHLIGHT_INDEX_FILE_URL, { cache: 'no-store' });
+    if (response.status === HTTP_STATUS_NOT_FOUND) {
+        return null;
+    }
+    if (!response.ok) {
+        throw new DataFileReadError(`${HIGHLIGHT_INDEX_FILE_URL} を取得できませんでした（HTTP ${response.status}）`);
+    }
+    const index = parseJsonFile(HIGHLIGHT_INDEX_FILE_URL, await response.text());
+    const isIndex = typeof index === 'object' && index !== null && !Array.isArray(index)
+        && Object.values(index).every(fileName => typeof fileName === 'string' && fileName !== '');
+    if (!isIndex) {
+        throw new DataFileReadError(`${HIGHLIGHT_INDEX_FILE_URL} が、本の ID とファイル名の一覧表になっていません`);
+    }
+    return index;
+}
+
+/**
+ * ハイライトのファイル（data/HighlightsASCII/ 以下）の中身を読み込む。
+ * @param {string} fileName - 一覧表に書かれているファイル名
+ * @returns {Promise<string>} Markdown の文字列
+ * @throws {DataFileReadError} 取得できないとき。一覧表にあるファイルは置かれているはずなので、ないときも含む
+ */
+async function fetchHighlightFile(fileName) {
+    const url = `${HIGHLIGHT_FILES_URL}${fileName}`;
+    const response = await fetchFile(url, {});
+    if (!response.ok) {
+        throw new DataFileReadError(`${url} を取得できませんでした（HTTP ${response.status}）`);
+    }
+    return response.text();
+}
+
+export { fetchLibraryFileOrNull, fetchConfig, fetchHighlightIndexOrNull, fetchHighlightFile };

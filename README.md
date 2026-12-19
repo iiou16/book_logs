@@ -153,14 +153,16 @@ virtual-bookshelf/
 │   │   ├── settings.js    # 表示の設定のスキーマ（項目、取りうる値、既定値）
 │   │   ├── book-list.js   # 一覧に出す本の絞り込み、並び替え、シリーズでのまとめ、ページの切り出し
 │   │   ├── library-file.js # 蔵書ファイル（library.json）の読み込みと書き出し
+│   │   ├── highlights.js  # ハイライトのファイルからの、本文と位置の取り出し
 │   │   ├── errors.js      # ドメインの例外
 │   │   └── series.js      # 漫画シリーズ検出・グループ化
 │   ├── usecases/          # ユースケース層（操作の流れ）
 │   │   ├── library-session.js # 蔵書とユーザーデータの状態を持ち、操作を受けて保存し、変更を知らせる
+│   │   ├── highlights-loader.js # 本のハイライトの読み込み
 │   │   └── transfer-library.js # エクスポート、蔵書ファイルの適用、蔵書のクリア
 │   ├── adapters/          # アダプター層（保存先や外部とのやり取り）
 │   │   ├── local-storage-repository.js # 蔵書とユーザーデータの、ブラウザ（localStorage）への保存と読み込み
-│   │   ├── data-file-source.js # data/ 以下のファイル（library.json・config.json）の読み込み
+│   │   ├── data-file-source.js # data/ 以下のファイル（library.json・config.json・ハイライト）の読み込み
 │   │   ├── errors.js      # 保存先やファイルとのやり取りの失敗を表す例外
 │   │   └── storage-keys.js # ブラウザ（localStorage）に保存するときのキー名と、旧いキー名からの引き継ぎ
 │   ├── ui/                # 画面の層
@@ -170,10 +172,13 @@ virtual-bookshelf/
 │   │   ├── book-list-view.js # 本の一覧（検索、絞り込み、並び順、ページ、表示の設定）
 │   │   ├── book-card.js   # 一覧とシリーズ詳細に並べる、本とシリーズのカード
 │   │   ├── pagination-view.js # 一覧のページ送り
-│   │   └── book-drag-reorder.js # 一覧の本の、ドラッグでの並べ替え
+│   │   ├── book-drag-reorder.js # 一覧の本の、ドラッグでの並べ替え
+│   │   ├── book-detail-view.js # 本の詳細（表示、編集、メモ、星評価、削除）
+│   │   ├── book-detail-html.js # 本の詳細の HTML
+│   │   ├── book-edit-form.js # 本の詳細の、編集欄の読み取りと確かめ
+│   │   └── highlights-view.js # 本の詳細の、ハイライトの欄
 │   ├── bookshelf.js       # メイン機能
 │   ├── book-manager.js    # 蔵書CRUD管理（Amazon/Google Books対応）
-│   ├── highlights.js      # ハイライト表示
 │   ├── series-editor.js   # 「シリーズにまとめる」画面
 │   └── static-bookshelf-generator.js # 静的ページ生成
 ├── templates/

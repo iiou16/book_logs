@@ -1,7 +1,7 @@
 // アプリの起動。部品を作ってつなぐだけにして、処理は各モジュールに置く
 import { StoredDataWriteError } from './adapters/errors.js';
 import {
-    BookNotFoundError, BookshelfNotFoundError, DuplicateBookError, InvalidSettingsError
+    BookNotFoundError, BookshelfNotFoundError, DuplicateBookError, InvalidBookRecordError, InvalidSettingsError
 } from './domain/errors.js';
 import { InvalidSeriesOverrideError } from './domain/series.js';
 import { SnapshotListenerError } from './usecases/library-session.js';
@@ -15,7 +15,8 @@ window.STORAGE_KEYS = STORAGE_KEYS;
 
 /** 蔵書やユーザーデータを変える操作が、変えられなかったときに投げる例外 */
 const REJECTED_OPERATION_ERRORS = [
-    BookNotFoundError, BookshelfNotFoundError, DuplicateBookError, InvalidSettingsError, InvalidSeriesOverrideError
+    BookNotFoundError, BookshelfNotFoundError, DuplicateBookError, InvalidBookRecordError, InvalidSettingsError,
+    InvalidSeriesOverrideError
 ];
 
 /**

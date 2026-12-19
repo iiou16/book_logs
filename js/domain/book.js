@@ -70,4 +70,13 @@ function createBookRecord(source, fallbackBookId) {
     return record;
 }
 
-export { BOOK_FIELDS, createBookRecord };
+/**
+ * Amazon が商品コードごとに置いている、表紙画像の URL を作る。
+ * @param {string} bookId - Amazon の商品コード（ASIN か ISBN-10）
+ * @returns {string}
+ */
+function buildAmazonCoverImageUrl(bookId) {
+    return `https://images-na.ssl-images-amazon.com/images/P/${bookId}.01.L.jpg`;
+}
+
+export { BOOK_FIELDS, createBookRecord, buildAmazonCoverImageUrl };

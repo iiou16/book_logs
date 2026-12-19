@@ -1,6 +1,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchConfig, fetchLibraryFileOrNull } from '../js/adapters/data-file-source.js';
+import {
+    fetchConfig, fetchHighlightFile, fetchHighlightIndexOrNull, fetchLibraryFileOrNull
+} from '../js/adapters/data-file-source.js';
 import { DataFileReadError } from '../js/adapters/errors.js';
 import { InvalidLibraryFileError } from '../js/domain/errors.js';
 
@@ -98,5 +100,59 @@ describe('fetchConfig', () => {
         stubFetch(t, { status: 200, body: 'not json' });
 
         await assert.rejects(fetchConfig(), DataFileReadError);
+    });
+});
+
+describe('fetchHighlightIndexOrNull', () => {
+    test('一覧表を、キャッシュを使わずに取得して返す', async t => {
+        const calls = stubFetch(t, { status: 200, body: JSON.stringify({ B000000001: 'book.md' }) });
+
+        assert.deepEqual(await fetchHighlightIndexOrNull(), { B000000001: 'book.md' });
+        assert.deepEqual(calls, [['data/highlights-index.json', { cache: 'no-store' }]]);
+    });
+
+    test('一覧表が置かれていなければ null を返す', async t => {
+        stubFetch(t, { status: 404, body: 'Not Found' });
+
+        assert.equal(await fetchHighlightIndexOrNull(), null);
+    });
+
+    test('サーバーが 404 以外の失敗を返したら DataFileReadError を投げる', async t => {
+        stubFetch(t, { status: 500, body: '' });
+
+        await assert.rejects(fetchHighlightIndexOrNull(), error =>
+            error instanceof DataFileReadError && error.message.includes('500'));
+    });
+
+    test('JSON として読めなければ DataFileReadError を投げる', async t => {
+        stubFetch(t, { status: 200, body: '{' });
+
+        await assert.rejects(fetchHighlightIndexOrNull(), DataFileReadError);
+    });
+
+    for (const [label, body] of [['配列', '[]'], ['null', 'null'], ['ファイル名が文字列でない', '{"B000000001": 1}'],
+        ['ファイル名が空', '{"B000000001": ""}']]) {
+        test(`中身が${label}なら DataFileReadError を投げる`, async t => {
+            stubFetch(t, { status: 200, body });
+
+            await assert.rejects(fetchHighlightIndexOrNull(), error =>
+                error instanceof DataFileReadError && error.message.includes('一覧表'));
+        });
+    }
+});
+
+describe('fetchHighlightFile', () => {
+    test('ハイライトのファイルの中身を返す', async t => {
+        const calls = stubFetch(t, { status: 200, body: '## Highlights\n' });
+
+        assert.equal(await fetchHighlightFile('book.md'), '## Highlights\n');
+        assert.equal(calls[0][0], 'data/HighlightsASCII/book.md');
+    });
+
+    test('ファイルが置かれていなければ DataFileReadError を投げる', async t => {
+        stubFetch(t, { status: 404, body: 'Not Found' });
+
+        await assert.rejects(fetchHighlightFile('book.md'), error =>
+            error instanceof DataFileReadError && error.message.includes('data/HighlightsASCII/book.md'));
     });
 });
