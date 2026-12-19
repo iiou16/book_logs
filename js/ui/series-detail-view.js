@@ -60,7 +60,7 @@ class SeriesDetailView {
 
         // 巻のカード生成は例外を投げうるので、閉じる操作（×・画面の外側・ESC）を先に有効にしてから描く
         this.bindControls(series);
-        this.renderVolumes(series, this.getListViewMode());
+        this.renderVolumes(overlay, series, this.getListViewMode());
     }
 
     /** シリーズ詳細を閉じる。開いていなければ何もしない。 */
@@ -136,7 +136,7 @@ class SeriesDetailView {
         document.addEventListener('keydown', this.escapeKeyHandler);
 
         overlay.querySelectorAll('.series-view-toggle .btn').forEach(button => {
-            button.addEventListener('click', () => this.renderVolumes(series, button.dataset.view));
+            button.addEventListener('click', () => this.renderVolumes(overlay, series, button.dataset.view));
         });
         // 編集画面で巻を足したり外したりすると、このシリーズ詳細の内容は古くなるため、閉じてから開く
         overlay.querySelector('.series-edit-button').addEventListener('click', () => {
@@ -155,15 +155,18 @@ class SeriesDetailView {
      * 巻は一覧と同じカードで描く。「詳細」を押すと、シリーズ詳細を閉じてから本の詳細を開く。
      * 両方の画面が重なると、本の詳細で変えた評価やメモが、裏のカードに反映されないためである。
      *
+     * 閉じるアニメーションの間も画面の中のボタンは押せるため、this.overlay ではなく、受け取った画面を描く。
+     *
+     * @param {HTMLElement} overlay - createOverlay が作った画面
      * @param {Object} series - 表示するシリーズ。全巻（series.volumes）を、その並び順のまま描く
      * @param {string} view - 'covers' なら表紙表示、'list' ならリスト表示
      */
-    renderVolumes(series, view) {
-        this.overlay.querySelectorAll('.series-view-toggle .btn').forEach(button => {
+    renderVolumes(overlay, series, view) {
+        overlay.querySelectorAll('.series-view-toggle .btn').forEach(button => {
             button.classList.toggle('active', button.dataset.view === view);
         });
 
-        const volumesList = this.overlay.querySelector('.series-volumes-list');
+        const volumesList = overlay.querySelector('.series-volumes-list');
         const { coverSize } = this.session.userData.settings;
         volumesList.className = `series-volumes-list bookshelf view-${view} size-${coverSize}`;
         volumesList.replaceChildren(...series.volumes.map(({ book }) =>

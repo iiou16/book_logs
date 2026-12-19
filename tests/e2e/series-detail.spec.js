@@ -192,3 +192,32 @@ test('表示している本棚からシリーズの全巻を外すと、確認�
     await expect(page.locator('#bookshelf .book-item')).toHaveCount(1);
     await expect(page.locator('#bookshelf .series-item')).toHaveCount(0);
 });
+
+for (const view of ['covers', 'list']) {
+    test(`シリーズ詳細を ${view} の表示にすると、巻の表紙の読み込みを始める`, async ({ page }) => {
+        const coverUrl = 'https://images-na.ssl-images-amazon.com/images/I/cover.jpg';
+        const overlay = await openSeriesDetail(page, library => {
+            library.books[SERIES_BOOK_IDS[2]].productImage = coverUrl;
+        });
+
+        await overlay.locator(`.series-view-toggle [data-view="${view}"]`).click();
+
+        const lastVolumeCover = overlay.locator(`.book-item[data-book-id="${SERIES_BOOK_IDS[2]}"] img`);
+        await expect(lastVolumeCover).toHaveAttribute('src', coverUrl);
+    });
+}
+
+test('閉じている途中のシリーズ詳細で表示モードのボタンを押しても、例外を出さない', async ({ page }) => {
+    const pageErrors = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    await openSeriesDetail(page);
+
+    await page.evaluate(() => {
+        const overlay = document.querySelector('.series-modal-overlay');
+        overlay.querySelector('.series-modal-close').click();
+        overlay.querySelector('.series-view-toggle [data-view="list"]').click();
+    });
+
+    await expect(page.locator('.series-modal-overlay')).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+});
