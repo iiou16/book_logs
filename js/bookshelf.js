@@ -7,6 +7,9 @@ import { InvalidLibraryFileError, InvalidSettingsError, InvalidUserDataError } f
 import { ALL_BOOKS_PER_PAGE } from './domain/settings.js';
 import { getBookshelf, moveBookInOrder } from './domain/user-data.js';
 import { openLibrarySession } from './usecases/library-session.js';
+import { confirmAction, showMessage } from './ui/dialogs.js';
+import { html, safeUrlOrNull, setHtml } from './ui/html.js';
+import { renderMemo } from './ui/memo-html.js';
 import { applyLibraryFile, clearAllLibraryData, createLibraryFileData } from './usecases/transfer-library.js';
 import { HighlightsManager } from './highlights.js';
 import { SeriesManager } from './domain/series.js';
@@ -664,17 +667,6 @@ class BookLogApp {
         }
     }
 
-    /**
-     * 文字列を、HTML の本文と属性値のどちらに埋め込んでも文字として表示される形にする。
-     * @param {string|null|undefined} text - 埋め込む文字列。null と undefined は空文字として扱う
-     * @returns {string} &, <, >, ", ' を文字参照に置き換えた文字列
-     */
-    escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text;
-        // innerHTML は引用符を置き換えないため、属性値に埋め込んでも値の外に出ないようにここで置き換える
-        return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-    }
 
     /**
      * 表紙の大きさの設定を返す。
@@ -779,13 +771,13 @@ class BookLogApp {
      * 商品ページへは詳細画面から移動できる。Kindle 以外の本はストアのページへのリンクを置く。
      *
      * @param {Object} linkTargets - getBookLinkTargets の戻り値
-     * @returns {string} 別タブで開く <a> 要素 1 つの HTML。readerUrl があれば「読む」、無ければストアへのリンク
+     * @returns {import('./ui/html.js').SafeHtml} 別タブで開く <a> 要素 1 つの HTML。readerUrl があれば「読む」、無ければストアへのリンク
      */
     renderPrimaryLinkHtml(linkTargets) {
         if (linkTargets.readerUrl) {
-            return `<a href="${linkTargets.readerUrl}" target="_blank" rel="noopener noreferrer" class="book-link reader-link">📖 読む</a>`;
+            return html`<a href="${linkTargets.readerUrl}" target="_blank" rel="noopener noreferrer" class="book-link reader-link">📖 読む</a>`;
         }
-        return `<a href="${linkTargets.storeUrl}" target="_blank" rel="noopener noreferrer" class="book-link store-link">${linkTargets.storeLabel}</a>`;
+        return html`<a href="${linkTargets.storeUrl}" target="_blank" rel="noopener noreferrer" class="book-link store-link">${linkTargets.storeLabel}</a>`;
     }
 
     /**
@@ -814,30 +806,30 @@ class BookLogApp {
         const linkTargets = this.getBookLinkTargets(book);
         const isCoverView = displayType === 'cover' || displayType === 'covers';
         const placeholderHtml = isCoverView
-            ? `<div class="book-cover-placeholder">${this.escapeHtml(book.title)}</div>`
-            : '<div class="book-cover-placeholder">📖</div>';
+            ? html`<div class="book-cover-placeholder">${book.title}</div>`
+            : html`<div class="book-cover-placeholder">📖</div>`;
         const memoMaxLength = isCoverView ? COVER_VIEW_MEMO_MAX_LENGTH : LIST_VIEW_MEMO_MAX_LENGTH;
 
-        bookElement.innerHTML = `
+        setHtml(bookElement, html`
             <div class="book-cover-container">
                 <a href="${linkTargets.coverUrl}" target="_blank" rel="noopener noreferrer" class="book-cover-link">
                     ${book.productImage ?
-                        `<img class="book-cover lazy" data-src="${this.escapeHtml(this.bookManager.getProductImageUrl(book))}" alt="${this.escapeHtml(book.title)}">` :
+                        html`<img class="book-cover lazy" data-src="${this.bookManager.getProductImageUrl(book)}" alt="${book.title}">` :
                         placeholderHtml
                     }
                 </a>
             </div>
             <div class="book-info">
-                <div class="book-title">${this.escapeHtml(book.title)}</div>
-                <div class="book-author">${this.escapeHtml(book.authors)}</div>
+                <div class="book-title">${book.title}</div>
+                <div class="book-author">${book.authors}</div>
                 <div class="book-links">
                     ${this.renderPrimaryLinkHtml(linkTargets)}
                     <a href="#" class="book-link detail-link">詳細</a>
                 </div>
-                ${userNote?.memo ? `<div class="book-memo">📝 ${this.formatMemoForDisplay(userNote.memo, memoMaxLength)}</div>` : ''}
+                ${userNote?.memo ? html`<div class="book-memo">📝 ${this.formatMemoForDisplay(userNote.memo, memoMaxLength)}</div>` : ''}
                 ${this.displayStarRating(userNote?.rating)}
             </div>
-        `;
+        `);
 
         bookElement.querySelector('.detail-link').addEventListener('click', (e) => {
             e.preventDefault();
@@ -900,24 +892,24 @@ class BookLogApp {
         const totalVolumes = series.filteredVolumes ? series.filteredVolumes.length : series.totalVolumes;
         const isCoverView = displayType === 'cover' || displayType === 'covers';
         const placeholderHtml = isCoverView
-            ? `<div class="book-cover-placeholder">${this.escapeHtml(series.seriesName)}</div>`
-            : '<div class="book-cover-placeholder">📚</div>';
+            ? html`<div class="book-cover-placeholder">${series.seriesName}</div>`
+            : html`<div class="book-cover-placeholder">📚</div>`;
 
-        seriesElement.innerHTML = `
+        setHtml(seriesElement, html`
             <div class="book-cover-container series-cover-container">
                 <div class="series-badge">全${totalVolumes}巻</div>
                 <a href="#" class="book-cover-link series-cover-link" title="シリーズ詳細を開く">
                     ${representativeBook.productImage ?
-                        `<img class="book-cover lazy" data-src="${this.escapeHtml(this.bookManager.getProductImageUrl(representativeBook))}" alt="${this.escapeHtml(series.seriesName)}">` :
+                        html`<img class="book-cover lazy" data-src="${this.bookManager.getProductImageUrl(representativeBook)}" alt="${series.seriesName}">` :
                         placeholderHtml
                     }
                 </a>
             </div>
             <div class="book-info">
-                <div class="book-title">${this.escapeHtml(series.seriesName)}</div>
-                <div class="book-author">${this.escapeHtml(series.authors)}</div>
+                <div class="book-title">${series.seriesName}</div>
+                <div class="book-author">${series.authors}</div>
             </div>
-        `;
+        `);
 
         seriesElement.querySelector('.series-cover-link').addEventListener('click', (e) => {
             e.preventDefault();
@@ -1013,15 +1005,15 @@ class BookLogApp {
         const bookLinkIcon = bookUrlInfo?.icon || '📖';
         const readerUrl = this.bookManager.findKindleReaderUrlOrNull(book);
 
-        modalBody.innerHTML = `
+        setHtml(modalBody, html`
             <div class="book-detail">
                 <div class="book-detail-header">
                     ${book.productImage ?
-                        `<img class="book-detail-cover" src="${this.bookManager.getProductImageUrl(book)}" alt="${book.title}">` :
-                        '<div class="book-detail-cover-placeholder">📖</div>'
+                        html`<img class="book-detail-cover" src="${this.bookManager.getProductImageUrl(book)}" alt="${book.title}">` :
+                        html`<div class="book-detail-cover-placeholder">📖</div>`
                     }
                     <div class="book-detail-info">
-                        <div class="book-info-section" ${isEditMode ? 'style="display: none;"' : ''}>
+                        <div class="book-info-section" style="${isEditMode ? 'display: none;' : ''}">
                             <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1rem;">
                                 <h2 style="margin: 0; color: #2c3e50; flex: 1;">${book.title}</h2>
                                 <button class="btn btn-primary edit-mode-btn" data-book-id="${book.bookId}" style="margin-left: 1rem; padding: 0.5rem 1rem; font-size: 0.9rem;">✏️ 編集</button>
@@ -1029,9 +1021,9 @@ class BookLogApp {
                             <p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>著者:</strong> ${book.authors}</p>
                             <p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>購入日:</strong> ${new Date(book.acquiredTime).toLocaleDateString('ja-JP')}</p>
                             <p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>商品コード:</strong> ${book.bookId}</p>
-                            ${book.updatedBookId ? `<p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>変更後商品コード:</strong> ${this.escapeHtml(book.updatedBookId)}</p>` : ''}
+                            ${book.updatedBookId ? html`<p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>変更後商品コード:</strong> ${book.updatedBookId}</p>` : ''}
                         </div>
-                        <div class="book-edit-section" ${!isEditMode ? 'style="display: none;"' : ''}>
+                        <div class="book-edit-section" style="${isEditMode ? '' : 'display: none;'}">
                             <div class="edit-field">
                                 <label>📖 タイトル</label>
                                 <input type="text" class="edit-title" data-book-id="${book.bookId}" value="${book.title}" />
@@ -1051,7 +1043,7 @@ class BookLogApp {
                             </div>
                             <div class="edit-field">
                                 <label>🔗 変更後商品コード（オプション）</label>
-                                <input type="text" class="edit-updated-asin" data-book-id="${book.bookId}" value="${this.escapeHtml(book.updatedBookId)}" placeholder="新しい商品コードがある場合のみ入力" maxlength="10" pattern="[A-Z0-9]{10}" />
+                                <input type="text" class="edit-updated-asin" data-book-id="${book.bookId}" value="${book.updatedBookId}" placeholder="新しい商品コードがある場合のみ入力" maxlength="10" pattern="[A-Z0-9]{10}" />
                                 <small class="field-help">※ Amazonで商品コードが変更された場合の新しいコードを入力</small>
                             </div>
                             <div class="edit-actions" style="margin-top: 1rem; display: flex; gap: 0.5rem;">
@@ -1062,7 +1054,7 @@ class BookLogApp {
 
 
                         <div class="book-actions">
-                            ${readerUrl ? `<a class="store-link reader-link" href="${readerUrl}" target="_blank" rel="noopener">📖 Kindleで読む</a>` : ''}
+                            ${readerUrl ? html`<a class="store-link reader-link" href="${readerUrl}" target="_blank" rel="noopener">📖 Kindleで読む</a>` : ''}
                             <a class="store-link" href="${bookUrl}" target="_blank" rel="noopener">
                                 ${bookLinkIcon} ${bookLinkLabel}で見る
                             </a>
@@ -1077,8 +1069,8 @@ class BookLogApp {
                                 <select id="bookshelf-select-${book.bookId}" class="bookshelf-select">
                                     <option value="">本棚を選択...</option>
                                     ${this.userData.bookshelves ? this.userData.bookshelves.map(bs => 
-                                        `<option value="${bs.id}">${bs.emoji || '📚'} ${bs.name}</option>`
-                                    ).join('') : ''}
+                                        html`<option value="${bs.id}">${bs.emoji || '📚'} ${bs.name}</option>`
+                                    ) : ''}
                                 </select>
                                 <button class="btn btn-secondary add-to-bookshelf" data-book-id="${book.bookId}">追加</button>
                             </div>
@@ -1088,7 +1080,7 @@ class BookLogApp {
                                 <div id="current-bookshelves-${book.bookId}">
                                     ${this.userData.bookshelves ? this.userData.bookshelves
                                         .filter(bs => bs.books && bs.books.includes(book.bookId))
-                                        .map(bs => `
+                                        .map(bs => html`
                                             <div class="bookshelf-item" style="display: inline-flex; align-items: center; margin: 0.25rem; padding: 0.25rem 0.5rem; background-color: #f0f0f0; border-radius: 4px;">
                                                 <span>${bs.emoji || '📚'} ${bs.name}</span>
                                                 <button class="btn btn-small btn-danger remove-from-bookshelf" 
@@ -1098,10 +1090,10 @@ class BookLogApp {
                                                     ❌
                                                 </button>
                                             </div>
-                                        `).join('') : ''}
+                                        `) : ''}
                                 </div>
                                 ${this.userData.bookshelves && this.userData.bookshelves.filter(bs => bs.books && bs.books.includes(book.bookId)).length === 0 ? 
-                                    '<p style="color: #888; font-style: italic; margin: 0.5rem 0;">この本はまだどの本棚にも追加されていません</p>' : ''}
+                                    html`<p style="color: #888; font-style: italic; margin: 0.5rem 0;">この本はまだどの本棚にも追加されていません</p>` : ''}
                             </div>
                         </div>
                     </div>
@@ -1109,13 +1101,13 @@ class BookLogApp {
                 
                 <div class="book-notes-section" style="${!isEditMode && !userNote.memo ? 'display: none;' : ''}">
                     <h3>📝 個人メモ</h3>
-                    ${!isEditMode && userNote.memo ? `
-                        <div class="note-display" style="background: #f8f9fa; padding: 1rem; border-radius: 8px; border-left: 4px solid #007bff;">${this.convertMarkdownLinksToHtml(userNote.memo)}</div>
+                    ${!isEditMode && userNote.memo ? html`
+                        <div class="note-display" style="background: #f8f9fa; padding: 1rem; border-radius: 8px; border-left: 4px solid #007bff;">${renderMemo(userNote.memo)}</div>
                     ` : ''}
                     <textarea class="note-textarea large-textarea" data-book-id="${book.bookId}" rows="6" placeholder="この本についてのメモやおすすめポイントを記入...&#10;&#10;改行も使えます。" style="${isEditMode ? '' : 'display: none;'}">${userNote.memo || ''}</textarea>
                     <div class="note-preview" style="${isEditMode ? (userNote.memo ? 'display: block;' : 'display: none;') : 'display: none;'}">
                         <h4>📄 プレビュー</h4>
-                        <div class="note-preview-content">${isEditMode && userNote.memo ? this.convertMarkdownLinksToHtml(userNote.memo) : ''}</div>
+                        <div class="note-preview-content">${isEditMode && userNote.memo ? renderMemo(userNote.memo) : ''}</div>
                     </div>
                     <p class="note-help" style="${isEditMode ? '' : 'display: none;'}">💡 メモを記入すると自動的に公開されます • 改行は表示に反映されます</p>
 
@@ -1133,7 +1125,7 @@ class BookLogApp {
                     <div class="highlights-loading">ハイライトを読み込み中...</div>
                 </div>
             </div>
-        `;
+        `);
         
         // Setup modal event listeners
         const noteTextarea = modalBody.querySelector('.note-textarea');
@@ -1301,15 +1293,15 @@ class BookLogApp {
         // 本棚選択オプションを生成
         const bookshelfOptions = this.userData.bookshelves ?
             this.userData.bookshelves.map(bs =>
-                `<option value="${bs.id}">${bs.emoji || '📚'} ${bs.name}</option>`
-            ).join('') : '';
+                html`<option value="${bs.id}">${bs.emoji || '📚'} ${bs.name}</option>`
+            ) : '';
 
-        overlay.innerHTML = `
+        setHtml(overlay, html`
             <div class="series-modal">
                 <div class="series-modal-header">
                     <div>
-                        <h2 class="series-modal-title">${this.escapeHtml(series.seriesName)}</h2>
-                        <div class="series-modal-author">${this.escapeHtml(series.authors)}</div>
+                        <h2 class="series-modal-title">${series.seriesName}</h2>
+                        <div class="series-modal-author">${series.authors}</div>
                     </div>
                     <button class="series-modal-close">&times;</button>
                 </div>
@@ -1338,7 +1330,7 @@ class BookLogApp {
                     <div class="series-volumes-list"></div>
                 </div>
             </div>
-        `;
+        `);
 
         document.body.appendChild(overlay);
 
@@ -1449,7 +1441,7 @@ class BookLogApp {
         
         // Clear modal body to prevent event listener conflicts
         const modalBody = document.getElementById('modal-body');
-        modalBody.innerHTML = '';
+        modalBody.replaceChildren();
     }
 
 
@@ -1477,11 +1469,11 @@ class BookLogApp {
                     window.highlightsManager.renderHighlights(highlights, highlightsListContainer);
                     
                     // Replace loading with rendered highlights
-                    highlightsContainer.innerHTML = '<h3>🎯 ハイライト</h3>';
+                    setHtml(highlightsContainer, html`<h3>🎯 ハイライト</h3>`);
                     highlightsContainer.appendChild(highlightsListContainer);
                 } else {
                     // No highlights found
-                    highlightsContainer.innerHTML = '<h3>🎯 ハイライト</h3><p class="no-highlights">この本のハイライトはありません</p>';
+                    setHtml(highlightsContainer, html`<h3>🎯 ハイライト</h3><p class="no-highlights">この本のハイライトはありません</p>`);
                 }
             } else {
                 // Fallback if HighlightsManager not available
@@ -1508,25 +1500,25 @@ class BookLogApp {
         
         // Hide pagination if showing all books or only one page
         if (totalPages <= 1 || this.booksPerPage >= this.filteredBooks.length) {
-            pagination.innerHTML = '';
+            pagination.replaceChildren();
             return;
         }
         
-        let paginationHTML = `
-            <button ${this.currentPage === 1 ? 'disabled' : ''} onclick="bookshelf.goToPage(${this.currentPage - 1})">前へ</button>
-        `;
-        
-        for (let i = Math.max(1, this.currentPage - 2); i <= Math.min(totalPages, this.currentPage + 2); i++) {
-            paginationHTML += `
-                <button class="${i === this.currentPage ? 'current-page' : ''}" onclick="bookshelf.goToPage(${i})">${i}</button>
-            `;
+        const pageNumbers = [];
+        for (let page = Math.max(1, this.currentPage - 2); page <= Math.min(totalPages, this.currentPage + 2); page++) {
+            pageNumbers.push(page);
         }
-        
-        paginationHTML += `
-            <button ${this.currentPage === totalPages ? 'disabled' : ''} onclick="bookshelf.goToPage(${this.currentPage + 1})">次へ</button>
-        `;
-        
-        pagination.innerHTML = paginationHTML;
+
+        setHtml(pagination, html`
+            <button ${this.currentPage === 1 ? 'disabled' : ''} data-page="${this.currentPage - 1}">前へ</button>
+            ${pageNumbers.map(page => html`
+                <button class="${page === this.currentPage ? 'current-page' : ''}" data-page="${page}">${page}</button>
+            `)}
+            <button ${this.currentPage === totalPages ? 'disabled' : ''} data-page="${this.currentPage + 1}">次へ</button>
+        `);
+        pagination.querySelectorAll('button').forEach(button => {
+            button.addEventListener('click', () => this.goToPage(Number(button.dataset.page)));
+        });
     }
 
     goToPage(page) {
@@ -1544,7 +1536,7 @@ class BookLogApp {
         const selector = document.getElementById('bookshelf-selector');
         if (!selector) return;
         
-        selector.innerHTML = '<option value="all">📚 全ての本</option>';
+        setHtml(selector, html`<option value="all">📚 全ての本</option>`);
         
         if (this.userData.bookshelves) {
             this.userData.bookshelves.forEach(bookshelf => {
@@ -1575,15 +1567,14 @@ class BookLogApp {
 
     renderBookshelfList() {
         const container = document.getElementById('bookshelves-list');
-        let html = '';
-        this.userData.bookshelves.forEach(bookshelf => {
+        const itemsHtml = this.userData.bookshelves.map(bookshelf => {
             const bookCount = bookshelf.books ? bookshelf.books.length : 0;
             const isPublic = bookshelf.isPublic || false;
-            const publicBadge = isPublic ? '<span class="public-badge">📤 公開中</span>' : '';
+            const publicBadge = isPublic ? html`<span class="public-badge">📤 公開中</span>` : '';
 
 
 
-            html += `
+            return html`
                 <div class="bookshelf-item" data-id="${bookshelf.id}" draggable="true">
                     <div class="bookshelf-drag-handle">⋮⋮</div>
                     <div class="bookshelf-info">
@@ -1594,14 +1585,14 @@ class BookLogApp {
                     </div>
                     <div class="bookshelf-actions">
                         <button class="btn btn-secondary edit-bookshelf" data-id="${bookshelf.id}">編集</button>
-                        ${isPublic ? `<button class="btn btn-primary share-bookshelf" data-id="${bookshelf.id}">📄 静的ページ生成</button>` : ''}
+                        ${isPublic ? html`<button class="btn btn-primary share-bookshelf" data-id="${bookshelf.id}">📄 静的ページ生成</button>` : ''}
                         <button class="btn btn-danger delete-bookshelf" data-id="${bookshelf.id}">削除</button>
                     </div>
                 </div>
             `;
         });
 
-        container.innerHTML = html;
+        setHtml(container, html`${itemsHtml}`);
 
         // Remove existing event listeners to prevent duplicates
         const oldContainer = container.cloneNode(true);
@@ -1670,7 +1661,7 @@ class BookLogApp {
 
         const name = nameInput.value.trim();
         if (!name) {
-            alert('本棚の名前を入力してください');
+            showMessage('本棚の名前を入力してください');
             nameInput.focus();
             return;
         }
@@ -1710,7 +1701,7 @@ class BookLogApp {
         const bookshelf = this.userData.bookshelves.find(b => b.id === bookshelfId);
         if (!bookshelf) return;
 
-        if (confirm(`📚 本棚「${bookshelf.name}」を削除しますか？\n\n⚠️ この操作は取り消せません。`)) {
+        if (confirmAction(`📚 本棚「${bookshelf.name}」を削除しますか？\n\n⚠️ この操作は取り消せません。`)) {
             await this.session.removeBookshelf(bookshelfId);
             this.updateBookshelfSelector();
             this.renderBookshelfList();
@@ -1729,25 +1720,25 @@ class BookLogApp {
         const bookshelfId = bookshelfSelect.value;
         
         if (!bookshelfId) {
-            alert('📚 本棚を選択してください');
+            showMessage('📚 本棚を選択してください');
             return;
         }
 
         const bookshelf = this.userData.bookshelves.find(b => b.id === bookshelfId);
         if (!bookshelf) {
-            alert('❌ 本棚が見つかりません');
+            showMessage('❌ 本棚が見つかりません');
             return;
         }
 
         if (bookshelf.books.includes(asin)) {
-            alert(`📚 この本は既に「${bookshelf.name}」に追加済みです`);
+            showMessage(`📚 この本は既に「${bookshelf.name}」に追加済みです`);
             return;
         }
 
         await this.session.addBooksToBookshelf(bookshelfId, [asin]);
         this.renderBookshelfList(); // Update the bookshelf management UI if open
 
-        alert(`✅ 「${bookshelf.name}」に追加しました！`);
+        showMessage(`✅ 「${bookshelf.name}」に追加しました！`);
 
         // Reset the dropdown
         bookshelfSelect.value = '';
@@ -1762,19 +1753,19 @@ class BookLogApp {
         const bookshelfId = bookshelfSelect.value;
 
         if (!bookshelfId) {
-            alert('📚 本棚を選択してください');
+            showMessage('📚 本棚を選択してください');
             return;
         }
 
         const series = this.seriesManager.getSeriesById(seriesId);
         if (!series) {
-            alert('❌ シリーズが見つかりません');
+            showMessage('❌ シリーズが見つかりません');
             return;
         }
 
         const bookshelf = this.userData.bookshelves.find(b => b.id === bookshelfId);
         if (!bookshelf) {
-            alert('❌ 本棚が見つかりません');
+            showMessage('❌ 本棚が見つかりません');
             return;
         }
 
@@ -1790,9 +1781,9 @@ class BookLogApp {
             if (skippedCount > 0) {
                 message += `\n（${skippedCount}巻は既に追加済み）`;
             }
-            alert(message);
+            showMessage(message);
         } else {
-            alert(`📚 全${series.volumes.length}巻は既に「${bookshelf.name}」に追加済みです`);
+            showMessage(`📚 全${series.volumes.length}巻は既に「${bookshelf.name}」に追加済みです`);
         }
 
         // ドロップダウンをリセット
@@ -1808,29 +1799,29 @@ class BookLogApp {
         const bookshelfId = bookshelfSelect.value;
 
         if (!bookshelfId) {
-            alert('📚 本棚を選択してください');
+            showMessage('📚 本棚を選択してください');
             return;
         }
 
         const series = this.seriesManager.getSeriesById(seriesId);
         if (!series) {
-            alert('❌ シリーズが見つかりません');
+            showMessage('❌ シリーズが見つかりません');
             return;
         }
 
         const bookshelf = this.userData.bookshelves.find(b => b.id === bookshelfId);
         if (!bookshelf) {
-            alert('❌ 本棚が見つかりません');
+            showMessage('❌ 本棚が見つかりません');
             return;
         }
 
         if (!bookshelf.books || bookshelf.books.length === 0) {
-            alert(`📚 「${bookshelf.name}」には本がありません`);
+            showMessage(`📚 「${bookshelf.name}」には本がありません`);
             return;
         }
 
         // 確認ダイアログ
-        if (!confirm(`「${bookshelf.name}」から「${series.seriesName}」の全巻を削除しますか？`)) {
+        if (!confirmAction(`「${bookshelf.name}」から「${series.seriesName}」の全巻を削除しますか？`)) {
             return;
         }
 
@@ -1842,9 +1833,9 @@ class BookLogApp {
         this.updateDisplay();
 
         if (removedCount > 0) {
-            alert(`✅ 「${bookshelf.name}」から${removedCount}巻を削除しました`);
+            showMessage(`✅ 「${bookshelf.name}」から${removedCount}巻を削除しました`);
         } else {
-            alert(`📚 「${bookshelf.name}」にこのシリーズの本はありませんでした`);
+            showMessage(`📚 「${bookshelf.name}」にこのシリーズの本はありませんでした`);
         }
 
         // ドロップダウンをリセット
@@ -1854,7 +1845,7 @@ class BookLogApp {
     async removeFromBookshelf(asin, bookshelfId) {
         const bookshelf = this.userData.bookshelves.find(b => b.id === bookshelfId);
         if (!bookshelf || !bookshelf.books) {
-            alert('❌ 本棚が見つかりません');
+            showMessage('❌ 本棚が見つかりません');
             return;
         }
         
@@ -1862,11 +1853,11 @@ class BookLogApp {
         const bookTitle = book ? book.title : 'この本';
         
         if (!bookshelf.books.includes(asin)) {
-            alert(`📚 この本は「${bookshelf.name}」にありません`);
+            showMessage(`📚 この本は「${bookshelf.name}」にありません`);
             return;
         }
         
-        if (confirm(`📚 「${bookTitle}」を「${bookshelf.name}」から除外しますか？\n\n⚠️ 本自体は削除されず、この本棚からのみ削除されます。`)) {
+        if (confirmAction(`📚 「${bookTitle}」を「${bookshelf.name}」から除外しますか？\n\n⚠️ 本自体は削除されず、この本棚からのみ削除されます。`)) {
             await this.session.removeBooksFromBookshelf(bookshelfId, [asin]);
             this.renderBookshelfList(); // Update the bookshelf management UI if open
             
@@ -1876,7 +1867,7 @@ class BookLogApp {
                 this.updateDisplay();
             }
             
-            alert(`✅ 「${bookTitle}」を「${bookshelf.name}」から除外しました`);
+            showMessage(`✅ 「${bookTitle}」を「${bookshelf.name}」から除外しました`);
             
             // Close modal to show the updated bookshelf
             this.closeModal();
@@ -1889,7 +1880,7 @@ class BookLogApp {
     async deleteBook(asin) {
         const book = this.books.find(b => b.bookId === asin);
         if (!book) {
-            alert('❌ 指定された書籍が見つかりません');
+            showMessage('❌ 指定された書籍が見つかりません');
             return;
         }
 
@@ -1898,7 +1889,7 @@ class BookLogApp {
 ⚠️ この操作は取り消せません。
 📝 お気に入り、メモ、本棚からも削除されます。`;
 
-        if (!confirm(confirmMessage)) {
+        if (!confirmAction(confirmMessage)) {
             return;
         }
 
@@ -1913,10 +1904,10 @@ class BookLogApp {
             // モーダルを閉じる
             this.closeModal();
             
-            alert(`✅ 「${book.title}」を削除しました`);
+            showMessage(`✅ 「${book.title}」を削除しました`);
         } catch (error) {
             console.error('削除エラー:', error);
-            alert(`❌ 削除に失敗しました: ${error.message}`);
+            showMessage(`❌ 削除に失敗しました: ${error.message}`);
         }
     }
 
@@ -1941,7 +1932,7 @@ class BookLogApp {
 
     renderBookList(books, existingBookIds) {
         const bookList = document.getElementById('book-list');
-        bookList.innerHTML = '';
+        bookList.replaceChildren();
 
         // フィルター設定を取得
         const hideExisting = document.getElementById('hide-existing-books').checked;
@@ -1961,14 +1952,14 @@ class BookLogApp {
             const bookItem = document.createElement('div');
             bookItem.className = `book-selection-item ${isExisting ? 'existing-book' : ''}`;
             bookItem.dataset.bookIndex = index;
-            bookItem.innerHTML = `
+            setHtml(bookItem, html`
                 <input type="checkbox" id="book-${index}" value="${index}" ${isExisting ? 'disabled' : ''}>
                 <div class="book-selection-info">
                     <div class="book-selection-title">${book.title} ${isExisting ? '(既にインポート済み)' : ''}</div>
                     <div class="book-selection-author">${book.authors}</div>
                     <div class="book-selection-meta">${new Date(book.acquiredTime).toLocaleDateString('ja-JP')}</div>
                 </div>
-            `;
+            `);
             bookList.appendChild(bookItem);
         });
 
@@ -1988,9 +1979,9 @@ class BookLogApp {
         }
 
         const newBookCount = totalBookCount - existingBookCount;
-        statsElement.innerHTML = `
+        setHtml(statsElement, html`
             📊 総数: ${totalBookCount}冊 | 新規: ${newBookCount}冊 | インポート済み: ${existingBookCount}冊 | 表示中: ${visibleBookCount}冊
-        `;
+        `);
     }
     
     /**
@@ -2054,7 +2045,7 @@ class BookLogApp {
         const selectedBooks = selectedIndices.map(index => this.pendingImportBooks[index]);
         
         if (selectedBooks.length === 0) {
-            alert('📚 インポートする本を選択してください');
+            showMessage('📚 インポートする本を選択してください');
             return;
         }
         
@@ -2071,7 +2062,7 @@ class BookLogApp {
             
         } catch (error) {
             console.error('選択インポートエラー:', error);
-            alert(`❌ インポートに失敗しました: ${error.message}`);
+            showMessage(`❌ インポートに失敗しました: ${error.message}`);
         }
     }
     
@@ -2106,19 +2097,19 @@ class BookLogApp {
         const newUpdatedAsin = updatedAsinInput.value.trim();
 
         if (!newTitle) {
-            alert('📖 タイトルは必須です');
+            showMessage('📖 タイトルは必須です');
             return;
         }
 
         // オリジナル商品コードの妥当性チェック
         if (!newOriginalAsin || !this.bookManager.isValidASIN(newOriginalAsin)) {
-            alert('🔖 オリジナル商品コードは10桁の英数字で入力してください（例: B07ABC1234 または 4798121967）');
+            showMessage('🔖 オリジナル商品コードは10桁の英数字で入力してください（例: B07ABC1234 または 4798121967）');
             return;
         }
 
         // 変更後商品コードの妥当性チェック
         if (newUpdatedAsin && !this.bookManager.isValidASIN(newUpdatedAsin)) {
-            alert('🔗 変更後商品コードは10桁の英数字で入力してください（例: B07ABC1234 または 4798121967）');
+            showMessage('🔗 変更後商品コードは10桁の英数字で入力してください（例: B07ABC1234 または 4798121967）');
             return;
         }
 
@@ -2126,7 +2117,7 @@ class BookLogApp {
         if (newOriginalAsin !== asin) {
             const existingBook = this.books.find(book => book.bookId === newOriginalAsin);
             if (existingBook) {
-                alert('🔖 この商品コードは既に使用されています');
+                showMessage('🔖 この商品コードは既に使用されています');
                 return;
             }
         }
@@ -2165,7 +2156,7 @@ class BookLogApp {
             this.applyFilters();
             this.updateStats();
 
-            alert('✅ 本の情報を更新しました');
+            showMessage('✅ 本の情報を更新しました');
 
             // 編集モードから表示モードに戻る
             if (newOriginalAsin !== asin) {
@@ -2181,7 +2172,7 @@ class BookLogApp {
 
         } catch (error) {
             console.error('本の更新エラー:', error);
-            alert(`❌ 更新に失敗しました: ${error.message}`);
+            showMessage(`❌ 更新に失敗しました: ${error.message}`);
         }
     }
 
@@ -2191,20 +2182,11 @@ class BookLogApp {
         
         const text = textarea.value.trim();
         if (text) {
-            // マークダウンリンクをHTMLリンクに変換
-            const htmlContent = this.convertMarkdownLinksToHtml(text);
-            previewContent.innerHTML = htmlContent;
+            setHtml(previewContent, renderMemo(text));
             preview.style.display = 'block';
         } else {
             preview.style.display = 'none';
         }
-    }
-
-    convertMarkdownLinksToHtml(text) {
-        // [リンクテキスト](URL) の形式をHTMLリンクに変換
-        return text
-            .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
-            .replace(/\n/g, '<br>'); // 改行もHTMLに変換
     }
 
     formatMemoForDisplay(memo, maxLength) {
@@ -2230,8 +2212,7 @@ class BookLogApp {
             currentLength += line.length + 1; // +1 for newline
         }
         
-        // マークダウンリンクをHTMLリンクに変換
-        return this.convertMarkdownLinksToHtml(formattedText.trim());
+        return renderMemo(formattedText.trim());
     }
 
     /**
@@ -2253,7 +2234,7 @@ class BookLogApp {
         // 結果表示をリセット
         const resultsDiv = document.getElementById('import-results');
         resultsDiv.style.display = 'none';
-        resultsDiv.innerHTML = '';
+        resultsDiv.replaceChildren();
     }
 
     /**
@@ -2262,7 +2243,7 @@ class BookLogApp {
     async importFromFile() {
         const fileInput = document.getElementById('kindle-file-input');
         if (!fileInput.files || fileInput.files.length === 0) {
-            alert('📁 ファイルを選択してください');
+            showMessage('📁 ファイルを選択してください');
             return;
         }
 
@@ -2276,7 +2257,7 @@ class BookLogApp {
             
         } catch (error) {
             console.error('ファイル読み込みエラー:', error);
-            alert(`❌ ファイルの読み込みに失敗しました: ${error.message}`);
+            showMessage(`❌ ファイルの読み込みに失敗しました: ${error.message}`);
         }
     }
 
@@ -2290,7 +2271,7 @@ class BookLogApp {
      */
     showImportResults(results) {
         const resultsDiv = document.getElementById('import-results');
-        resultsDiv.innerHTML = `
+        setHtml(resultsDiv, html`
             <div class="import-summary">
                 <h3>📊 インポート結果</h3>
                 <div class="import-stats">
@@ -2315,7 +2296,7 @@ class BookLogApp {
                     ✅ インポートが完了しました。新規追加: ${results.added}冊、更新: ${results.updated}冊
                 </p>
             </div>
-        `;
+        `);
         resultsDiv.style.display = 'block';
     }
 
@@ -2355,7 +2336,7 @@ class BookLogApp {
         const resultsDiv = document.getElementById('add-book-results');
         if (resultsDiv) {
             resultsDiv.style.display = 'none';
-            resultsDiv.innerHTML = '';
+            resultsDiv.replaceChildren();
         }
     }
 
@@ -2400,7 +2381,7 @@ class BookLogApp {
         document.getElementById('manual-asin').value = asin;
         document.getElementById('manual-asin').readOnly = true;
         
-        alert(`⚠️ 書籍情報の自動取得に失敗しました。\nASIN: ${asin}\n\n手動でタイトルと著者を入力してください。`);
+        showMessage(`⚠️ 書籍情報の自動取得に失敗しました。\nASIN: ${asin}\n\n手動でタイトルと著者を入力してください。`);
     }
 
     /**
@@ -2484,12 +2465,12 @@ class BookLogApp {
         const authors = document.getElementById('manual-authors').value.trim();
 
         if (!asin) {
-            alert('📝 商品コード（ASIN/ISBN-10）を入力してください');
+            showMessage('📝 商品コード（ASIN/ISBN-10）を入力してください');
             return;
         }
 
         if (!title) {
-            alert('📝 タイトルを入力してください');
+            showMessage('📝 タイトルを入力してください');
             return;
         }
 
@@ -2511,7 +2492,7 @@ class BookLogApp {
             
         } catch (error) {
             console.error('追加エラー:', error);
-            alert(`❌ 追加に失敗しました: ${error.message}`);
+            showMessage(`❌ 追加に失敗しました: ${error.message}`);
         }
     }
 
@@ -2520,7 +2501,7 @@ class BookLogApp {
      */
     showAddBookSuccess(book) {
         const resultsDiv = document.getElementById('add-book-results');
-        resultsDiv.innerHTML = `
+        setHtml(resultsDiv, html`
             <div class="add-success">
                 <h3>✅ 書籍を追加しました</h3>
                 <div class="added-book-info">
@@ -2529,7 +2510,7 @@ class BookLogApp {
                     <p><strong>商品コード:</strong> ${book.bookId}</p>
                 </div>
             </div>
-        `;
+        `);
         resultsDiv.style.display = 'block';
     }
 
@@ -2615,25 +2596,25 @@ class BookLogApp {
         const authors = document.getElementById('google-authors').value.trim();
 
         if (!volumeId) {
-            alert('ボリュームIDを入力してください');
+            showMessage('ボリュームIDを入力してください');
             return;
         }
 
         // ボリュームIDの形式を検証
         if (!this.bookManager.isValidGoogleVolumeId(volumeId)) {
-            alert('無効な形式です。ボリュームIDのみを入力してください（例: -DFzEAAAQBAJ）');
+            showMessage('無効な形式です。ボリュームIDのみを入力してください（例: -DFzEAAAQBAJ）');
             return;
         }
 
         if (!title) {
-            alert('タイトルを入力してください');
+            showMessage('タイトルを入力してください');
             return;
         }
 
         // 重複チェック
         const existingBook = this.books.find(book => book.bookId === volumeId);
         if (existingBook) {
-            alert('この本は既に蔵書に追加されています');
+            showMessage('この本は既に蔵書に追加されています');
             return;
         }
 
@@ -2669,7 +2650,7 @@ class BookLogApp {
 
         } catch (error) {
             console.error('追加エラー:', error);
-            alert(`追加に失敗しました: ${error.message}`);
+            showMessage(`追加に失敗しました: ${error.message}`);
         }
     }
 
@@ -2701,7 +2682,7 @@ class BookLogApp {
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
         
-        alert('📦 library.json をエクスポートしました！');
+        showMessage('📦 library.json をエクスポートしました！');
     }
 
     /**
@@ -2769,10 +2750,10 @@ class BookLogApp {
             URL.revokeObjectURL(url);
 
             console.log('✅ 設定エクスポート完了');
-            alert('⚙️ config.json をエクスポートしました！\nこのファイルをdata/config.jsonとして配置すると、デフォルト設定として適用されます。');
+            showMessage('⚙️ config.json をエクスポートしました！\nこのファイルをdata/config.jsonとして配置すると、デフォルト設定として適用されます。');
         } catch (error) {
             console.error('設定エクスポートエラー:', error);
-            alert('設定のエクスポートに失敗しました: ' + error.message);
+            showMessage('設定のエクスポートに失敗しました: ' + error.message);
         }
     }
 
@@ -2790,7 +2771,7 @@ class BookLogApp {
 別の端末で編集・エクスポートしたデータを
 このブラウザに反映する場合に使用してください。`;
 
-        if (!confirm(confirmMessage)) {
+        if (!confirmAction(confirmMessage)) {
             return;
         }
 
@@ -2809,12 +2790,12 @@ class BookLogApp {
             this.renderBookshelfOverview();
 
             console.log('✅ サーバーデータの適用が完了しました');
-            alert('✅ サーバーデータを適用しました！\n\n' +
+            showMessage('✅ サーバーデータを適用しました！\n\n' +
                   `📚 ${this.books.length}冊の書籍データを読み込みました。`);
 
         } catch (error) {
             console.error('❌ データ適用エラー:', error);
-            alert('❌ サーバーデータの適用に失敗しました:\n' + error.message);
+            showMessage('❌ サーバーデータの適用に失敗しました:\n' + error.message);
         }
     }
 
@@ -2832,7 +2813,7 @@ class BookLogApp {
 
 この操作は元に戻せません。`;
         
-        if (!confirm(confirmMessage)) {
+        if (!confirmAction(confirmMessage)) {
             return;
         }
         
@@ -2845,10 +2826,10 @@ class BookLogApp {
             this.updateDisplay();
             this.updateStats();
             
-            alert('✅ 全データを完全にクリアしました');
+            showMessage('✅ 全データを完全にクリアしました');
         } catch (error) {
             console.error('蔵書クリア中にエラーが発生しました:', error);
-            alert('❌ 蔵書のクリアに失敗しました: ' + error.message);
+            showMessage('❌ 蔵書のクリアに失敗しました: ' + error.message);
         } finally {
             this.hideLoading();
         }
@@ -2865,8 +2846,7 @@ class BookLogApp {
 
         overviewSection.style.display = 'block';
         
-        let html = '';
-        this.userData.bookshelves.forEach(bookshelf => {
+        const itemsHtml = this.userData.bookshelves.map(bookshelf => {
             const bookCount = bookshelf.books ? bookshelf.books.length : 0;
             
             // Apply custom book order for preview if it exists
@@ -2893,17 +2873,17 @@ class BookLogApp {
             
             const textOnlyClass = this.showImagesInOverview ? '' : 'text-only';
             const isPublic = bookshelf.isPublic || false;
-            const publicBadge = isPublic ? '<span class="public-badge">📤 公開中</span>' : '';
+            const publicBadge = isPublic ? html`<span class="public-badge">📤 公開中</span>` : '';
 
 
 
-            html += `
+            return html`
                 <div class="bookshelf-preview ${textOnlyClass}" data-bookshelf-id="${bookshelf.id}">
                     <div class="bookshelf-preview-header">
                         <h3>${bookshelf.emoji || '📚'} ${bookshelf.name} ${publicBadge}</h3>
                         <div class="bookshelf-preview-actions">
                             <button class="btn btn-small btn-secondary select-bookshelf" data-bookshelf-id="${bookshelf.id}">📚 表示</button>
-                            ${isPublic ? `<button class="btn btn-small btn-primary open-static-page" data-bookshelf-id="${bookshelf.id}">🌐 静的ページ</button>` : ''}
+                            ${isPublic ? html`<button class="btn btn-small btn-primary open-static-page" data-bookshelf-id="${bookshelf.id}">🌐 静的ページ</button>` : ''}
                         </div>
                     </div>
                     <p>${bookshelf.description || ''}</p>
@@ -2913,17 +2893,17 @@ class BookLogApp {
                         ${previewBooks.map(asin => {
                             const book = this.books.find(b => b.bookId === asin);
                             if (book && book.productImage) {
-                                return `<div class="bookshelf-preview-book"><img src="${this.bookManager.getProductImageUrl(book)}" alt="${book.title}"></div>`;
+                                return html`<div class="bookshelf-preview-book"><img src="${this.bookManager.getProductImageUrl(book)}" alt="${book.title}"></div>`;
                             } else {
-                                return '<div class="bookshelf-preview-book bookshelf-preview-placeholder">📖</div>';
+                                return html`<div class="bookshelf-preview-book bookshelf-preview-placeholder">📖</div>`;
                             }
-                        }).join('')}
+                        })}
                     </div>
                 </div>
             `;
         });
 
-        grid.innerHTML = html;
+        setHtml(grid, html`${itemsHtml}`);
         
         // Add click handlers for bookshelf actions
         grid.addEventListener('click', (e) => {
@@ -2982,26 +2962,29 @@ class BookLogApp {
 
     showError(message) {
         const bookshelf = document.getElementById('bookshelf');
-        bookshelf.innerHTML = `<div class="error-message">❌ ${this.escapeHtml(message)}</div>`;
+        setHtml(bookshelf, html`<div class="error-message">❌ ${message}</div>`);
     }
     
+    /**
+     * 押して星評価を付けるための、5 つの星の HTML を返す。
+     * @param {number} rating - 今の星評価（0〜5）。この数までの星を、付いている色にする
+     * @returns {import('./ui/html.js').SafeHtml[]}
+     */
     generateStarRating(rating) {
-        let stars = '';
-        for (let i = 1; i <= 5; i++) {
-            const isActive = i <= rating ? 'active' : '';
-            const color = i <= rating ? '#ffa500' : '#ddd';
-            stars += `<span class="star ${isActive}" data-rating="${i}" style="color: ${color};">⭐</span>`;
-        }
-        return stars;
+        return [1, 2, 3, 4, 5].map(star => {
+            const isActive = star <= rating;
+            return html`<span class="star ${isActive ? 'active' : ''}" data-rating="${star}" style="color: ${isActive ? '#ffa500' : '#ddd'};">⭐</span>`;
+        });
     }
     
+    /**
+     * 一覧のカードに出す、星評価の HTML を返す。
+     * @param {number|undefined} rating - 星評価（1〜5）。0 と undefined は未評価
+     * @returns {import('./ui/html.js').SafeHtml} 未評価なら空の HTML
+     */
     displayStarRating(rating) {
-        if (!rating || rating === 0) return '';
-        let stars = '';
-        for (let i = 1; i <= rating; i++) {
-            stars += '⭐';
-        }
-        return `<div class="book-rating"><span class="stars">${stars}</span></div>`;
+        if (!rating) return html``;
+        return html`<div class="book-rating"><span class="stars">${'⭐'.repeat(rating)}</span></div>`;
     }
     
     async saveRating(asin, rating) {
@@ -3156,58 +3139,72 @@ class BookLogApp {
                 });
                 this.currentShareBookshelf = getBookshelf(this.userData, bookshelfId);
 
-                // 成功時の表示
-                resultsContent.innerHTML = `
+                const pageUrl = this.currentShareBookshelf.staticPageInfo.url;
+                const safePageUrl = safeUrlOrNull(pageUrl);
+                setHtml(resultsContent, html`
                     <div class="success-message">
                         <h3>✅ 静的ページが生成されました！</h3>
                         <div class="generation-info">
                             <p><strong>本棚:</strong> ${result.bookshelf.emoji} ${result.bookshelf.name}</p>
                             <p><strong>書籍数:</strong> ${result.totalBooks}冊</p>
                             <p><strong>ファイル名:</strong> ${result.filename}</p>
-                            <p><strong>公開URL:</strong> <a href="${this.currentShareBookshelf.staticPageInfo.url}" target="_blank">${this.currentShareBookshelf.staticPageInfo.url}</a></p>
+                            <p><strong>公開URL:</strong> ${safePageUrl === null ? pageUrl : html`<a href="${safePageUrl}" target="_blank">${pageUrl}</a>`}</p>
                             <p><strong>注意:</strong> GitHubにpushした後にURLが有効になります</p>
                         </div>
 
                         <div class="form-actions">
-                            <button class="btn btn-primary" onclick="navigator.clipboard.writeText('${this.currentShareBookshelf.staticPageInfo.url}')">📋 URLをコピー</button>
-                            <button class="btn btn-secondary" onclick="window.bookshelf.closeStaticShareModal()">閉じる</button>
+                            <button class="btn btn-primary copy-static-page-url">📋 URLをコピー</button>
+                            <button class="btn btn-secondary close-static-share">閉じる</button>
                         </div>
                     </div>
-                `;
+                `);
+                resultsContent.querySelector('.copy-static-page-url').addEventListener('click', () => {
+                    navigator.clipboard.writeText(pageUrl);
+                });
+                resultsContent.querySelector('.close-static-share').addEventListener('click', () => {
+                    this.closeStaticShareModal();
+                });
 
                 // フォームを隠して結果を表示
                 form.style.display = 'none';
                 results.style.display = 'block';
 
             } else {
-                // エラー時の表示
-                resultsContent.innerHTML = `
-                    <div class="error-message">
-                        <h3>❌ 生成に失敗しました</h3>
-                        <p>エラー: ${result.error}</p>
-                        <button class="btn btn-secondary" onclick="document.getElementById('static-share-modal').querySelector('#share-generation-form').style.display='block'; document.getElementById('share-results').style.display='none';">再試行</button>
-                    </div>
-                `;
-                form.style.display = 'none';
-                results.style.display = 'block';
+                this.showShareGenerationError('生成に失敗しました', result.error);
             }
 
         } catch (error) {
             console.error('静的ページ生成エラー:', error);
-            resultsContent.innerHTML = `
-                <div class="error-message">
-                    <h3>❌ 生成中にエラーが発生しました</h3>
-                    <p>エラー: ${error.message}</p>
-                    <button class="btn btn-secondary" onclick="document.getElementById('static-share-modal').querySelector('#share-generation-form').style.display='block'; document.getElementById('share-results').style.display='none';">再試行</button>
-                </div>
-            `;
-            form.style.display = 'none';
-            results.style.display = 'block';
+            this.showShareGenerationError('生成中にエラーが発生しました', error.message);
         } finally {
             // ボタンを元に戻す
             generateBtn.disabled = false;
             generateBtn.textContent = '📄 静的ページを生成';
         }
+    }
+
+    /**
+     * 共有ページを作る画面に、作れなかったことと、やり直すボタンを出す。
+     * @param {string} heading - 見出しに出す、何が起きたか
+     * @param {string} reason - 作れなかった理由
+     */
+    showShareGenerationError(heading, reason) {
+        const form = document.getElementById('share-generation-form');
+        const results = document.getElementById('share-results');
+        const resultsContent = results.querySelector('.share-result-content');
+        setHtml(resultsContent, html`
+            <div class="error-message">
+                <h3>❌ ${heading}</h3>
+                <p>エラー: ${reason}</p>
+                <button class="btn btn-secondary retry-static-share">再試行</button>
+            </div>
+        `);
+        resultsContent.querySelector('.retry-static-share').addEventListener('click', () => {
+            form.style.display = 'block';
+            results.style.display = 'none';
+        });
+        form.style.display = 'none';
+        results.style.display = 'block';
     }
 
     /**
@@ -3245,7 +3242,7 @@ class BookLogApp {
     openStaticPageById(bookshelfId) {
         const bookshelf = this.userData.bookshelves?.find(b => b.id === bookshelfId);
         if (!bookshelf || !bookshelf.isPublic) {
-            alert('この本棚は公開されていません');
+            showMessage('この本棚は公開されていません');
             return;
         }
 
@@ -3283,7 +3280,7 @@ class LazyLoader {
 function copyToClipboard(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(() => {
-            alert('URLをクリップボードにコピーしました！');
+            showMessage('URLをクリップボードにコピーしました！');
         }).catch(() => {
             fallbackCopyToClipboard(text);
         });
@@ -3303,10 +3300,10 @@ function fallbackCopyToClipboard(text) {
     textArea.select();
     try {
         document.execCommand('copy');
-        alert('URLをクリップボードにコピーしました！');
+        showMessage('URLをクリップボードにコピーしました！');
     } catch (err) {
         console.error('Failed to copy: ', err);
-        alert('コピーに失敗しました。手動でURLを選択してコピーしてください。');
+        showMessage('コピーに失敗しました。手動でURLを選択してコピーしてください。');
     }
     document.body.removeChild(textArea);
 }

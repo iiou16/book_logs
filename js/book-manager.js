@@ -1,7 +1,11 @@
 import { createBookRecord } from './domain/book.js';
+import { safeUrlOrNull } from './ui/html.js';
 
 // Amazon は外部サイトへの埋め込み（iframe）を禁じているため、この URL へのリンクは別タブ（target="_blank"）で開くこと
 const KINDLE_READER_BASE_URL = 'https://read.amazon.co.jp/';
+
+/** 表紙画像の URL を作れない本に出す、代わりの画像 */
+const NO_COVER_IMAGE_PATH = 'images/no-cover.png';
 
 /**
  * BookManager - 蔵書の CRUD 管理を担当するクラス
@@ -236,20 +240,22 @@ class BookManager {
     }
 
     /**
-     * 商品画像URLを取得
+     * 本の表紙画像の URL を返す。
+     * @param {Object} book - 書籍オブジェクト。productImage と、商品コードを参照する
+     * @returns {string} 本に入っている画像の URL が https: か http: ならその URL。
+     *     そうでなければ、商品コードが ASIN の形式なら Amazon の画像の URL、どちらでもなければ代わりの画像のパス
      */
     getProductImageUrl(book) {
-        // productImageがあればそれを優先
-        if (book.productImage) {
-            return book.productImage;
+        // 本のデータは蔵書ファイルから読むため、画像の読み込み先に使える URL かを確かめてから使う
+        const productImageUrl = safeUrlOrNull(book.productImage);
+        if (productImageUrl !== null) {
+            return productImageUrl;
         }
-        // ASINの場合のみAmazon画像URLを生成
         const effectiveId = this.getEffectiveBookId(book);
         if (this.isValidASIN(effectiveId)) {
             return `https://images-na.ssl-images-amazon.com/images/P/${effectiveId}.01.L.jpg`;
         }
-        // それ以外はプレースホルダー
-        return 'images/no-cover.png';
+        return NO_COVER_IMAGE_PATH;
     }
 
     /**

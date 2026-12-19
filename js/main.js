@@ -5,6 +5,7 @@ import {
 } from './domain/errors.js';
 import { InvalidSeriesOverrideError } from './domain/series.js';
 import { SnapshotListenerError } from './usecases/library-session.js';
+import { showMessage } from './ui/dialogs.js';
 import { STORAGE_KEYS } from './adapters/storage-keys.js';
 import { BookLogApp, LazyLoader } from './bookshelf.js';
 
@@ -24,11 +25,11 @@ const REJECTED_OPERATION_ERRORS = [
  */
 function notifyIfOperationFailed(error) {
     if (error instanceof StoredDataWriteError) {
-        alert(`❌ ${error.message}\n\n今の変更は保存されていません。ページを再読み込みすると、最後に保存できた状態に戻ります。`);
+        showMessage(`❌ ${error.message}\n\n今の変更は保存されていません。ページを再読み込みすると、最後に保存できた状態に戻ります。`);
     } else if (error instanceof SnapshotListenerError) {
-        alert(`❌ ${error.message}`);
+        showMessage(`❌ ${error.message}`);
     } else if (REJECTED_OPERATION_ERRORS.some(errorClass => error instanceof errorClass)) {
-        alert(`❌ 操作を反映できませんでした: ${error.message}\n\nページを再読み込みすると、保存されている状態に戻ります。`);
+        showMessage(`❌ 操作を反映できませんでした: ${error.message}\n\nページを再読み込みすると、保存されている状態に戻ります。`);
     }
 }
 

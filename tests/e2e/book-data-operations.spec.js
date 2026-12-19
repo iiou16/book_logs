@@ -330,3 +330,60 @@ test('操作を反映できなかったら、その理由を知らせる', async
     expect(messages[0]).toContain('操作を反映できませんでした');
     expect(messages[0]).toContain('coverSize');
 });
+
+test('ページ送りのボタンを押すと、そのページの本を表示する', async ({ page }) => {
+    await page.evaluate(() => window.bookshelf.setSeriesGroupingEnabled(false));
+    await page.evaluate(() => window.bookshelf.setBooksPerPage(4));
+    const firstPageBookIds = await page.locator('#bookshelf .book-item').evaluateAll(
+        cards => cards.map(card => card.dataset.bookId)
+    );
+
+    await page.locator('#pagination button', { hasText: '次へ' }).click();
+
+    await expect(page.locator('#pagination .current-page')).toHaveText('2');
+    await expect(page.locator('#bookshelf .book-item')).toHaveCount(4);
+    await expect(page.locator(`#bookshelf .book-item[data-book-id="${firstPageBookIds[0]}"]`)).toHaveCount(0);
+    await page.locator('#pagination button', { hasText: /^3$/ }).click();
+    await expect(page.locator('#bookshelf .book-item')).toHaveCount(FIXTURE_BOOK_COUNT - 8);
+    await page.locator('#pagination button', { hasText: '前へ' }).click();
+    await expect(page.locator('#pagination .current-page')).toHaveText('2');
+});
+
+test('共有ページを作った後の画面で、URL をコピーして閉じられる', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.locator('#manage-bookshelves').click();
+    await page.locator('#add-bookshelf').click();
+    await page.locator('#bookshelf-name').fill('公開棚');
+    await page.locator('#bookshelf-is-public').check();
+    await page.locator('#save-bookshelf-form').click();
+    const downloadPromise = page.waitForEvent('download');
+    await page.locator('#bookshelves-list .share-bookshelf').click();
+    await downloadPromise;
+    const pageUrl = await page.locator('#share-results .generation-info a').getAttribute('href');
+
+    await page.locator('#share-results .copy-static-page-url').click();
+    await page.locator('#share-results .close-static-share').click();
+
+    expect(pageUrl).toMatch(/\/static\/bookshelf_\d+\.html$/);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(pageUrl);
+    await expect(page.locator('#static-share-modal')).not.toHaveClass(/show/);
+});
+
+test('共有ページを作れなかったら理由を表示し、再試行を押すと作る前の画面に戻る', async ({ page }) => {
+    await page.locator('#manage-bookshelves').click();
+    await page.locator('#add-bookshelf').click();
+    await page.locator('#bookshelf-name').fill('公開棚');
+    await page.locator('#bookshelf-is-public').check();
+    await page.locator('#save-bookshelf-form').click();
+    await page.evaluate(() => {
+        window.bookshelf.staticGenerator.generateStaticBookshelf =
+            async () => ({ success: false, error: '<b>テンプレートを読めません</b>' });
+    });
+
+    await page.locator('#bookshelves-list .share-bookshelf').click();
+
+    await expect(page.locator('#share-results .error-message')).toContainText('エラー: <b>テンプレートを読めません</b>');
+    await page.locator('#share-results .retry-static-share').click();
+    await expect(page.locator('#share-generation-form')).toBeVisible();
+    await expect(page.locator('#share-results')).toBeHidden();
+});
