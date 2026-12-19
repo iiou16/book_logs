@@ -7,6 +7,7 @@
  * - シリーズを編集する（シリーズ詳細から）: そのシリーズの巻をチェックした状態で開く。
  *   本を足す・チェックを外して外す（「シリーズにしない」設定にする）・名前を変える、ができる
  */
+import { SeriesNotFoundError } from '../domain/errors.js';
 import { InvalidSeriesOverrideError, SeriesManager } from '../domain/series.js';
 import { confirmAction, showMessage } from './dialogs.js';
 import { html, setHtml } from './html.js';
@@ -45,12 +46,12 @@ class SeriesEditorView {
     /**
      * 画面を開く。すでに開いていれば閉じてから開き直す。
      * @param {string|null} seriesId - 編集するシリーズの ID。null なら新しくまとめる画面として開く
-     * @throws {Error} seriesId のシリーズが見つからない場合
+     * @throws {SeriesNotFoundError} seriesId のシリーズが見つからない場合
      */
     open(seriesId) {
         const series = seriesId === null ? null : this.seriesManager.getSeriesById(seriesId);
         if (seriesId !== null && series === null) {
-            throw new Error(`シリーズが見つかりません: ${seriesId}`);
+            throw new SeriesNotFoundError(`シリーズが見つかりません: ${seriesId}`);
         }
 
         this.close();

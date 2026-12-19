@@ -256,4 +256,4 @@ class BookListView {
     }
 }
 
-export { BookListView };
+export { ALL_BOOKS_BOOKSHELF_ID, BookListView };

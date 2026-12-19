@@ -11,7 +11,11 @@ import { openLibrarySession } from './usecases/library-session.js';
 import { confirmAction, showMessage } from './ui/dialogs.js';
 import { html, safeUrlOrNull, setHtml } from './ui/html.js';
 import { BookDetailView } from './ui/book-detail-view.js';
-import { BookListView } from './ui/book-list-view.js';
+import { ALL_BOOKS_BOOKSHELF_ID, BookListView } from './ui/book-list-view.js';
+import { formatBookshelfLabel } from './ui/bookshelf-label.js';
+import { BookshelfManagerView } from './ui/bookshelf-manager-view.js';
+import { BookshelfMembership } from './ui/bookshelf-membership.js';
+import { BookshelfOverviewView } from './ui/bookshelf-overview-view.js';
 import { SeriesDetailView } from './ui/series-detail-view.js';
 import { SeriesEditorView } from './ui/series-editor-view.js';
 import { HighlightsLoader } from './usecases/highlights-loader.js';
@@ -61,7 +65,7 @@ class BookLogApp {
             await this.loadData();
             this.setupEventListeners();
             this.updateBookshelfSelector();
-            this.renderBookshelfOverview();
+            this.bookshelfOverviewView.render();
 
             // Hide loading indicator
             this.hideLoading();
@@ -122,12 +126,11 @@ class BookLogApp {
             getListViewMode: () => this.bookListView.currentView,
             onShowBookDetail: book => this.bookDetailView.show(book),
             onEditSeries: seriesId => this.seriesEditor.open(seriesId),
-            onAddToBookshelf: seriesId => this.addSeriesToBookshelf(seriesId),
-            onRemoveFromBookshelf: seriesId => this.removeSeriesFromBookshelf(seriesId),
+            onAddToBookshelf: seriesId => this.bookshelfMembership.addSeriesToSelectedBookshelf(seriesId),
+            onRemoveFromBookshelf: seriesId => this.bookshelfMembership.removeSeriesFromSelectedBookshelf(seriesId),
             onCardsRendered: () => window.lazyLoader.observe()
         });
 
-        this.showImagesInOverview = this.userData.settings.showImagesInOverview;
         this.bookListView = new BookListView({
             session: this.session,
             getLibraryView: () => ({ books: this.books, seriesGroups: this.seriesGroups }),
@@ -137,7 +140,44 @@ class BookLogApp {
             onShowSeriesDetail: seriesId => this.seriesDetailView.show(seriesId)
         });
         this.bookDetailView = this.createBookDetailView();
+        this.createBookshelfViews();
         this.refreshBookList();
+    }
+
+    /**
+     * 本棚の管理画面、本棚の一覧、本棚への追加と削除を作り、本棚が変わったら選択欄を作り直すようにする。
+     * 前提: bookListView と bookDetailView を作り終えていること。
+     */
+    createBookshelfViews() {
+        this.bookshelfManagerView = new BookshelfManagerView({
+            session: this.session,
+            getNow: () => new Date(),
+            onShareBookshelf: bookshelfId => this.showStaticShareModal(bookshelfId)
+        });
+        this.bookshelfOverviewView = new BookshelfOverviewView({
+            session: this.session,
+            findCoverImageUrlOrNull: book => this.findCoverImageUrlOrNull(book),
+            onSelectBookshelf: bookshelfId => {
+                document.getElementById('bookshelf-selector').value = bookshelfId;
+                this.switchBookshelf(bookshelfId);
+            },
+            onOpenStaticPage: bookshelfId => this.openStaticPageById(bookshelfId)
+        });
+        this.bookshelfMembership = new BookshelfMembership({
+            session: this.session,
+            findSeriesOrNull: seriesId => this.seriesManager.getSeriesById(seriesId),
+            onBooksRemoved: bookshelfId => {
+                if (this.bookListView.currentBookshelfId === bookshelfId) {
+                    this.refreshBookList();
+                }
+            },
+            closeBookDetail: () => this.bookDetailView.close()
+        });
+        this.session.subscribe((snapshot, previous) => {
+            if (snapshot.userData.bookshelves !== previous.userData.bookshelves) {
+                this.updateBookshelfSelector();
+            }
+        });
     }
 
     /**
@@ -152,16 +192,14 @@ class BookLogApp {
             isValidBookId: bookId => this.bookManager.isValidASIN(bookId),
             loadHighlights: bookId => highlightsLoader.loadHighlights(bookId),
             onBookEdited: () => this.refreshBookList(),
-            onBookDeleted: () => {
-                this.refreshBookList();
-                this.renderBookshelfOverview();
-            },
+            onBookDeleted: () => this.refreshBookList(),
             onRatingChanged: () => {
                 this.bookListView.render();
                 this.updateStats();
             },
-            onAddToBookshelf: bookId => this.addBookToBookshelf(bookId),
-            onRemoveFromBookshelf: (bookId, bookshelfId) => this.removeFromBookshelf(bookId, bookshelfId)
+            onAddToBookshelf: bookId => this.bookshelfMembership.addBookToSelectedBookshelf(bookId),
+            onRemoveFromBookshelf: (bookId, bookshelfId) =>
+                this.bookshelfMembership.removeBookFromBookshelf(bookId, bookshelfId)
         });
     }
 
@@ -241,6 +279,8 @@ class BookLogApp {
 
     setupEventListeners() {
         this.bookListView.bindControls();
+        this.bookshelfManagerView.bindControls();
+        this.bookshelfOverviewView.bindControls();
 
         document.getElementById('open-series-editor').addEventListener('click', () => {
             this.seriesEditor.open(null);
@@ -271,22 +311,6 @@ class BookLogApp {
             });
         }
 
-        // Bookshelf management
-        const manageBookshelves = document.getElementById('manage-bookshelves');
-        if (manageBookshelves) {
-            manageBookshelves.addEventListener('click', () => {
-                this.showBookshelfManager();
-            });
-        }
-
-        // Add bookshelf button
-        const addBookshelfBtn = document.getElementById('add-bookshelf');
-        if (addBookshelfBtn) {
-            addBookshelfBtn.addEventListener('click', () => {
-                this.addBookshelf();
-            });
-        }
-
         // Library management buttons - use correct IDs
         document.getElementById('import-kindle').addEventListener('click', () => {
             this.showImportModal();
@@ -305,20 +329,6 @@ class BookLogApp {
 
         this.setupBookSelectionListeners();
 
-        // Bookshelf display toggle
-        const toggleBtn = document.getElementById('toggle-bookshelf-display');
-        if (toggleBtn) {
-            toggleBtn.addEventListener('click', () => {
-                this.toggleBookshelfDisplay();
-            });
-        }
-
-        // Modal close - individual handlers for each modal
-        const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
-        if (bookshelfModalClose) {
-            bookshelfModalClose.addEventListener('click', () => this.closeBookshelfModal());
-        }
-
         const importModalClose = document.getElementById('import-modal-close');
         if (importModalClose) {
             importModalClose.addEventListener('click', () => this.closeImportModal());
@@ -327,31 +337,6 @@ class BookLogApp {
         const addBookModalClose = document.getElementById('add-book-modal-close');
         if (addBookModalClose) {
             addBookModalClose.addEventListener('click', () => this.closeAddBookModal());
-        }
-
-        const bookshelfFormModalClose = document.getElementById('bookshelf-form-modal-close');
-        if (bookshelfFormModalClose) {
-            bookshelfFormModalClose.addEventListener('click', () => this.closeBookshelfForm());
-        }
-
-        const cancelBookshelfForm = document.getElementById('cancel-bookshelf-form');
-        if (cancelBookshelfForm) {
-            cancelBookshelfForm.addEventListener('click', () => this.closeBookshelfForm());
-        }
-
-        const saveBookshelfForm = document.getElementById('save-bookshelf-form');
-        if (saveBookshelfForm) {
-            saveBookshelfForm.addEventListener('click', () => this.saveBookshelfForm());
-        }
-
-        // Enter key to submit bookshelf form
-        const bookshelfNameInput = document.getElementById('bookshelf-name');
-        if (bookshelfNameInput) {
-            bookshelfNameInput.addEventListener('keypress', (e) => {
-                if (e.key === 'Enter') {
-                    this.saveBookshelfForm();
-                }
-            });
         }
 
         // 手動追加ボタン
@@ -466,19 +451,26 @@ class BookLogApp {
         document.getElementById('total-books').textContent = totalBooks.toLocaleString();
     }
 
+    /**
+     * 本棚の選択欄を、今の本棚で作り直す。選んでいる本棚はそのままにし、その本棚がなくなっていたら、全ての本の一覧に戻す。
+     * 公開の設定が変わっていることがあるので、共有ページを開くボタンも合わせ直す。
+     */
     updateBookshelfSelector() {
         const selector = document.getElementById('bookshelf-selector');
-        if (!selector) return;
+        const { bookshelves } = this.userData;
+        selector.replaceChildren(
+            new Option('📚 全ての本', ALL_BOOKS_BOOKSHELF_ID),
+            ...bookshelves.map(bookshelf =>
+                new Option(formatBookshelfLabel(bookshelf), bookshelf.id))
+        );
 
-        setHtml(selector, html`<option value="all">📚 全ての本</option>`);
-
-        if (this.userData.bookshelves) {
-            this.userData.bookshelves.forEach(bookshelf => {
-                const option = document.createElement('option');
-                option.value = bookshelf.id;
-                option.textContent = `${bookshelf.emoji || '📚'} ${bookshelf.name}`;
-                selector.appendChild(option);
-            });
+        const currentBookshelfId = this.bookListView.currentBookshelfId;
+        if (currentBookshelfId === ALL_BOOKS_BOOKSHELF_ID || bookshelves.some(bookshelf => bookshelf.id === currentBookshelfId)) {
+            selector.value = currentBookshelfId;
+            this.updateStaticPageButton(currentBookshelfId);
+        } else {
+            selector.value = ALL_BOOKS_BOOKSHELF_ID;
+            this.switchBookshelf(ALL_BOOKS_BOOKSHELF_ID);
         }
     }
 
@@ -486,323 +478,6 @@ class BookLogApp {
         this.updateStaticPageButton(bookshelfId);
         this.bookListView.showBookshelf(bookshelfId);
         this.updateStats();
-    }
-
-    showBookshelfManager() {
-        const modal = document.getElementById('bookshelf-modal');
-        modal.classList.add('show');
-        this.renderBookshelfList();
-    }
-
-    closeBookshelfModal() {
-        const modal = document.getElementById('bookshelf-modal');
-        modal.classList.remove('show');
-    }
-
-    renderBookshelfList() {
-        const container = document.getElementById('bookshelves-list');
-        const itemsHtml = this.userData.bookshelves.map(bookshelf => {
-            const bookCount = bookshelf.books ? bookshelf.books.length : 0;
-            const isPublic = bookshelf.isPublic || false;
-            const publicBadge = isPublic ? html`<span class="public-badge">📤 公開中</span>` : '';
-
-            return html`
-                <div class="bookshelf-item" data-id="${bookshelf.id}" draggable="true">
-                    <div class="bookshelf-drag-handle">⋮⋮</div>
-                    <div class="bookshelf-info">
-                        <h4>${bookshelf.emoji || '📚'} ${bookshelf.name} ${publicBadge}</h4>
-                        <p>${bookshelf.description || ''}</p>
-                        <span class="book-count">${bookCount}冊</span>
-
-                    </div>
-                    <div class="bookshelf-actions">
-                        <button class="btn btn-secondary edit-bookshelf" data-id="${bookshelf.id}">編集</button>
-                        ${isPublic ? html`<button class="btn btn-primary share-bookshelf" data-id="${bookshelf.id}">📄 静的ページ生成</button>` : ''}
-                        <button class="btn btn-danger delete-bookshelf" data-id="${bookshelf.id}">削除</button>
-                    </div>
-                </div>
-            `;
-        });
-
-        setHtml(container, html`${itemsHtml}`);
-
-        // Remove existing event listeners to prevent duplicates
-        const oldContainer = container.cloneNode(true);
-        container.parentNode.replaceChild(oldContainer, container);
-
-        // Add event listeners for edit/delete/share buttons
-        oldContainer.addEventListener('click', (e) => {
-            if (e.target.classList.contains('edit-bookshelf')) {
-                this.editBookshelf(e.target.dataset.id);
-            } else if (e.target.classList.contains('delete-bookshelf')) {
-                this.deleteBookshelf(e.target.dataset.id);
-            } else if (e.target.classList.contains('share-bookshelf')) {
-                this.showStaticShareModal(e.target.dataset.id);
-            }
-        });
-
-        // Add drag and drop functionality for bookshelf reordering
-        this.setupBookshelfDragAndDrop(oldContainer);
-    }
-
-    addBookshelf() {
-        this.showBookshelfForm();
-    }
-
-    showBookshelfForm(bookshelfToEdit = null) {
-        const modal = document.getElementById('bookshelf-form-modal');
-        const title = document.getElementById('bookshelf-form-title');
-        const nameInput = document.getElementById('bookshelf-name');
-        const emojiInput = document.getElementById('bookshelf-emoji');
-        const descriptionInput = document.getElementById('bookshelf-description');
-        const isPublicInput = document.getElementById('bookshelf-is-public');
-
-        // Set form title and populate fields for editing
-        if (bookshelfToEdit) {
-            title.textContent = '📚 本棚を編集';
-            nameInput.value = bookshelfToEdit.name;
-            emojiInput.value = bookshelfToEdit.emoji || '📚';
-            descriptionInput.value = bookshelfToEdit.description || '';
-            isPublicInput.checked = bookshelfToEdit.isPublic || false;
-        } else {
-            title.textContent = '📚 新しい本棚';
-            nameInput.value = '';
-            emojiInput.value = '📚';
-            descriptionInput.value = '';
-            isPublicInput.checked = false;
-        }
-
-        // Store current editing bookshelf
-        this.currentEditingBookshelf = bookshelfToEdit;
-
-        modal.classList.add('show');
-        nameInput.focus();
-    }
-
-    closeBookshelfForm() {
-        const modal = document.getElementById('bookshelf-form-modal');
-        modal.classList.remove('show');
-        this.currentEditingBookshelf = null;
-    }
-
-    async saveBookshelfForm() {
-        const nameInput = document.getElementById('bookshelf-name');
-        const emojiInput = document.getElementById('bookshelf-emoji');
-        const descriptionInput = document.getElementById('bookshelf-description');
-        const isPublicInput = document.getElementById('bookshelf-is-public');
-
-        const name = nameInput.value.trim();
-        if (!name) {
-            showMessage('本棚の名前を入力してください');
-            nameInput.focus();
-            return;
-        }
-
-        const details = {
-            name: name,
-            emoji: emojiInput.value.trim() || '📚',
-            description: descriptionInput.value.trim(),
-            isPublic: isPublicInput.checked
-        };
-        if (this.currentEditingBookshelf) {
-            await this.session.updateBookshelf(
-                this.currentEditingBookshelf.id, { ...details, lastUpdated: new Date().toISOString() }
-            );
-        } else {
-            await this.session.addBookshelf({
-                id: `bookshelf_${Date.now()}`,
-                ...details,
-                books: [],
-                createdAt: new Date().toISOString()
-            });
-        }
-
-        this.updateBookshelfSelector();
-        this.renderBookshelfList();
-        this.closeBookshelfForm();
-    }
-
-    editBookshelf(bookshelfId) {
-        const bookshelf = this.userData.bookshelves.find(b => b.id === bookshelfId);
-        if (!bookshelf) return;
-
-        this.showBookshelfForm(bookshelf);
-    }
-
-    async deleteBookshelf(bookshelfId) {
-        const bookshelf = this.userData.bookshelves.find(b => b.id === bookshelfId);
-        if (!bookshelf) return;
-
-        if (confirmAction(`📚 本棚「${bookshelf.name}」を削除しますか？\n\n⚠️ この操作は取り消せません。`)) {
-            await this.session.removeBookshelf(bookshelfId);
-            this.updateBookshelfSelector();
-            this.renderBookshelfList();
-
-            // If currently viewing this bookshelf, switch to "all"
-            if (this.bookListView.currentBookshelfId === bookshelfId) {
-                document.getElementById('bookshelf-selector').value = 'all';
-                this.bookListView.showBookshelf('all');
-                this.updateStats();
-            }
-        }
-    }
-
-    async addBookToBookshelf(asin) {
-        const bookshelfSelect = document.getElementById(`bookshelf-select-${asin}`);
-        const bookshelfId = bookshelfSelect.value;
-
-        if (!bookshelfId) {
-            showMessage('📚 本棚を選択してください');
-            return;
-        }
-
-        const bookshelf = this.userData.bookshelves.find(b => b.id === bookshelfId);
-        if (!bookshelf) {
-            showMessage('❌ 本棚が見つかりません');
-            return;
-        }
-
-        if (bookshelf.books.includes(asin)) {
-            showMessage(`📚 この本は既に「${bookshelf.name}」に追加済みです`);
-            return;
-        }
-
-        await this.session.addBooksToBookshelf(bookshelfId, [asin]);
-        this.renderBookshelfList(); // Update the bookshelf management UI if open
-
-        showMessage(`✅ 「${bookshelf.name}」に追加しました！`);
-
-        // Reset the dropdown
-        bookshelfSelect.value = '';
-    }
-
-    /**
-     * シリーズ全巻を本棚に追加
-     * @param {string} seriesId - シリーズID
-     */
-    async addSeriesToBookshelf(seriesId) {
-        const bookshelfSelect = document.getElementById('series-bookshelf-select');
-        const bookshelfId = bookshelfSelect.value;
-
-        if (!bookshelfId) {
-            showMessage('📚 本棚を選択してください');
-            return;
-        }
-
-        const series = this.seriesManager.getSeriesById(seriesId);
-        if (!series) {
-            showMessage('❌ シリーズが見つかりません');
-            return;
-        }
-
-        const bookshelf = this.userData.bookshelves.find(b => b.id === bookshelfId);
-        if (!bookshelf) {
-            showMessage('❌ 本棚が見つかりません');
-            return;
-        }
-
-        // シリーズの全巻を追加（既に追加済みのものはスキップ）
-        const seriesBookIds = series.volumes.map(({ book }) => book.bookId);
-        const addedCount = seriesBookIds.filter(bookId => !bookshelf.books.includes(bookId)).length;
-        const skippedCount = seriesBookIds.length - addedCount;
-        await this.session.addBooksToBookshelf(bookshelfId, seriesBookIds);
-        this.renderBookshelfList();
-
-        if (addedCount > 0) {
-            let message = `✅ 「${bookshelf.name}」に${addedCount}巻を追加しました！`;
-            if (skippedCount > 0) {
-                message += `\n（${skippedCount}巻は既に追加済み）`;
-            }
-            showMessage(message);
-        } else {
-            showMessage(`📚 全${series.volumes.length}巻は既に「${bookshelf.name}」に追加済みです`);
-        }
-
-        // ドロップダウンをリセット
-        bookshelfSelect.value = '';
-    }
-
-    /**
-     * シリーズ全巻を本棚から削除
-     * @param {string} seriesId - シリーズID
-     */
-    async removeSeriesFromBookshelf(seriesId) {
-        const bookshelfSelect = document.getElementById('series-bookshelf-select');
-        const bookshelfId = bookshelfSelect.value;
-
-        if (!bookshelfId) {
-            showMessage('📚 本棚を選択してください');
-            return;
-        }
-
-        const series = this.seriesManager.getSeriesById(seriesId);
-        if (!series) {
-            showMessage('❌ シリーズが見つかりません');
-            return;
-        }
-
-        const bookshelf = this.userData.bookshelves.find(b => b.id === bookshelfId);
-        if (!bookshelf) {
-            showMessage('❌ 本棚が見つかりません');
-            return;
-        }
-
-        if (!bookshelf.books || bookshelf.books.length === 0) {
-            showMessage(`📚 「${bookshelf.name}」には本がありません`);
-            return;
-        }
-
-        // 確認ダイアログ
-        if (!confirmAction(`「${bookshelf.name}」から「${series.seriesName}」の全巻を削除しますか？`)) {
-            return;
-        }
-
-        // シリーズの全巻を削除
-        const seriesBookIds = series.volumes.map(({ book }) => book.bookId);
-        const removedCount = seriesBookIds.filter(bookId => bookshelf.books.includes(bookId)).length;
-        await this.session.removeBooksFromBookshelf(bookshelfId, seriesBookIds);
-        this.renderBookshelfList();
-        this.refreshBookList();
-
-        if (removedCount > 0) {
-            showMessage(`✅ 「${bookshelf.name}」から${removedCount}巻を削除しました`);
-        } else {
-            showMessage(`📚 「${bookshelf.name}」にこのシリーズの本はありませんでした`);
-        }
-
-        // ドロップダウンをリセット
-        bookshelfSelect.value = '';
-    }
-
-    async removeFromBookshelf(asin, bookshelfId) {
-        const bookshelf = this.userData.bookshelves.find(b => b.id === bookshelfId);
-        if (!bookshelf || !bookshelf.books) {
-            showMessage('❌ 本棚が見つかりません');
-            return;
-        }
-
-        const book = this.books.find(b => b.bookId === asin);
-        const bookTitle = book ? book.title : 'この本';
-
-        if (!bookshelf.books.includes(asin)) {
-            showMessage(`📚 この本は「${bookshelf.name}」にありません`);
-            return;
-        }
-
-        if (confirmAction(`📚 「${bookTitle}」を「${bookshelf.name}」から除外しますか？\n\n⚠️ 本自体は削除されず、この本棚からのみ削除されます。`)) {
-            await this.session.removeBooksFromBookshelf(bookshelfId, [asin]);
-            this.renderBookshelfList(); // Update the bookshelf management UI if open
-
-            // If currently viewing this bookshelf, update the display
-            if (this.bookListView.currentBookshelfId === bookshelfId) {
-                this.refreshBookList();
-            }
-
-            showMessage(`✅ 「${bookTitle}」を「${bookshelf.name}」から除外しました`);
-
-            // Close modal to show the updated bookshelf
-            this.bookDetailView.close();
-        }
     }
 
     showBookSelectionForImport(books, source) {
@@ -1541,12 +1216,9 @@ class BookLogApp {
 
             await applyLibraryFile(this.session, libraryFile, new Date());
 
-            // UI を更新
-            this.updateBookshelfSelector();
             // 適用したファイルは表示の設定も書き換えるので、一覧の状態と操作部品を合わせ直す
             this.bookListView.applySettings();
             this.refreshBookList();
-            this.renderBookshelfOverview();
 
             console.log('✅ サーバーデータの適用が完了しました');
             showMessage('✅ サーバーデータを適用しました！\n\n' +
@@ -1591,129 +1263,6 @@ class BookLogApp {
         }
     }
 
-    renderBookshelfOverview() {
-        const overviewSection = document.getElementById('bookshelves-overview');
-        const grid = document.getElementById('bookshelves-grid');
-
-        if (!this.userData.bookshelves || this.userData.bookshelves.length === 0) {
-            overviewSection.style.display = 'none';
-            return;
-        }
-
-        overviewSection.style.display = 'block';
-
-        const itemsHtml = this.userData.bookshelves.map(bookshelf => {
-            const bookCount = bookshelf.books ? bookshelf.books.length : 0;
-
-            // Apply custom book order for preview if it exists
-            let previewBooks = [];
-            if (bookshelf.books && bookshelf.books.length > 0) {
-                let orderedBooks = [...bookshelf.books];
-
-                // Apply custom order if exists
-                if (this.userData.bookOrder && this.userData.bookOrder[bookshelf.id]) {
-                    const customOrder = this.userData.bookOrder[bookshelf.id];
-                    orderedBooks.sort((a, b) => {
-                        const aIndex = customOrder.indexOf(a);
-                        const bIndex = customOrder.indexOf(b);
-
-                        if (aIndex === -1 && bIndex === -1) return 0;
-                        if (aIndex === -1) return 1;
-                        if (bIndex === -1) return -1;
-                        return aIndex - bIndex;
-                    });
-                }
-
-                previewBooks = orderedBooks.slice(0, 8);
-            }
-
-            const textOnlyClass = this.showImagesInOverview ? '' : 'text-only';
-            const isPublic = bookshelf.isPublic || false;
-            const publicBadge = isPublic ? html`<span class="public-badge">📤 公開中</span>` : '';
-
-            return html`
-                <div class="bookshelf-preview ${textOnlyClass}" data-bookshelf-id="${bookshelf.id}">
-                    <div class="bookshelf-preview-header">
-                        <h3>${bookshelf.emoji || '📚'} ${bookshelf.name} ${publicBadge}</h3>
-                        <div class="bookshelf-preview-actions">
-                            <button class="btn btn-small btn-secondary select-bookshelf" data-bookshelf-id="${bookshelf.id}">📚 表示</button>
-                            ${isPublic ? html`<button class="btn btn-small btn-primary open-static-page" data-bookshelf-id="${bookshelf.id}">🌐 静的ページ</button>` : ''}
-                        </div>
-                    </div>
-                    <p>${bookshelf.description || ''}</p>
-
-                    <p class="book-count">${bookCount}冊</p>
-                    <div class="bookshelf-preview-books">
-                        ${previewBooks.map(asin => {
-                            const book = this.books.find(b => b.bookId === asin);
-                            if (book && book.productImage) {
-                                return html`<div class="bookshelf-preview-book"><img src="${this.bookManager.getProductImageUrl(book)}" alt="${book.title}"></div>`;
-                            } else {
-                                return html`<div class="bookshelf-preview-book bookshelf-preview-placeholder">📖</div>`;
-                            }
-                        })}
-                    </div>
-                </div>
-            `;
-        });
-
-        setHtml(grid, html`${itemsHtml}`);
-
-        // Add click handlers for bookshelf actions
-        grid.addEventListener('click', (e) => {
-            if (e.target.classList.contains('select-bookshelf')) {
-                // 本棚選択ボタン
-                const bookshelfId = e.target.dataset.bookshelfId;
-                document.getElementById('bookshelf-selector').value = bookshelfId;
-                this.switchBookshelf(bookshelfId);
-
-                // 本が表示されているエリアにスムーズスクロール
-                setTimeout(() => {
-                    const bookshelf = document.getElementById('bookshelf');
-                    if (bookshelf) {
-                        bookshelf.scrollIntoView({
-                            behavior: 'smooth',
-                            block: 'start'
-                        });
-                    }
-                }, 100);
-            } else if (e.target.classList.contains('open-static-page')) {
-                // 静的ページボタン
-                const bookshelfId = e.target.dataset.bookshelfId;
-                this.openStaticPageById(bookshelfId);
-            } else {
-                // 本棚プレビューエリアをクリックした場合は本棚選択
-                const bookshelfPreview = e.target.closest('.bookshelf-preview');
-                if (bookshelfPreview && !e.target.closest('.bookshelf-preview-actions')) {
-                    const bookshelfId = bookshelfPreview.dataset.bookshelfId;
-                    document.getElementById('bookshelf-selector').value = bookshelfId;
-                    this.switchBookshelf(bookshelfId);
-
-                    // 本が表示されているエリアにスムーズスクロール
-                    setTimeout(() => {
-                        const bookshelf = document.getElementById('bookshelf');
-                        if (bookshelf) {
-                            bookshelf.scrollIntoView({
-                                behavior: 'smooth',
-                                block: 'start'
-                            });
-                        }
-                    }, 100);
-                }
-            }
-        });
-    }
-
-    async toggleBookshelfDisplay() {
-        await this.session.updateSettings({ showImagesInOverview: !this.showImagesInOverview });
-        this.showImagesInOverview = this.userData.settings.showImagesInOverview;
-
-        const button = document.getElementById('toggle-bookshelf-display');
-        button.textContent = this.showImagesInOverview ? '🖼️ 画像表示切替' : '📝 テキストのみ';
-
-        this.renderBookshelfOverview();
-    }
-
     showError(message) {
         const bookshelf = document.getElementById('bookshelf');
         setHtml(bookshelf, html`<div class="error-message">❌ ${message}</div>`);
@@ -1734,70 +1283,6 @@ class BookLogApp {
         if (loading) {
             loading.style.display = 'none';
         }
-    }
-
-    setupBookshelfDragAndDrop(container) {
-        let draggedBookshelf = null;
-
-        container.addEventListener('dragstart', (e) => {
-            if (e.target.classList.contains('bookshelf-item')) {
-                draggedBookshelf = e.target;
-                e.target.classList.add('dragging');
-                e.dataTransfer.effectAllowed = 'move';
-                e.dataTransfer.setData('text/plain', e.target.dataset.id);
-            }
-        });
-
-        container.addEventListener('dragover', (e) => {
-            e.preventDefault();
-            e.dataTransfer.dropEffect = 'move';
-
-            const target = e.target.closest('.bookshelf-item');
-            if (target && target !== draggedBookshelf) {
-                target.style.borderTop = '2px solid #3498db';
-            }
-        });
-
-        container.addEventListener('dragleave', (e) => {
-            const target = e.target.closest('.bookshelf-item');
-            if (target) {
-                target.style.borderTop = '';
-            }
-        });
-
-        container.addEventListener('drop', (e) => {
-            e.preventDefault();
-
-            const target = e.target.closest('.bookshelf-item');
-            if (target && target !== draggedBookshelf) {
-                const draggedId = draggedBookshelf.dataset.id;
-                const targetId = target.dataset.id;
-                this.reorderBookshelves(draggedId, targetId);
-            }
-
-            // Clear all visual feedback
-            container.querySelectorAll('.bookshelf-item').forEach(item => {
-                item.style.borderTop = '';
-            });
-        });
-
-        container.addEventListener('dragend', (e) => {
-            if (e.target.classList.contains('bookshelf-item')) {
-                e.target.classList.remove('dragging');
-                draggedBookshelf = null;
-            }
-
-            // Clear all visual feedback
-            container.querySelectorAll('.bookshelf-item').forEach(item => {
-                item.style.borderTop = '';
-            });
-        });
-    }
-
-    async reorderBookshelves(draggedId, targetId) {
-        await this.session.moveBookshelf(draggedId, targetId);
-        this.updateBookshelfSelector();
-        this.renderBookshelfList();
     }
 
     /**
@@ -1941,7 +1426,7 @@ class BookLogApp {
         const button = document.getElementById('view-static-page');
         if (!button) return;
 
-        if (bookshelfId === 'all') {
+        if (bookshelfId === ALL_BOOKS_BOOKSHELF_ID) {
             button.style.display = 'none';
         } else {
             const bookshelf = this.userData.bookshelves?.find(b => b.id === bookshelfId);
@@ -1958,7 +1443,7 @@ class BookLogApp {
      */
     openStaticPage() {
         const currentBookshelfId = document.getElementById('bookshelf-selector').value;
-        if (currentBookshelfId === 'all') return;
+        if (currentBookshelfId === ALL_BOOKS_BOOKSHELF_ID) return;
 
         this.openStaticPageById(currentBookshelfId);
     }
