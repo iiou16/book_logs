@@ -1,20 +1,15 @@
 // 蔵書とユーザーデータを、ブラウザ（localStorage）に保存し、読み込む
 import { createBookRecord } from '../domain/book.js';
+import { createLibrary } from '../domain/library.js';
 import { InvalidBookRecordError } from '../domain/errors.js';
 import { CorruptStoredDataError, StoredDataWriteError } from './errors.js';
 import { STORAGE_KEYS } from './storage-keys.js';
 
 /**
- * @typedef {Object} StoredLibrary
- * @property {import('../domain/book.js').BookRecord[]} books - 蔵書
- * @property {Object} metadata - 冊数などの集計と、最後に取り込んだ日時
- */
-
-/**
  * @typedef {Object} StoredData
- * @property {StoredLibrary|null} library - 保存されている蔵書。まだ保存していなければ null
+ * @property {import('../domain/library.js').Library|null} library - 保存されている蔵書。まだ保存していなければ null
  * @property {Object|null} userData - 保存されているユーザーデータ（本棚・メモ・星評価・並び順・シリーズ設定・表示設定）。
- *     まだ保存していなければ null
+ *     まだ保存していなければ null。項目の形は確かめていない
  */
 
 /**
@@ -36,55 +31,48 @@ class LocalStorageLibraryRepository {
 
     /**
      * 保存されている蔵書とユーザーデータを読む。
-     * @returns {StoredData}
+     * @returns {Promise<StoredData>}
      * @throws {CorruptStoredDataError} 保存されているデータが JSON として読めないとき、形が違うとき、本として扱えないデータを含むとき
      */
-    load() {
+    async load() {
         return {
             library: this.loadLibraryOrNull(),
-            userData: this.loadUserDataOrNull()
+            userData: this.readItemOrNull(STORAGE_KEYS.userData, 'ユーザーデータ')
         };
     }
 
     /**
-     * 蔵書を保存する。
-     * @param {StoredLibrary} library
-     * @throws {StoredDataWriteError} 保存先が書き込みを受け付けなかったとき（容量の上限など）
-     */
-    saveLibrary(library) {
-        this.writeItem(STORAGE_KEYS.library, '蔵書', library);
-    }
-
-    /**
-     * ユーザーデータを保存する。
-     * @param {Object} userData
-     * @throws {StoredDataWriteError} 保存先が書き込みを受け付けなかったとき（容量の上限など）
-     */
-    saveUserData(userData) {
-        this.writeItem(STORAGE_KEYS.userData, 'ユーザーデータ', userData);
-    }
-
-    /**
-     * 蔵書とユーザーデータを、続けて保存する。
+     * 蔵書とユーザーデータのうち、直前の状態から変わったほうを保存する。
      *
-     * 2 つをまとめて書く手段がないため、蔵書、ユーザーデータの順に書く。
+     * 2 つをまとめて書く手段がないため、両方が変わったときは、蔵書、ユーザーデータの順に書く。
      * ユーザーデータを書けなかったときは、蔵書を保存する前の内容に戻し、新しい蔵書と古いユーザーデータの組が残らないようにする。
      *
-     * @param {StoredLibrary} library
-     * @param {Object} userData
-     * @throws {StoredDataWriteError} 保存先が書き込みを受け付けなかったとき。保存先は呼ぶ前の内容のままである。
+     * @param {import('../usecases/library-session.js').LibrarySnapshot} snapshot - 保存する状態
+     * @param {import('../usecases/library-session.js').LibrarySnapshot} previous - 直前の状態。
+     *     これと同じオブジェクトのままの蔵書・ユーザーデータは、変わっていないものとして書かない
+     * @returns {Promise<void>}
+     * @throws {StoredDataWriteError} 保存先が書き込みを受け付けなかったとき（容量の上限など）。保存先は呼ぶ前の内容のままである。
      *     蔵書を元に戻すこともできなかったときは、新しい蔵書と古いユーザーデータが残っていることをメッセージに含める
      */
-    saveAll(library, userData) {
+    async save(snapshot, previous) {
+        const libraryChanged = snapshot.library !== previous.library;
+        const userDataChanged = snapshot.userData !== previous.userData;
         const previousLibraryText = this.storage.getItem(STORAGE_KEYS.library);
-        this.saveLibrary(library);
+        if (libraryChanged) {
+            this.writeItem(STORAGE_KEYS.library, '蔵書', snapshot.library);
+        }
+        if (!userDataChanged) {
+            return;
+        }
         try {
-            this.saveUserData(userData);
+            this.writeItem(STORAGE_KEYS.userData, 'ユーザーデータ', snapshot.userData);
         } catch (error) {
             if (!(error instanceof StoredDataWriteError)) {
                 throw error;
             }
-            this.restoreLibraryText(previousLibraryText, error);
+            if (libraryChanged) {
+                this.restoreLibraryText(previousLibraryText, error);
+            }
             throw error;
         }
     }
@@ -114,7 +102,7 @@ class LocalStorageLibraryRepository {
     }
 
     /**
-     * @returns {StoredLibrary|null}
+     * @returns {import('../domain/library.js').Library|null}
      * @throws {CorruptStoredDataError}
      */
     loadLibraryOrNull() {
@@ -127,11 +115,10 @@ class LocalStorageLibraryRepository {
                 `ブラウザに保存されている蔵書（${STORAGE_KEYS.library}）の books が配列ではありません`
             );
         }
+        // 取り込んだことのない蔵書は、最後に取り込んだ日時を持たない
+        const lastImportDate = stored.metadata?.lastImportDate ?? null;
         try {
-            return {
-                books: stored.books.map(book => createBookRecord(book, null)),
-                metadata: stored.metadata
-            };
+            return createLibrary(stored.books.map(book => createBookRecord(book, null)), lastImportDate);
         } catch (error) {
             if (!(error instanceof InvalidBookRecordError)) {
                 throw error;
@@ -141,14 +128,6 @@ class LocalStorageLibraryRepository {
                 { cause: error }
             );
         }
-    }
-
-    /**
-     * @returns {Object|null}
-     * @throws {CorruptStoredDataError}
-     */
-    loadUserDataOrNull() {
-        return this.readItemOrNull(STORAGE_KEYS.userData, 'ユーザーデータ');
     }
 
     /**

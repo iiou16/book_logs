@@ -201,3 +201,13 @@ describe('serializeLibraryFile: 蔵書にない本のメモ', () => {
         assert.equal(fileData.stats.notesCount, 2);
     });
 });
+
+describe('serializeLibraryFile: 項目の足りない本', () => {
+    test('本にない項目を、作った値で埋めて書き出さない', () => {
+        const content = { ...createFullContent(), books: [{ bookId: 'B000000001', title: '題だけの本' }], notes: {} };
+
+        const fileBook = serializeLibraryFile(content, EXPORTED_AT).books.B000000001;
+
+        assert.deepEqual(JSON.parse(JSON.stringify(fileBook)), { title: '題だけの本', productImage: '', memo: '', rating: 0 });
+    });
+});

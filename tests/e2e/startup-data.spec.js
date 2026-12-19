@@ -233,6 +233,8 @@ test('ブラウザへの保存に失敗したら、保存できなかったこ�
     await expect.poll(() => messages).toHaveLength(1);
     expect(messages[0]).toContain('ユーザーデータをブラウザに保存できませんでした');
     expect(messages[0]).toContain('保存されていません');
+    expect(await page.evaluate(() => window.bookshelf.userData.settings.coverSize)).toBe('medium');
+    await expect(page.locator('#bookshelf')).not.toHaveClass(/size-large/);
 });
 
 test('config.json を取得できなければ、起動を止めて、どのファイルかを画面に出す', async ({ page }) => {
@@ -241,4 +243,35 @@ test('config.json を取得できなければ、起動を止めて、どのフ�
     await page.reload();
 
     await expect(page.locator('.error-message')).toContainText('data/config.json を取得できませんでした');
+});
+
+test('config.json の設定の値が不正なら、起動を止めて、どの項目かを画面に出す', async ({ page }) => {
+    await page.route('**/data/config.json', route => route.fulfill({ json: { coverSize: 'huge' } }));
+
+    await page.reload();
+
+    await expect(page.locator('.error-message')).toContainText('設定 coverSize の値（"huge"）が不正です');
+});
+
+test('保存されている設定の値が不正なら、起動を止めて、どの項目かを画面に出す', async ({ page }) => {
+    await page.route('**/data/config.json', route => route.fulfill({ json: {} }));
+    await replaceStoredItems(page, {
+        [LIBRARY_KEY]: JSON.stringify(STORED_LIBRARY),
+        [USER_DATA_KEY]: JSON.stringify({ ...STORED_USER_DATA, settings: { sortDirection: 'up' } })
+    });
+
+    await page.reload();
+
+    await expect(page.locator('.error-message')).toContainText('設定 sortDirection の値（"up"）が不正です');
+});
+
+test('保存されているユーザーデータの項目の形が不正なら、起動を止めて、どの項目かを画面に出す', async ({ page }) => {
+    await replaceStoredItems(page, {
+        [LIBRARY_KEY]: JSON.stringify(STORED_LIBRARY),
+        [USER_DATA_KEY]: JSON.stringify({ ...STORED_USER_DATA, notes: [] })
+    });
+
+    await page.reload();
+
+    await expect(page.locator('.error-message')).toContainText('ユーザーデータの notes が正しい形ではありません');
 });

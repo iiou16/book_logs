@@ -101,6 +101,8 @@
 | `sortOrder` | 並び順 | `"custom"`: カスタム順、`"acquiredTime"`: 購入日、`"title"`: タイトル、`"authors"`: 著者 |
 | `sortDirection` | 並び方向 | `"asc"`: 昇順、`"desc"`: 降順 |
 
+書かなかった項目には、既定値（表紙表示、表紙サイズ中、50冊、シリーズグループ化あり、画像表示あり、カスタム順、降順）が使われます。表にない値を書くと、起動時にどの項目が不正かを表示して止まります。
+
 **設定例:**
 
 ```json
@@ -146,9 +148,15 @@ virtual-bookshelf/
 │   ├── package.json       # js/ 以下を ES モジュールとして扱う指定（Node.js でのテスト用）
 │   ├── domain/            # ドメイン層（DOM・保存先・通信に触れない）
 │   │   ├── book.js        # 本 1 冊のデータの形
+│   │   ├── library.js     # 蔵書の形と、本を足す・書き換える・消す操作
+│   │   ├── user-data.js   # ユーザーデータ（本棚・メモ・星評価・並び順）の形と、それを変える操作
+│   │   ├── settings.js    # 表示の設定のスキーマ（項目、取りうる値、既定値）
 │   │   ├── library-file.js # 蔵書ファイル（library.json）の読み込みと書き出し
 │   │   ├── errors.js      # ドメインの例外
 │   │   └── series.js      # 漫画シリーズ検出・グループ化
+│   ├── usecases/          # ユースケース層（操作の流れ）
+│   │   ├── library-session.js # 蔵書とユーザーデータの状態を持ち、操作を受けて保存し、変更を知らせる
+│   │   └── transfer-library.js # エクスポート、蔵書ファイルの適用、蔵書のクリア
 │   ├── adapters/          # アダプター層（保存先や外部とのやり取り）
 │   │   ├── local-storage-repository.js # 蔵書とユーザーデータの、ブラウザ（localStorage）への保存と読み込み
 │   │   ├── data-file-source.js # data/ 以下のファイル（library.json・config.json）の読み込み

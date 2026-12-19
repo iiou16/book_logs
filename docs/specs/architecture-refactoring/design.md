@@ -91,7 +91,8 @@ js/
 | 部品 | 層 | 役割 | 満たす要件 |
 | --- | --- | --- | --- |
 | `domain/book.js` | ドメイン | 本の型（`BookRecord`）、商品コードの形式の判定、リンクと表紙に使う ID の決め方 | R-データ-1 |
-| `domain/user-data.js` | ドメイン | メモ、本棚、並び順の型。本の ID を変える・消すときに、付随データをどう直すか | R-データ-5 |
+| `domain/library.js` | ドメイン | 蔵書（本の一覧と、本から数える集計）の型。本を足す・書き換える・消す関数 | R-データ-5 |
+| `domain/user-data.js` | ドメイン | メモ、本棚、並び順の型と、それを変える関数。本の ID を変える・消すときに、付随データをどう直すか | R-データ-5 |
 | `domain/settings.js` | ドメイン | 表示の設定のスキーマ（項目、型、取りうる値、既定値）と、読み込み直後の検証（2.6） | R-構成-2 |
 | `domain/series.js` | ドメイン | 今の `series-manager.js`（判定と検証） | R-保持-1 |
 | `domain/library-file.js` | ドメイン | エクスポート形式（`library.json`）と内部の形の相互変換、古い形式の読み替え、検証 | R-データ-1、R-データ-2、R-保持-3 |
@@ -99,7 +100,7 @@ js/
 | `domain/errors.js` | ドメイン | `InvalidBookRecordError` `InvalidLibraryFileError` `BookNotFoundError` `DuplicateBookError` など | R-失敗-3 |
 | `usecases/library-session.js` | ユースケース | 蔵書とユーザーデータを 1 つの状態として持つ。操作（本の追加・編集・削除、メモ、星評価、本棚、並び順、シリーズ設定）を受け、保存し、購読者に知らせる | R-データ-3、R-データ-5、R-構成-5 |
 | `usecases/import-books.js` | ユースケース | 取り込む本と今の蔵書を比べ、新規と更新を決める | R-保持-1 |
-| `usecases/transfer-library.js` | ユースケース | エクスポート、サーバーデータの適用、蔵書のクリア | R-データ-5 |
+| `usecases/transfer-library.js` | ユースケース | 蔵書とユーザーデータをまるごと出し入れする操作（エクスポート、蔵書ファイルの適用、蔵書のクリア） | R-データ-5 |
 | `adapters/storage-keys.js` | アダプター | 今の `storage-keys.js`（localStorage のキーと、旧いキーからの引き継ぎ） | R-保持-2 |
 | `adapters/local-storage-repository.js` | アダプター | `LibraryRepository` の実装。今の 2 つのキーの形のまま読み書きする | R-データ-4、R-保持-2 |
 | `adapters/data-file-source.js` | アダプター | `data/library.json` `data/config.json` とハイライトの読み込み。「ない」と「読めない」を区別する | R-失敗-2 |
@@ -133,16 +134,24 @@ js/
 
 /**
  * @typedef {Object} LibrarySnapshot
- * @property {BookRecord[]} books
- * @property {Object<string, {memo: string, rating: number}>} notes - bookId をキーにしたメモと星評価
+ * @property {{books: BookRecord[], metadata: LibraryMetadata}} library - 蔵書。metadata は books から数えた集計
+ * @property {UserData} userData - 本棚・メモ・星評価・並び順・シリーズ設定・表示の設定
+ */
+
+/**
+ * @typedef {Object} UserData
  * @property {Bookshelf[]} bookshelves
+ * @property {Object<string, {memo: string, rating: number}>} notes - bookId をキーにしたメモと星評価
  * @property {Object<string, string[]>} bookOrder
  * @property {Object<string, SeriesOverride>} seriesOverrides
- * @property {string[]} hiddenBooks
  * @property {Settings} settings
+ * @property {string[]} [hiddenBooks] - 古いデータにだけある
  */
 ```
 
+- スナップショットは、蔵書とユーザーデータの 2 つに分けて持つ。保存先の 2 つのキーと同じ分け方にして、
+  保存のたびの変換をなくし、変わったほうだけを書けるようにするためである
+- スナップショットは凍結する。画面のコードが直接書き換えると例外になり、操作を通さない変更を見逃さない
 - メモと星評価は `notes` だけに持つ。本の中の `memo` と `rating` は、`library.json` の形式としてだけ現れ、
   `domain/library-file.js` が読み込むときに `notes` へ移し、書き出すときに本の中へ戻す
 - 本の項目の一覧は `domain/book.js` の `BOOK_FIELDS` にだけ書く。読み込みも書き出しも、この一覧を使って項目を写す。
@@ -151,24 +160,30 @@ js/
   項目を足して変換を忘れると、このテストが落ちる
 
 ```text
-起動:    data-file-source ─┐
-         local-storage ────┴→ library-session.load() → スナップショット → 画面が描く
+起動:    local-storage ────┐
+         data-file-source ─┴→ openLibrarySession() → スナップショット → 画面が描く
 操作:    画面 → library-session.操作() → ドメインの関数で新しいスナップショットを作る
-                                        → repository.save() → 購読者（画面）に知らせる
+                                        → repository.save() → スナップショットを入れ替える → 購読者（画面）に知らせる
 ```
+
+- 操作は、保存できてからスナップショットを入れ替える。保存に失敗したら、スナップショットは変えず、購読者にも知らせない。
+  セッションが持つ状態は、いつも保存先にある内容と同じになる
+- 操作は呼んだ順に 1 つずつ行う。前の操作の保存が終わってから、その結果の上に次の操作を重ねる
 
 保存先のインターフェースは、ユースケースの層に置く。
 
 ```js
 /**
  * @typedef {Object} LibraryRepository
- * @property {() => Promise<LibrarySnapshot|null>} load - 保存済みのデータ。まだ何も保存していなければ null。壊れていれば例外
- * @property {(snapshot: LibrarySnapshot) => Promise<void>} save
+ * @property {() => Promise<{library: Library|null, userData: Object|null}>} load - 保存済みのデータ。
+ *     蔵書とユーザーデータのそれぞれについて、まだ保存していなければ null。壊れていれば例外
+ * @property {(snapshot: LibrarySnapshot, previous: LibrarySnapshot) => Promise<void>} save - snapshot を保存する。
+ *     previous は直前の状態で、変わったほうだけを書くために使ってよい。保存できなければ例外を投げ、保存先を previous の内容のままにする
  */
 ```
 
-この形になるのは、状態を 1 つにまとめるタスク 4 からである。それまでの `adapters/local-storage-repository.js` は、
-蔵書とユーザーデータを別々に読み書きする口（`load` `saveLibrary` `saveUserData` `saveAll`）を持ち、同期的に動く。
+`load` が蔵書とユーザーデータを別々に返すのは、片方だけが保存されている状態があり、
+保存していないほうだけを `data/library.json` から補うためである。
 
 localStorage の実装は、今と同じ 2 つのキーに同じ形で書く（R-保持-2）。保存先をサーバーに移すとき（Issue #17）は、
 この実装を差し替える。読み書きを非同期にしておくのは、そのためである。
@@ -184,11 +199,13 @@ localStorage には、2 つのキーをまとめて書く手段がない。1 つ
 - **蔵書をまるごと入れ替える保存は、失敗したら元に戻す**: 「サーバーデータを適用」のように蔵書とユーザーデータの両方を入れ替えるとき、
   ユーザーデータを書けなかったら、蔵書を保存する前の内容に戻す。入れ替え前後の蔵書は別物で、新しい蔵書と古いユーザーデータの組は
   上の 2 通りのずれに収まらないためである
-- **保存は 1 つずつ**: 前の保存が終わる前に次の保存を始めない。セッションが保存を順に並べる
+- **保存は 1 つずつ**: 前の保存が終わる前に次の保存を始めない。セッションが操作を順に並べる
+- **変わったほうだけを書く**: 蔵書とユーザーデータのうち、直前の状態と同じオブジェクトのままのものは書かない。
+  メモを 1 つ書くたびに蔵書の全体を書き直さないためである
 - **読み込みはずれを許す**: 蔵書にない本の ID を指すメモ、本棚の中身、並び順、シリーズ設定があっても、エラーにしない。
   データには残したまま、表示と集計の対象から外す。付随データのない本は、メモなし・星評価なしの本として扱う
-- **失敗は知らせる**: 保存の失敗は例外にして画面に出す（2.5）。画面の状態は、保存できた内容に戻さず、
-  再読み込みを促す
+- **失敗は知らせる**: 保存の失敗は例外にして画面に出す（2.5）。セッションの状態は変えない。
+  画面には操作した値が残ることがあるので、再読み込みを促す
 
 ### 2.4 HTML の組み立て
 
@@ -232,9 +249,15 @@ setHtml(container, list);
 - 設定の項目、型、取りうる値、既定値を、`domain/settings.js` のスキーマ 1 か所に定義する
 - 設定を読み込んだ直後に、スキーマで検証して既定値を補う。不正な値は、どの項目がなぜ不正かを含む例外にする
 - 使う側は、補い終えた設定を受け取る。使う場所で `|| 既定値` と書かない
-- `data/config.json` は、利用者が既定値を上書きするためのファイルとして残す
+- `data/config.json` は、利用者が設定を決めるためのファイルとして残す。設定は、既定値、保存済みの設定、`data/config.json` の順に重ね、
+  後のものを優先する（今と同じ優先順）
+- スキーマにない項目は、確かめずにそのまま持つ。古いデータにある、今は使っていない項目を落とさないためである
 
 これはタスク 4 で行う。
+
+`domain/user-data.js` は 200 行を超える。ユーザーデータを変える関数を 1 か所に集めたもので、
+どの関数も同じ抽象化の高さにあり、半分以上が説明のコメントである。本棚、メモ、並び順で分けると、
+本の ID を変える・消すときに全部をまとめて直す関数の置き場がなくなるため、分けない。`usecases/library-session.js` も同じ理由で 200 行を超える。
 
 ## 3. 決めたこと
 

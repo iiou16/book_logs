@@ -498,15 +498,6 @@ class SeriesManager {
     }
 
     /**
-     * 後方互換性: getSeriesByBookAsin のエイリアス
-     * @param {string} bookId - 本のbookId (旧ASIN)
-     * @returns {SeriesInfo|null}
-     */
-    getSeriesByBookAsin(bookId) {
-        return this.getSeriesByBookId(bookId);
-    }
-
-    /**
      * キャッシュをクリア（本の追加/削除時）
      */
     clearCache() {

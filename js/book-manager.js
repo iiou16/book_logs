@@ -4,138 +4,21 @@ import { createBookRecord } from './domain/book.js';
 const KINDLE_READER_BASE_URL = 'https://read.amazon.co.jp/';
 
 /**
- * 1 冊もない蔵書を作る。
- * @returns {import('./adapters/local-storage-repository.js').StoredLibrary}
- */
-function createEmptyLibrary() {
-    return {
-        books: [],
-        metadata: { totalBooks: 0, manuallyAdded: 0, importedFromKindle: 0, lastImportDate: null }
-    };
-}
-
-/**
- * 読み込んだ蔵書ファイルから、保存する形の蔵書を作る。
- * @param {import('./domain/library-file.js').ParsedLibraryFile} libraryFile
- * @returns {import('./adapters/local-storage-repository.js').StoredLibrary}
- */
-function createLibraryFromFile(libraryFile) {
-    return {
-        books: libraryFile.books,
-        metadata: {
-            totalBooks: libraryFile.stats?.totalBooks || libraryFile.books.length,
-            manuallyAdded: 0,
-            importedFromKindle: libraryFile.books.length,
-            lastImportDate: libraryFile.exportDate
-        }
-    };
-}
-
-/**
  * BookManager - 蔵書の CRUD 管理を担当するクラス
  * kindle.json からのインポート、手動追加、削除機能を提供
  */
 class BookManager {
     /**
-     * @param {import('./adapters/local-storage-repository.js').LocalStorageLibraryRepository} repository - 蔵書の保存先
-     * @param {import('./adapters/local-storage-repository.js').StoredLibrary} library - 起動時に読み込んだ蔵書。
-     *     以後はこのオブジェクトを書き換えながら使う
+     * @param {import('./usecases/library-session.js').LibrarySession} session - 蔵書の状態を持つセッション。
+     *     蔵書の読み書きは、すべてこれを通す
      */
-    constructor(repository, library) {
-        this.repository = repository;
-        this.library = library;
+    constructor(session) {
+        this.session = session;
     }
 
-    /**
-     * kindle.jsonから初回データを移行
-     */
-    async initializeFromKindleData() {
-        try {
-            const response = await fetch('data/kindle.json');
-            const kindleBooks = await response.json();
-
-            this.library.books = kindleBooks.map(book => ({
-                ...createBookRecord(book, book.asin),
-                source: 'kindle_import',
-                addedDate: Date.now()
-            }));
-
-            this.library.metadata = {
-                lastImportDate: Date.now(),
-                totalBooks: kindleBooks.length,
-                manuallyAdded: 0,
-                importedFromKindle: kindleBooks.length
-            };
-
-            await this.saveLibrary();
-            // Kindle import completed
-        } catch (error) {
-            // Kindle.json loading error
-        }
-    }
-
-    /**
-     * kindle.jsonから新しいデータをインポート（重複チェック付き）
-     */
-    async importFromKindle(fileInput = null) {
-        let kindleBooks;
-
-        if (fileInput) {
-            // ファイル入力からインポート
-            const fileContent = await this.readFileContent(fileInput);
-            kindleBooks = JSON.parse(fileContent);
-        } else {
-            // data/kindle.json からインポート
-            const response = await fetch('data/kindle.json');
-            kindleBooks = await response.json();
-        }
-
-        const importResults = {
-            total: kindleBooks.length,
-            added: 0,
-            updated: 0,
-            skipped: 0
-        };
-
-        for (const kindleBook of kindleBooks) {
-            const bookId = kindleBook.bookId || kindleBook.asin;
-            const existingBook = this.library.books.find(book => book.bookId === bookId);
-
-            if (existingBook) {
-                // 既存書籍の更新（新しい情報で上書き）
-                if (this.shouldUpdateBook(existingBook, kindleBook)) {
-                    Object.assign(existingBook, {
-                        title: kindleBook.title,
-                        authors: kindleBook.authors,
-                        acquiredTime: kindleBook.acquiredTime,
-                        readStatus: kindleBook.readStatus,
-                        productImage: kindleBook.productImage
-                    });
-                    importResults.updated++;
-                }
-                else {
-                    importResults.skipped++;
-                }
-            } else {
-                // 新規書籍の追加
-                this.library.books.push({
-                    ...createBookRecord(kindleBook, bookId),
-                    source: 'kindle_import',
-                    addedDate: Date.now()
-                });
-                importResults.added++;
-            }
-        }
-
-        // メタデータ更新
-        this.library.metadata.lastImportDate = Date.now();
-        this.library.metadata.totalBooks = this.library.books.length;
-        this.library.metadata.importedFromKindle = this.library.books.filter(book => book.source === 'kindle_import').length;
-
-        await this.saveLibrary();
-
-        console.log('インポート結果:', importResults);
-        return importResults;
+    /** @returns {import('./domain/library.js').Library} 今の蔵書。書き換えられない */
+    get library() {
+        return this.session.library;
     }
 
     /**
@@ -178,7 +61,7 @@ class BookManager {
                     addedDate: Date.now()
                 };
 
-                this.library.books.push(bookToAdd);
+                existingBookIds.add(bookId);
                 importedBooks.push(bookToAdd);
 
             } catch (error) {
@@ -191,16 +74,7 @@ class BookManager {
             }
         }
 
-        // メタデータを更新
-        this.library.metadata = {
-            totalBooks: this.library.books.length,
-            manuallyAdded: this.library.books.filter(b => b.source === 'manual_add').length,
-            importedFromKindle: this.library.books.filter(b => b.source === 'kindle_import').length,
-            lastImportDate: Date.now()
-        };
-
-        // ライブラリを保存
-        await this.saveLibrary();
+        await this.session.addBooks(importedBooks, Date.now());
 
         console.log(`選択インポート完了: ${importedBooks.length}件追加`);
 
@@ -216,16 +90,6 @@ class BookManager {
         };
     }
 
-
-    /**
-     * 書籍更新が必要かチェック
-     */
-    shouldUpdateBook(existingBook, newBook) {
-        return existingBook.acquiredTime !== newBook.acquiredTime ||
-               existingBook.readStatus !== newBook.readStatus ||
-               existingBook.title !== newBook.title ||
-               existingBook.productImage !== newBook.productImage;
-    }
 
     /**
      * AmazonリンクからASINを抽出
@@ -372,13 +236,6 @@ class BookManager {
     }
 
     /**
-     * 後方互換性: getEffectiveASIN のエイリアス
-     */
-    getEffectiveASIN(book) {
-        return this.getEffectiveBookId(book);
-    }
-
-    /**
      * 商品画像URLを取得
      */
     getProductImageUrl(book) {
@@ -505,11 +362,7 @@ class BookManager {
             addedDate: Date.now()
         };
 
-        this.library.books.push(newBook);
-        this.library.metadata.totalBooks = this.library.books.length;
-        this.library.metadata.manuallyAdded = this.library.books.filter(book => book.source === 'manual_add').length;
-
-        await this.saveLibrary();
+        await this.session.addBooks([newBook], null);
         return newBook;
     }
 
@@ -528,75 +381,6 @@ class BookManager {
     }
 
     /**
-     * 書籍を削除
-     */
-    async deleteBook(bookId, hardDelete = false) {
-        const bookIndex = this.library.books.findIndex(book => book.bookId === bookId);
-
-        if (bookIndex === -1) {
-            throw new Error('指定された書籍が見つかりません');
-        }
-
-        if (hardDelete) {
-            // 完全削除
-            this.library.books.splice(bookIndex, 1);
-            this.library.metadata.totalBooks = this.library.books.length;
-
-            // ソース別カウント更新
-            this.library.metadata.manuallyAdded = this.library.books.filter(book => book.source === 'manual_add').length;
-            this.library.metadata.importedFromKindle = this.library.books.filter(book => book.source === 'kindle_import').length;
-        }
-
-        await this.saveLibrary();
-        return true;
-    }
-
-    /**
-     * 蔵書を全てクリア
-     */
-    async clearAllBooks() {
-        this.library.books = [];
-        this.library.metadata = {
-            totalBooks: 0,
-            manuallyAdded: 0,
-            importedFromKindle: 0,
-            lastImportDate: null
-        };
-
-        await this.saveLibrary();
-        return true;
-    }
-
-    /**
-     * 書籍情報を更新
-     */
-    async updateBook(bookId, updates) {
-        const bookIndex = this.library.books.findIndex(book => book.bookId === bookId);
-        if (bookIndex === -1) {
-            throw new Error('指定された書籍が見つかりません');
-        }
-
-        const book = this.library.books[bookIndex];
-
-        // undefinedの場合はプロパティを削除
-        Object.keys(updates).forEach(key => {
-            if (updates[key] === undefined) {
-                delete book[key];
-            } else {
-                book[key] = updates[key];
-            }
-        });
-
-        // メタデータを更新
-        this.library.metadata.totalBooks = this.library.books.length;
-        this.library.metadata.manuallyAdded = this.library.books.filter(b => b.source === 'manual_add').length;
-        this.library.metadata.importedFromKindle = this.library.books.filter(b => b.source === 'kindle_import').length;
-
-        await this.saveLibrary();
-        return book;
-    }
-
-    /**
      * ASINの妥当性チェック（Amazon専用）
      */
     isValidASIN(id) {
@@ -609,29 +393,6 @@ class BookManager {
     isValidBookId(bookId) {
         return bookId && bookId.trim().length > 0;
     }
-
-    /**
-     * ファイル内容を読み取り
-     */
-    readFileContent(file) {
-        return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = e => resolve(e.target.result);
-            reader.onerror = reject;
-            reader.readAsText(file);
-        });
-    }
-
-    /**
-     * 蔵書を保存先に保存する。
-     * @returns {Promise<Object>} 保存した蔵書
-     * @throws {import('./adapters/errors.js').StoredDataWriteError} 保存先が書き込みを受け付けなかったとき
-     */
-    async saveLibrary() {
-        this.repository.saveLibrary(this.library);
-        return this.library;
-    }
-
 
     /**
      * 統計情報を取得
@@ -660,13 +421,6 @@ class BookManager {
      */
     findBookById(bookId) {
         return this.library.books.find(book => book.bookId === bookId);
-    }
-
-    /**
-     * 後方互換性: findBookByASIN のエイリアス
-     */
-    findBookByASIN(bookId) {
-        return this.findBookById(bookId);
     }
 
     /**
@@ -800,33 +554,9 @@ class BookManager {
         // 書籍情報を取得
         const bookData = await this.fetchFromGoogleBooksById(volumeId);
 
-        // ライブラリに追加
-        this.library.books.push(bookData);
-        this.library.metadata.totalBooks = this.library.books.length;
-
-        await this.saveLibrary();
+        await this.session.addBooks([bookData], null);
         return bookData;
     }
 }
 
-// BookManager の自動エクスポート処理（定期保存）
-class AutoSaveManager {
-    constructor(bookManager) {
-        this.bookManager = bookManager;
-        this.setupAutoSave();
-    }
-
-    setupAutoSave() {
-        // 5分ごとに自動保存
-        setInterval(() => {
-            this.bookManager.saveLibrary();
-        }, 5 * 60 * 1000);
-
-        // ページ離脱時の保存
-        window.addEventListener('beforeunload', () => {
-            this.bookManager.saveLibrary();
-        });
-    }
-}
-
-export { BookManager, createEmptyLibrary, createLibraryFromFile };
+export { BookManager };

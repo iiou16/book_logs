@@ -2,9 +2,12 @@ import { StorageKeyConflictError, migrateLegacyStorageKeys } from './adapters/st
 import { LocalStorageLibraryRepository } from './adapters/local-storage-repository.js';
 import { fetchConfig, fetchLibraryFileOrNull } from './adapters/data-file-source.js';
 import { CorruptStoredDataError, DataFileReadError } from './adapters/errors.js';
-import { BookManager, createEmptyLibrary, createLibraryFromFile } from './book-manager.js';
-import { serializeLibraryFile } from './domain/library-file.js';
-import { InvalidLibraryFileError } from './domain/errors.js';
+import { BookManager } from './book-manager.js';
+import { InvalidLibraryFileError, InvalidSettingsError, InvalidUserDataError } from './domain/errors.js';
+import { ALL_BOOKS_PER_PAGE } from './domain/settings.js';
+import { getBookshelf, moveBookInOrder } from './domain/user-data.js';
+import { openLibrarySession } from './usecases/library-session.js';
+import { applyLibraryFile, clearAllLibraryData, createLibraryFileData } from './usecases/transfer-library.js';
 import { HighlightsManager } from './highlights.js';
 import { SeriesManager } from './domain/series.js';
 import { SeriesEditor } from './series-editor.js';
@@ -30,10 +33,12 @@ function debugError(...args) {
 const COVER_VIEW_MEMO_MAX_LENGTH = 300;
 const LIST_VIEW_MEMO_MAX_LENGTH = 400;
 
+// 「全て表示」のときに、1 ページの冊数として使う値。蔵書の冊数より十分大きければよい
+const BOOKS_PER_PAGE_FOR_ALL = 999999;
+
 class BookLogApp {
     constructor() {
         this.books = [];
-        this.userData = null;
         this.filteredBooks = [];
         this.currentView = 'covers';
         this.currentPage = 1;
@@ -49,6 +54,11 @@ class BookLogApp {
         this.displayItems = []; // 表示用アイテム（本またはシリーズ）
 
         this.init();
+    }
+
+    /** @returns {import('./domain/user-data.js').UserData} 今のユーザーデータ。書き換えるときは session の操作を使う */
+    get userData() {
+        return this.session.userData;
     }
 
     async init() {
@@ -92,7 +102,7 @@ class BookLogApp {
                 + '削除したデータは、data/library.json があればそこから読み直します。';
         }
         // データのどこが不正かが分からないと直せないため、理由を添える
-        const isDataError = [DataFileReadError, InvalidLibraryFileError]
+        const isDataError = [DataFileReadError, InvalidLibraryFileError, InvalidUserDataError, InvalidSettingsError]
             .some(errorClass => error instanceof errorClass);
         if (isDataError) {
             return `データの読み込みに失敗しました。${error.message}`;
@@ -101,131 +111,66 @@ class BookLogApp {
     }
 
     async loadData() {
-        this.repository = new LocalStorageLibraryRepository(localStorage);
-        const stored = this.repository.load();
-
-        // 蔵書ファイルは、ブラウザにまだ保存していないデータを補うときだけ読む
-        const needsLibraryFile = stored.library === null || stored.userData === null;
-        const libraryFile = needsLibraryFile ? await fetchLibraryFileOrNull({ useCache: true }) : null;
-        const config = await fetchConfig();
-
-        this.bookManager = new BookManager(this.repository, stored.library ?? this.createInitialLibrary(libraryFile));
-        this.userData = stored.userData ?? this.createInitialUserData(libraryFile);
-        this.userData.seriesOverrides = this.readSeriesOverrides(this.userData);
-
-        // Merge config into userData settings
-        this.userData.settings = { ...this.userData.settings, ...config };
-        
-        this.currentView = this.userData.settings.defaultView || 'covers';
-        
-        // Load cover size setting
-        document.getElementById('cover-size').value = this.getCoverSize();
-        
-        // ハイブリッド表示は使わない、代わりにcoversを使用
-        if (this.currentView === 'hybrid') {
-            this.currentView = 'covers';
-        }
-        
-        // Load books per page setting
-        if (this.userData.settings.booksPerPage) {
-            if (this.userData.settings.booksPerPage === 'all') {
-                this.booksPerPage = 999999;
-            } else {
-                this.booksPerPage = this.userData.settings.booksPerPage;
-            }
-            document.getElementById('books-per-page').value = this.userData.settings.booksPerPage;
-        }
-        this.showImagesInOverview = this.userData.settings.showImagesInOverview !== false; // Default true
-
-        // Initialize Static Bookshelf Generator after userData is fully loaded
-        this.staticGenerator = new StaticBookshelfGenerator(this.bookManager, this.userData);
+        this.session = await openLibrarySession({
+            repository: new LocalStorageLibraryRepository(localStorage),
+            fetchLibraryFileOrNull,
+            fetchConfig
+        }, new Date());
+        this.bookManager = new BookManager(this.session);
+        this.staticGenerator = new StaticBookshelfGenerator(this.bookManager, this.session);
 
         this.seriesManager = new SeriesManager();
         this.reloadBooksAndSeries();
+        this.session.subscribe((snapshot, previous) => this.reloadBooksAndSeriesIfChanged(snapshot, previous));
         this.seriesEditor = new SeriesEditor(this);
 
-        // Load series grouping setting
-        this.enableSeriesGrouping = this.userData.settings.enableSeriesGrouping || false;
+        this.applySettingsToControls();
+        this.applyFilters();
+    }
+
+    /**
+     * 読み込んだ表示の設定を、画面の状態と操作部品に写す。
+     */
+    applySettingsToControls() {
+        const { settings } = this.userData;
+        this.currentView = settings.defaultView;
+        document.getElementById('cover-size').value = settings.coverSize;
+        this.booksPerPage = settings.booksPerPage === ALL_BOOKS_PER_PAGE ? BOOKS_PER_PAGE_FOR_ALL : settings.booksPerPage;
+        document.getElementById('books-per-page').value = settings.booksPerPage;
+        this.showImagesInOverview = settings.showImagesInOverview;
+
+        this.enableSeriesGrouping = settings.enableSeriesGrouping;
         const seriesGroupingCheckbox = document.getElementById('series-grouping');
         if (seriesGroupingCheckbox) {
             seriesGroupingCheckbox.checked = this.enableSeriesGrouping;
         }
 
-        // Load sort settings
-        if (this.userData.settings.sortOrder) {
-            this.sortOrder = this.userData.settings.sortOrder;
-            document.getElementById('sort-order').value = this.sortOrder;
+        this.sortOrder = settings.sortOrder;
+        document.getElementById('sort-order').value = this.sortOrder;
+        this.sortDirection = settings.sortDirection;
+    }
+
+    /**
+     * 蔵書か手動のシリーズ設定が変わったときに、本の一覧とシリーズの判定を作り直す。
+     * @param {import('./usecases/library-session.js').LibrarySnapshot} snapshot - 新しい状態
+     * @param {import('./usecases/library-session.js').LibrarySnapshot} previous - 直前の状態
+     */
+    reloadBooksAndSeriesIfChanged(snapshot, previous) {
+        const seriesInputChanged = snapshot.library !== previous.library
+            || snapshot.userData.seriesOverrides !== previous.userData.seriesOverrides;
+        if (seriesInputChanged) {
+            this.reloadBooksAndSeries();
         }
-        if (this.userData.settings.sortDirection) {
-            this.sortDirection = this.userData.settings.sortDirection;
-        }
-
-        this.applyFilters();
     }
 
     /**
-     * ブラウザに蔵書を保存していないときの、最初の蔵書を作る。
-     * @param {import('./domain/library-file.js').ParsedLibraryFile|null} libraryFile - 読み込んだ蔵書ファイル。なければ null
-     * @returns {import('./adapters/local-storage-repository.js').StoredLibrary} 蔵書ファイルの蔵書。なければ空の蔵書
-     */
-    createInitialLibrary(libraryFile) {
-        return libraryFile === null ? createEmptyLibrary() : createLibraryFromFile(libraryFile);
-    }
-
-    /**
-     * ブラウザにユーザーデータを保存していないときの、最初のユーザーデータを作る。
-     * @param {import('./domain/library-file.js').ParsedLibraryFile|null} libraryFile - 読み込んだ蔵書ファイル。なければ null
-     * @returns {Object} 蔵書ファイルに書かれたユーザーデータ。なければ既定のユーザーデータ
-     */
-    createInitialUserData(libraryFile) {
-        if (libraryFile === null) {
-            return this.createDefaultUserData();
-        }
-        return this.createUserDataFromLibraryFile(libraryFile, libraryFile.settings || this.getDefaultSettings());
-    }
-
-    /**
-     * ユーザーデータから、手動のシリーズ設定を取り出す。
+     * セッションが持つ最新の蔵書を読み込み、シリーズの判定をやり直す。
      *
-     * キーが無いデータは、手動のシリーズ設定が無いものとして空の設定を返す。
-     * キーがあれば値をそのまま返し、null などの不正な値は SeriesManager の検証で落とす。
-     *
-     * @param {Object} data - ユーザーデータ
-     * @returns {*} bookId をキーにした手動のシリーズ設定。正しい形かはまだ確かめていない
-     */
-    readSeriesOverrides(data) {
-        return Object.hasOwn(data, 'seriesOverrides') ? data.seriesOverrides : {};
-    }
-
-    /**
-     * 読み込んだ蔵書ファイルから、ユーザーデータ（本棚・メモ・星評価・並び順・シリーズ設定・表示設定）を作る。
-     *
-     * @param {import('./domain/library-file.js').ParsedLibraryFile} libraryFile - 読み込んだ蔵書ファイル
-     * @param {Object} settings - ユーザーデータに持たせる表示設定
-     * @returns {Object} localStorage に保存する形のユーザーデータ。シリーズ設定が正しい形かはまだ確かめていない
-     */
-    createUserDataFromLibraryFile(libraryFile, settings) {
-        return {
-            exportDate: libraryFile.exportDate || new Date().toISOString(),
-            bookshelves: libraryFile.bookshelves,
-            notes: libraryFile.notes,
-            settings,
-            bookOrder: libraryFile.bookOrder,
-            seriesOverrides: libraryFile.seriesOverrides,
-            stats: libraryFile.stats || { totalBooks: 0, notesCount: 0 },
-            version: libraryFile.version || '2.0'
-        };
-    }
-
-    /**
-     * BookManager が持つ最新の蔵書を読み込み、シリーズの判定をやり直す。
-     *
-     * 本を取り込み・追加・削除・編集・全消去したあとに呼ぶ。
      * SeriesManager は判定結果をキャッシュするため、キャッシュを消してから判定し直す。
-     * 前提: bookManager と seriesManager が初期化済みであること。
+     * 前提: session と seriesManager が初期化済みであること。
      */
     reloadBooksAndSeries() {
-        this.books = this.bookManager.getAllBooks();
+        this.books = this.session.books;
         this.seriesManager.clearCache();
         const { seriesGroups, bookToSeriesMap } = this.seriesManager.detectAndGroupSeries(
             this.books, this.userData.seriesOverrides
@@ -515,7 +460,6 @@ class BookLogApp {
         document.getElementById(`view-${view}`).classList.add('active');
         
         this.updateDisplay();
-        this.saveUserData();
     }
 
     search(query) {
@@ -655,17 +599,9 @@ class BookLogApp {
      * シリーズグループ化の有効/無効を切り替え
      * @param {boolean} enabled
      */
-    setSeriesGroupingEnabled(enabled) {
+    async setSeriesGroupingEnabled(enabled) {
+        await this.session.updateSettings({ enableSeriesGrouping: enabled });
         this.enableSeriesGrouping = enabled;
-
-        // 設定を保存
-        if (!this.userData.settings) {
-            this.userData.settings = {};
-        }
-        this.userData.settings.enableSeriesGrouping = enabled;
-        this.saveUserData();
-
-        // 表示を更新
         this.applyFilters();
     }
 
@@ -675,47 +611,29 @@ class BookLogApp {
         this.applySorting();
     }
 
-    setBooksPerPage(value) {
-        if (value === 'all') {
-            this.booksPerPage = this.filteredBooks.length || 999999;
-        } else {
-            const parsedValue = parseInt(value);
-            // 異常な値をチェック
-            if (isNaN(parsedValue) || parsedValue <= 0) {
-                this.booksPerPage = 50;
-                value = 50;
-            } else {
-                this.booksPerPage = parsedValue;
-            }
-        }
-        
+    /**
+     * 1 ページに出す本の数を変えて、保存する。
+     * @param {string} value - 画面の選択肢の値。冊数を表す数字か 'all'
+     */
+    async setBooksPerPage(value) {
+        await this.session.updateSettings({ booksPerPage: value });
+        const { booksPerPage } = this.userData.settings;
+        this.booksPerPage = booksPerPage === ALL_BOOKS_PER_PAGE
+            ? (this.filteredBooks.length || BOOKS_PER_PAGE_FOR_ALL)
+            : booksPerPage;
         this.currentPage = 1;
-        
-        // Save the setting
-        if (!this.userData.settings) {
-            this.userData.settings = {};
-        }
-        this.userData.settings.booksPerPage = value;
-        
         this.updateDisplay();
-        this.saveUserData();
     }
 
-    setCoverSize(size) {
-        // Save the setting
-        if (!this.userData.settings) {
-            this.userData.settings = {};
-        }
-        this.userData.settings.coverSize = size;
-        
+    async setCoverSize(size) {
+        await this.session.updateSettings({ coverSize: size });
+
         // Apply CSS class to bookshelf container
         const bookshelf = document.getElementById('bookshelf');
         bookshelf.classList.remove('size-small', 'size-medium', 'size-large');
         bookshelf.classList.add(`size-${size}`);
-        
-        this.saveUserData();
     }
-    
+
     updateSortDirectionButton() {
         const button = document.getElementById('sort-direction');
         
@@ -763,7 +681,7 @@ class BookLogApp {
      * @returns {string} 'small' / 'medium' / 'large'。設定が無ければ 'medium'
      */
     getCoverSize() {
-        return this.userData.settings?.coverSize || 'medium';
+        return this.userData.settings.coverSize;
     }
 
     updateDisplay() {
@@ -1069,51 +987,17 @@ class BookLogApp {
         console.log('🎯 Drag ended');
     }
 
-    reorderBooks(draggedASIN, targetBookId) {
+    async reorderBooks(draggedASIN, targetBookId) {
         const currentBookshelfId = document.getElementById('bookshelf-selector').value;
-        
-        // Initialize bookOrder if it doesn't exist
-        if (!this.userData.bookOrder) {
-            this.userData.bookOrder = {};
-        }
-        if (!this.userData.bookOrder[currentBookshelfId]) {
-            this.userData.bookOrder[currentBookshelfId] = [];
-        }
-
-        let bookOrder = this.userData.bookOrder[currentBookshelfId];
-        
-        // If this is the first time ordering for this bookshelf, initialize with current filtered order
-        if (bookOrder.length === 0) {
-            bookOrder = this.filteredBooks.map(book => book.bookId);
-            this.userData.bookOrder[currentBookshelfId] = bookOrder;
-        }
-
-        // Add dragged item if not in order yet
-        if (!bookOrder.includes(draggedASIN)) {
-            bookOrder.push(draggedASIN);
-        }
-
-        // Remove dragged item from current position
-        const draggedIndex = bookOrder.indexOf(draggedASIN);
-        if (draggedIndex !== -1) {
-            bookOrder.splice(draggedIndex, 1);
-        }
-
-        // Insert at new position (before target)
-        const targetIndex = bookOrder.indexOf(targetBookId);
-        if (targetIndex !== -1) {
-            bookOrder.splice(targetIndex, 0, draggedASIN);
-        } else {
-            // If target not found, add to end
-            bookOrder.push(draggedASIN);
-        }
+        const savedOrder = this.userData.bookOrder[currentBookshelfId] ?? [];
+        // まだ並べ替えたことのない本棚は、今の表示の順から始める
+        const currentOrder = savedOrder.length === 0 ? this.filteredBooks.map(book => book.bookId) : savedOrder;
+        await this.session.setBookOrder(currentBookshelfId, moveBookInOrder(currentOrder, draggedASIN, targetBookId));
 
         // Switch to custom order automatically when manually reordering
         this.sortOrder = 'custom';
         document.getElementById('sort-order').value = 'custom';
         
-        // Save and refresh display
-        this.saveUserData();
         this.updateDisplay();
     }
 
@@ -1283,10 +1167,10 @@ class BookLogApp {
         // Rating reset button
         const ratingResetBtn = modalBody.querySelector('.rating-reset');
         if (ratingResetBtn) {
-            ratingResetBtn.addEventListener('click', (e) => {
+            ratingResetBtn.addEventListener('click', async (e) => {
                 const asin = e.target.dataset.bookId;
                 console.log(`🔄 評価リセット: ASIN: ${asin}`);
-                this.saveRating(asin, 0);
+                await this.saveRating(asin, 0);
 
                 // Update star display in modal
                 const starRating = modalBody.querySelector('.star-rating');
@@ -1361,12 +1245,12 @@ class BookLogApp {
                 });
             });
             
-            starRating.addEventListener('click', (e) => {
+            starRating.addEventListener('click', async (e) => {
                 if (e.target.classList.contains('star')) {
                     const rating = parseInt(e.target.dataset.rating);
                     const asin = starRating.dataset.bookId;
                     console.log(`⭐ 星評価: ${rating}星, ASIN: ${asin}`);
-                    this.saveRating(asin, rating);
+                    await this.saveRating(asin, rating);
                     
                     // Update current rating data
                     starRating.dataset.currentRating = rating;
@@ -1571,12 +1455,8 @@ class BookLogApp {
 
 
 
-    saveNote(asin, memo) {
-        if (!this.userData.notes[asin]) {
-            this.userData.notes[asin] = { memo: '', rating: 0 };
-        }
-        this.userData.notes[asin].memo = memo;
-        this.saveUserData();
+    async saveNote(asin, memo) {
+        await this.session.setMemo(asin, memo);
     }
 
 
@@ -1660,35 +1540,6 @@ class BookLogApp {
         }
     }
 
-    createDefaultUserData() {
-        return {
-            exportDate: new Date().toISOString(),
-            bookshelves: [],
-            notes: {},
-            settings: this.getDefaultSettings(),
-            bookOrder: {},
-            seriesOverrides: {},
-            stats: { totalBooks: 0, notesCount: 0 },
-            version: '2.0'
-        };
-    }
-
-    getDefaultSettings() {
-        return {
-            defaultView: 'covers',
-            showHighlights: true,
-            currentBookshelf: 'all',
-            theme: 'light',
-            booksPerPage: 50,
-            showImagesInOverview: true,
-            enableSeriesGrouping: true
-        };
-    }
-
-    saveUserData() {
-        this.repository.saveUserData(this.userData);
-    }
-
     updateBookshelfSelector() {
         const selector = document.getElementById('bookshelf-selector');
         if (!selector) return;
@@ -1724,10 +1575,6 @@ class BookLogApp {
 
     renderBookshelfList() {
         const container = document.getElementById('bookshelves-list');
-        if (!this.userData.bookshelves) {
-            this.userData.bookshelves = [];
-        }
-
         let html = '';
         this.userData.bookshelves.forEach(bookshelf => {
             const bookCount = bookshelf.books ? bookshelf.books.length : 0;
@@ -1815,7 +1662,7 @@ class BookLogApp {
         this.currentEditingBookshelf = null;
     }
 
-    saveBookshelfForm() {
+    async saveBookshelfForm() {
         const nameInput = document.getElementById('bookshelf-name');
         const emojiInput = document.getElementById('bookshelf-emoji');
         const descriptionInput = document.getElementById('bookshelf-description');
@@ -1828,28 +1675,25 @@ class BookLogApp {
             return;
         }
 
+        const details = {
+            name: name,
+            emoji: emojiInput.value.trim() || '📚',
+            description: descriptionInput.value.trim(),
+            isPublic: isPublicInput.checked
+        };
         if (this.currentEditingBookshelf) {
-            // Edit existing bookshelf
-            this.currentEditingBookshelf.name = name;
-            this.currentEditingBookshelf.emoji = emojiInput.value.trim() || '📚';
-            this.currentEditingBookshelf.description = descriptionInput.value.trim();
-            this.currentEditingBookshelf.isPublic = isPublicInput.checked;
-            this.currentEditingBookshelf.lastUpdated = new Date().toISOString();
+            await this.session.updateBookshelf(
+                this.currentEditingBookshelf.id, { ...details, lastUpdated: new Date().toISOString() }
+            );
         } else {
-            // Create new bookshelf
-            const newBookshelf = {
+            await this.session.addBookshelf({
                 id: `bookshelf_${Date.now()}`,
-                name: name,
-                emoji: emojiInput.value.trim() || '📚',
-                description: descriptionInput.value.trim(),
-                isPublic: isPublicInput.checked,
+                ...details,
                 books: [],
                 createdAt: new Date().toISOString()
-            };
-            this.userData.bookshelves.push(newBookshelf);
+            });
         }
 
-        this.saveUserData();
         this.updateBookshelfSelector();
         this.renderBookshelfList();
         this.closeBookshelfForm();
@@ -1862,13 +1706,12 @@ class BookLogApp {
         this.showBookshelfForm(bookshelf);
     }
 
-    deleteBookshelf(bookshelfId) {
+    async deleteBookshelf(bookshelfId) {
         const bookshelf = this.userData.bookshelves.find(b => b.id === bookshelfId);
         if (!bookshelf) return;
 
         if (confirm(`📚 本棚「${bookshelf.name}」を削除しますか？\n\n⚠️ この操作は取り消せません。`)) {
-            this.userData.bookshelves = this.userData.bookshelves.filter(b => b.id !== bookshelfId);
-            this.saveUserData();
+            await this.session.removeBookshelf(bookshelfId);
             this.updateBookshelfSelector();
             this.renderBookshelfList();
             
@@ -1881,7 +1724,7 @@ class BookLogApp {
         }
     }
 
-    addBookToBookshelf(asin) {
+    async addBookToBookshelf(asin) {
         const bookshelfSelect = document.getElementById(`bookshelf-select-${asin}`);
         const bookshelfId = bookshelfSelect.value;
         
@@ -1896,17 +1739,12 @@ class BookLogApp {
             return;
         }
 
-        if (!bookshelf.books) {
-            bookshelf.books = [];
-        }
-
         if (bookshelf.books.includes(asin)) {
             alert(`📚 この本は既に「${bookshelf.name}」に追加済みです`);
             return;
         }
 
-        bookshelf.books.push(asin);
-        this.saveUserData();
+        await this.session.addBooksToBookshelf(bookshelfId, [asin]);
         this.renderBookshelfList(); // Update the bookshelf management UI if open
 
         alert(`✅ 「${bookshelf.name}」に追加しました！`);
@@ -1919,7 +1757,7 @@ class BookLogApp {
      * シリーズ全巻を本棚に追加
      * @param {string} seriesId - シリーズID
      */
-    addSeriesToBookshelf(seriesId) {
+    async addSeriesToBookshelf(seriesId) {
         const bookshelfSelect = document.getElementById('series-bookshelf-select');
         const bookshelfId = bookshelfSelect.value;
 
@@ -1940,24 +1778,11 @@ class BookLogApp {
             return;
         }
 
-        if (!bookshelf.books) {
-            bookshelf.books = [];
-        }
-
         // シリーズの全巻を追加（既に追加済みのものはスキップ）
-        let addedCount = 0;
-        let skippedCount = 0;
-
-        series.volumes.forEach(({ book }) => {
-            if (!bookshelf.books.includes(book.bookId)) {
-                bookshelf.books.push(book.bookId);
-                addedCount++;
-            } else {
-                skippedCount++;
-            }
-        });
-
-        this.saveUserData();
+        const seriesBookIds = series.volumes.map(({ book }) => book.bookId);
+        const addedCount = seriesBookIds.filter(bookId => !bookshelf.books.includes(bookId)).length;
+        const skippedCount = seriesBookIds.length - addedCount;
+        await this.session.addBooksToBookshelf(bookshelfId, seriesBookIds);
         this.renderBookshelfList();
 
         if (addedCount > 0) {
@@ -1978,7 +1803,7 @@ class BookLogApp {
      * シリーズ全巻を本棚から削除
      * @param {string} seriesId - シリーズID
      */
-    removeSeriesFromBookshelf(seriesId) {
+    async removeSeriesFromBookshelf(seriesId) {
         const bookshelfSelect = document.getElementById('series-bookshelf-select');
         const bookshelfId = bookshelfSelect.value;
 
@@ -2010,17 +1835,9 @@ class BookLogApp {
         }
 
         // シリーズの全巻を削除
-        let removedCount = 0;
-
-        series.volumes.forEach(({ book }) => {
-            const index = bookshelf.books.indexOf(book.bookId);
-            if (index !== -1) {
-                bookshelf.books.splice(index, 1);
-                removedCount++;
-            }
-        });
-
-        this.saveUserData();
+        const seriesBookIds = series.volumes.map(({ book }) => book.bookId);
+        const removedCount = seriesBookIds.filter(bookId => bookshelf.books.includes(bookId)).length;
+        await this.session.removeBooksFromBookshelf(bookshelfId, seriesBookIds);
         this.renderBookshelfList();
         this.updateDisplay();
 
@@ -2034,7 +1851,7 @@ class BookLogApp {
         bookshelfSelect.value = '';
     }
 
-    removeFromBookshelf(asin, bookshelfId) {
+    async removeFromBookshelf(asin, bookshelfId) {
         const bookshelf = this.userData.bookshelves.find(b => b.id === bookshelfId);
         if (!bookshelf || !bookshelf.books) {
             alert('❌ 本棚が見つかりません');
@@ -2050,8 +1867,7 @@ class BookLogApp {
         }
         
         if (confirm(`📚 「${bookTitle}」を「${bookshelf.name}」から除外しますか？\n\n⚠️ 本自体は削除されず、この本棚からのみ削除されます。`)) {
-            bookshelf.books = bookshelf.books.filter(bookAsin => bookAsin !== asin);
-            this.saveUserData();
+            await this.session.removeBooksFromBookshelf(bookshelfId, [asin]);
             this.renderBookshelfList(); // Update the bookshelf management UI if open
             
             // If currently viewing this bookshelf, update the display
@@ -2068,7 +1884,7 @@ class BookLogApp {
     }
 
     /**
-     * 書籍を完全削除（BookManager連携）
+     * 確認を取ってから、本を蔵書から消す。メモ・星評価・本棚・並び順・シリーズ設定からも消える
      */
     async deleteBook(asin) {
         const book = this.books.find(b => b.bookId === asin);
@@ -2087,28 +1903,9 @@ class BookLogApp {
         }
 
         try {
-            // BookManager で完全削除
-            await this.bookManager.deleteBook(asin, true);
-            
-            // ユーザーデータからも削除
-            if (this.userData.notes[asin]) {
-                delete this.userData.notes[asin];
-            }
-            delete this.userData.seriesOverrides[asin];
-            
-            // 全ての本棚から削除
-            if (this.userData.bookshelves) {
-                this.userData.bookshelves.forEach(bookshelf => {
-                    if (bookshelf.books) {
-                        bookshelf.books = bookshelf.books.filter(id => id !== asin);
-                    }
-                });
-            }
+            await this.session.deleteBook(asin);
 
-            this.saveUserData();
-            
             // 表示を更新
-            this.reloadBooksAndSeries();
             this.applyFilters();
             this.updateStats();
             this.renderBookshelfOverview();
@@ -2266,7 +2063,6 @@ class BookLogApp {
             this.showImportResults(results);
             
             // 表示を更新
-            this.reloadBooksAndSeries();
             this.applyFilters();
             this.updateStats();
             
@@ -2363,31 +2159,23 @@ class BookLogApp {
                 updateData.productImage = `https://images-na.ssl-images-amazon.com/images/P/${newOriginalAsin}.01.L.jpg`;
             }
 
-            const success = await this.bookManager.updateBook(asin, updateData);
+            await this.session.updateBook(asin, updateData);
 
-            if (success) {
-                // オリジナルASINが変更された場合、ユーザーデータを移行
-                if (newOriginalAsin !== asin) {
-                    this.migrateUserData(asin, newOriginalAsin);
-                }
+            // 表示を更新
+            this.applyFilters();
+            this.updateStats();
 
-                // 表示を更新
-                this.reloadBooksAndSeries();
-                this.applyFilters();
-                this.updateStats();
+            alert('✅ 本の情報を更新しました');
 
-                alert('✅ 本の情報を更新しました');
-
-                // 編集モードから表示モードに戻る
-                if (newOriginalAsin !== asin) {
-                    // ASINが変更された場合はモーダルを閉じる
-                    this.closeModal();
-                } else {
-                    // 表示モードで再表示
-                    const book = this.books.find(b => b.bookId === newOriginalAsin);
-                    if (book) {
-                        this.showBookDetail(book, false);
-                    }
+            // 編集モードから表示モードに戻る
+            if (newOriginalAsin !== asin) {
+                // ASINが変更された場合はモーダルを閉じる
+                this.closeModal();
+            } else {
+                // 表示モードで再表示
+                const book = this.books.find(b => b.bookId === newOriginalAsin);
+                if (book) {
+                    this.showBookDetail(book, false);
                 }
             }
 
@@ -2395,41 +2183,6 @@ class BookLogApp {
             console.error('本の更新エラー:', error);
             alert(`❌ 更新に失敗しました: ${error.message}`);
         }
-    }
-
-    /**
-     * オリジナルASIN変更時のユーザーデータ移行
-     */
-    migrateUserData(oldAsin, newAsin) {
-        // 星評価とメモを移行
-        if (this.userData.notes[oldAsin]) {
-            this.userData.notes[newAsin] = this.userData.notes[oldAsin];
-            delete this.userData.notes[oldAsin];
-        }
-
-        if (Object.hasOwn(this.userData.seriesOverrides, oldAsin)) {
-            this.userData.seriesOverrides[newAsin] = this.userData.seriesOverrides[oldAsin];
-            delete this.userData.seriesOverrides[oldAsin];
-        }
-
-        // 非表示設定を移行
-        if (this.userData.hiddenBooks && this.userData.hiddenBooks.includes(oldAsin)) {
-            const index = this.userData.hiddenBooks.indexOf(oldAsin);
-            this.userData.hiddenBooks[index] = newAsin;
-        }
-
-        // 本棚情報を移行
-        if (this.userData.bookshelves) {
-            Object.values(this.userData.bookshelves).forEach(bookshelf => {
-                if (bookshelf.books && bookshelf.books.includes(oldAsin)) {
-                    const index = bookshelf.books.indexOf(oldAsin);
-                    bookshelf.books[index] = newAsin;
-                }
-            });
-        }
-
-        // ユーザーデータを保存
-        this.saveUserData();
     }
 
     updateMemoPreview(textarea) {
@@ -2753,7 +2506,6 @@ class BookLogApp {
             this.showAddBookSuccess(newBook);
             
             // 表示を更新
-            this.reloadBooksAndSeries();
             this.applyFilters();
             this.updateStats();
             
@@ -2897,16 +2649,12 @@ class BookLogApp {
                 addedDate: Date.now()
             };
 
-            // ライブラリに追加
-            this.bookManager.library.books.push(bookData);
-            this.bookManager.library.metadata.totalBooks = this.bookManager.library.books.length;
-            await this.bookManager.saveLibrary();
+            await this.session.addBooks([bookData], null);
 
             // 成功表示
             this.showAddBookSuccess(bookData);
 
             // 表示を更新
-            this.reloadBooksAndSeries();
             this.applyFilters();
             this.updateStats();
 
@@ -2941,14 +2689,7 @@ class BookLogApp {
      * 蔵書データをエクスポート
      */
     exportUnifiedData() {
-        const exportData = serializeLibraryFile({
-            books: this.books,
-            notes: this.userData.notes || {},
-            bookshelves: this.userData.bookshelves || [],
-            bookOrder: this.userData.bookOrder || {},
-            seriesOverrides: this.userData.seriesOverrides,
-            settings: this.userData.settings
-        }, new Date());
+        const exportData = createLibraryFileData(this.session, new Date());
 
         const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
@@ -3059,19 +2800,7 @@ class BookLogApp {
                 throw new DataFileReadError('data/library.json がないか、中身が空です');
             }
 
-            // 不正な設定を保存すると、以後の起動がすべて失敗するため、保存より前に確かめる
-            this.seriesManager.assertValidSeriesOverrides(libraryFile.seriesOverrides);
-
-            const library = createLibraryFromFile(libraryFile);
-            const userData = this.createUserDataFromLibraryFile(
-                libraryFile, { ...this.userData.settings, ...libraryFile.settings }
-            );
-            // 保存に失敗したときに、画面のデータだけが新しくならないよう、保存してから入れ替える
-            this.repository.saveAll(library, userData);
-            this.bookManager.library = library;
-            this.userData = userData;
-
-            this.reloadBooksAndSeries();
+            await applyLibraryFile(this.session, libraryFile, new Date());
 
             // UI を更新
             this.updateBookshelfSelector();
@@ -3110,34 +2839,9 @@ class BookLogApp {
         try {
             this.showLoading();
             
-            // BookManagerで蔵書をクリア
-            await this.bookManager.clearAllBooks();
-            
-            // 全てのuserDataを完全にクリア
-            if (this.userData) {
-                // 本棚データを完全クリア
-                this.userData.bookshelves = [];
-                
-                // 評価・メモを完全クリア  
-                this.userData.notes = {};
-                
-                // 並び順データを完全クリア
-                this.userData.bookOrder = {};
-
-                this.userData.seriesOverrides = {};
-
-                // 統計データもリセット
-                this.userData.stats = {
-                    totalBooks: 0,
-                    notesCount: 0
-                };
-            }
-            
-            this.reloadBooksAndSeries();
+            await clearAllLibraryData(this.session);
             this.filteredBooks = [];
-            
-            // UIを更新
-            this.saveUserData();
+
             this.updateDisplay();
             this.updateStats();
             
@@ -3266,10 +2970,9 @@ class BookLogApp {
         });
     }
 
-    toggleBookshelfDisplay() {
-        this.showImagesInOverview = !this.showImagesInOverview;
-        this.userData.settings.showImagesInOverview = this.showImagesInOverview;
-        this.saveUserData();
+    async toggleBookshelfDisplay() {
+        await this.session.updateSettings({ showImagesInOverview: !this.showImagesInOverview });
+        this.showImagesInOverview = this.userData.settings.showImagesInOverview;
         
         const button = document.getElementById('toggle-bookshelf-display');
         button.textContent = this.showImagesInOverview ? '🖼️ 画像表示切替' : '📝 テキストのみ';
@@ -3301,12 +3004,8 @@ class BookLogApp {
         return `<div class="book-rating"><span class="stars">${stars}</span></div>`;
     }
     
-    saveRating(asin, rating) {
-        if (!this.userData.notes[asin]) {
-            this.userData.notes[asin] = { memo: '', rating: 0 };
-        }
-        this.userData.notes[asin].rating = rating;
-        this.saveUserData();
+    async saveRating(asin, rating) {
+        await this.session.setRating(asin, rating);
     }
     
     /**
@@ -3384,24 +3083,10 @@ class BookLogApp {
         });
     }
 
-    reorderBookshelves(draggedId, targetId) {
-        const draggedIndex = this.userData.bookshelves.findIndex(b => b.id === draggedId);
-        const targetIndex = this.userData.bookshelves.findIndex(b => b.id === targetId);
-
-        if (draggedIndex !== -1 && targetIndex !== -1) {
-            // Remove the dragged bookshelf from its current position
-            const draggedBookshelf = this.userData.bookshelves.splice(draggedIndex, 1)[0];
-            
-            // Insert it at the new position
-            this.userData.bookshelves.splice(targetIndex, 0, draggedBookshelf);
-            
-            // Save the changes
-            this.saveUserData();
-            this.updateBookshelfSelector();
-            this.renderBookshelfList();
-            
-            console.log(`📚 本棚「${draggedBookshelf.name}」を移動しました`);
-        }
+    async reorderBookshelves(draggedId, targetId) {
+        await this.session.moveBookshelf(draggedId, targetId);
+        this.updateBookshelfSelector();
+        this.renderBookshelfList();
     }
 
     /**
@@ -3461,12 +3146,15 @@ class BookLogApp {
 
             if (result.success) {
                 // 本棚データに公開情報を保存
-                this.currentShareBookshelf.staticPageInfo = {
-                    filename: result.filename,
-                    lastGenerated: new Date().toISOString(),
-                    url: result.url
-                };
-                this.saveUserData();
+                const bookshelfId = this.currentShareBookshelf.id;
+                await this.session.updateBookshelf(bookshelfId, {
+                    staticPageInfo: {
+                        filename: result.filename,
+                        lastGenerated: new Date().toISOString(),
+                        url: result.url
+                    }
+                });
+                this.currentShareBookshelf = getBookshelf(this.userData, bookshelfId);
 
                 // 成功時の表示
                 resultsContent.innerHTML = `
