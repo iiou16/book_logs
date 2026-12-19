@@ -296,3 +296,36 @@ test('ハイライトの一覧表にない本は、ハイライトのファイ�
     await expect(detail.locator('.no-highlights')).toHaveText('この本のハイライトはありません');
     expect(requestedFiles).toEqual([]);
 });
+
+test('ハイライトの一覧表を読めないときは、ハイライトの欄に理由を出し、本の情報は見せる', async ({ page }) => {
+    await page.route('**/data/highlights-index.json*', route => route.fulfill({ status: 500, body: '' }));
+    await openLibrary(page);
+
+    const detail = await openBookDetail(page, BOOK_ID);
+
+    await expect(detail.locator('.highlights-error')).toContainText('ハイライトの読み込みに失敗しました');
+    await expect(detail.locator('.highlights-error')).toContainText('data/highlights-index.json');
+    await expect(detail.locator('.book-info-section h2')).toHaveText('単発の本');
+});
+
+test('一覧表にあるハイライトのファイルがないときは、ハイライトの欄にどのファイルかを出す', async ({ page }) => {
+    await page.route('**/data/highlights-index.json*', route => route.fulfill({ json: { [BOOK_ID]: 'missing.md' } }));
+    await openLibrary(page);
+
+    const detail = await openBookDetail(page, BOOK_ID);
+
+    await expect(detail.locator('.highlights-error')).toContainText('data/HighlightsASCII/missing.md');
+});
+
+test('星評価をリセットすると、星の色も付いていない色に戻す', async ({ page }) => {
+    await openLibrary(page, library => {
+        library.books[BOOK_ID].rating = 4;
+    });
+    const detail = await openBookDetailForEdit(page, BOOK_ID);
+    await expect(detail.locator('.star-rating .star').first()).toHaveCSS('color', 'rgb(255, 165, 0)');
+
+    await detail.locator('.rating-reset').click();
+
+    await expect(detail.locator('.star-rating .star.active')).toHaveCount(0);
+    await expect(detail.locator('.star-rating .star').first()).toHaveCSS('color', 'rgb(221, 221, 221)');
+});

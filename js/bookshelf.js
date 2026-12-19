@@ -1,6 +1,8 @@
 import { StorageKeyConflictError, migrateLegacyStorageKeys } from './adapters/storage-keys.js';
 import { LocalStorageLibraryRepository } from './adapters/local-storage-repository.js';
-import { fetchConfig, fetchLibraryFileOrNull } from './adapters/data-file-source.js';
+import {
+    fetchConfig, fetchHighlightFile, fetchHighlightIndexOrNull, fetchLibraryFileOrNull
+} from './adapters/data-file-source.js';
 import { CorruptStoredDataError, DataFileReadError } from './adapters/errors.js';
 import { BookManager } from './book-manager.js';
 import { InvalidLibraryFileError, InvalidSettingsError, InvalidUserDataError } from './domain/errors.js';
@@ -8,11 +10,11 @@ import { getBookshelf } from './domain/user-data.js';
 import { openLibrarySession } from './usecases/library-session.js';
 import { confirmAction, showMessage } from './ui/dialogs.js';
 import { html, safeUrlOrNull, setHtml } from './ui/html.js';
-import { renderMemo } from './ui/memo-html.js';
 import { createBookCardElement } from './ui/book-card.js';
+import { BookDetailView } from './ui/book-detail-view.js';
 import { BookListView } from './ui/book-list-view.js';
+import { HighlightsLoader } from './usecases/highlights-loader.js';
 import { applyLibraryFile, clearAllLibraryData, createLibraryFileData } from './usecases/transfer-library.js';
-import { HighlightsManager } from './highlights.js';
 import { SeriesManager } from './domain/series.js';
 import { SeriesEditor } from './series-editor.js';
 import { StaticBookshelfGenerator } from './static-bookshelf-generator.js';
@@ -20,6 +22,8 @@ import { StaticBookshelfGenerator } from './static-bookshelf-generator.js';
 // book_log - Main JavaScript
 // Debug flag system
 const DEBUG = false; // Set to false for production
+/** ストアの URL を作れない本の詳細画面に出す、移動しないリンク */
+const UNLINKED_STORE_LINK = Object.freeze({ url: '#', label: 'ストア', icon: '📖' });
 
 function debugLog(...args) {
     if (DEBUG) {
@@ -60,8 +64,6 @@ class BookLogApp {
             this.updateBookshelfSelector();
             this.renderBookshelfOverview();
             
-            // Initialize HighlightsManager after bookshelf is ready
-            window.highlightsManager = new HighlightsManager(this);
             
             // Hide loading indicator
             this.hideLoading();
@@ -117,10 +119,51 @@ class BookLogApp {
             getLibraryView: () => ({ books: this.books, seriesGroups: this.seriesGroups }),
             describeBookCard: book => this.describeBookCard(book),
             findCoverImageUrlOrNull: book => this.findCoverImageUrlOrNull(book),
-            onShowBookDetail: book => this.showBookDetail(book),
+            onShowBookDetail: book => this.bookDetailView.show(book),
             onShowSeriesDetail: seriesId => this.showSeriesDetail(seriesId)
         });
+        this.bookDetailView = this.createBookDetailView();
         this.refreshBookList();
+    }
+
+    /**
+     * 本の詳細画面を作る。
+     * @returns {BookDetailView}
+     */
+    createBookDetailView() {
+        const highlightsLoader = new HighlightsLoader({ fetchHighlightIndexOrNull, fetchHighlightFile });
+        return new BookDetailView({
+            session: this.session,
+            describeBookLinks: book => this.describeBookLinks(book),
+            isValidBookId: bookId => this.bookManager.isValidASIN(bookId),
+            loadHighlights: bookId => highlightsLoader.loadHighlights(bookId),
+            onBookEdited: () => this.refreshBookList(),
+            onBookDeleted: () => {
+                this.refreshBookList();
+                this.renderBookshelfOverview();
+            },
+            onRatingChanged: () => {
+                this.bookListView.render();
+                this.updateStats();
+            },
+            onAddToBookshelf: bookId => this.addBookToBookshelf(bookId),
+            onRemoveFromBookshelf: (bookId, bookshelfId) => this.removeFromBookshelf(bookId, bookshelfId)
+        });
+    }
+
+    /**
+     * 本の詳細画面に出す、表紙画像とリンクを返す。
+     * @param {Object} book - 書籍オブジェクト
+     * @returns {{coverImageUrl: string|null, storeLink: {url: string, label: string, icon: string}, readerUrl: string|null}}
+     *   storeLink は、ストアの URL を作れない本では、移動しないリンク（'#'）になる
+     * @throws {Error} Kindle インポートの本なのに bookId が ASIN の形式でない場合
+     */
+    describeBookLinks(book) {
+        return {
+            coverImageUrl: this.findCoverImageUrlOrNull(book),
+            storeLink: this.bookManager.getBookUrl(book, this.userData.settings.affiliateId) ?? UNLINKED_STORE_LINK,
+            readerUrl: this.bookManager.findKindleReaderUrlOrNull(book)
+        };
     }
 
     /** 蔵書や、絞り込みに関わるデータが変わった後に、一覧を選び直して、冊数の表示を更新する。 */
@@ -259,12 +302,7 @@ class BookLogApp {
         }
 
         // Modal close - individual handlers for each modal
-        const bookModalClose = document.getElementById('modal-close');
-        if (bookModalClose) {
-            bookModalClose.addEventListener('click', () => this.closeModal());
-        }
-
-        const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
+const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
         if (bookshelfModalClose) {
             bookshelfModalClose.addEventListener('click', () => this.closeBookshelfModal());
         }
@@ -387,26 +425,6 @@ class BookLogApp {
             cancelStaticShareBtn.addEventListener('click', () => this.closeStaticShareModal());
         }
 
-        // Event delegation for modal content
-        document.addEventListener('click', (e) => {
-            // 編集モード切り替え
-            if (e.target.classList.contains('edit-mode-btn')) {
-                const asin = e.target.dataset.bookId;
-                const book = this.books.find(b => b.bookId === asin);
-                if (book) {
-                    this.showBookDetail(book, true);
-                }
-            }
-
-            // 編集キャンセル
-            if (e.target.classList.contains('cancel-edit-btn')) {
-                const asin = e.target.dataset.bookId;
-                const book = this.books.find(b => b.bookId === asin);
-                if (book) {
-                    this.showBookDetail(book, false);
-                }
-            }
-        });
     }
 
     /**
@@ -438,278 +456,6 @@ class BookLogApp {
         };
     }
 
-    showBookDetail(book, isEditMode = false) {
-        const modal = document.getElementById('book-modal');
-        const modalBody = document.getElementById('modal-body');
-
-        const isHidden = this.userData.hiddenBooks && this.userData.hiddenBooks.includes(book.bookId);
-        const userNote = this.userData.notes[book.bookId] || { memo: '', rating: 0 };
-        const bookUrlInfo = this.bookManager.getBookUrl(book, this.userData.settings.affiliateId);
-        const bookUrl = bookUrlInfo?.url || '#';
-        const bookLinkLabel = bookUrlInfo?.label || 'ストア';
-        const bookLinkIcon = bookUrlInfo?.icon || '📖';
-        const readerUrl = this.bookManager.findKindleReaderUrlOrNull(book);
-
-        setHtml(modalBody, html`
-            <div class="book-detail">
-                <div class="book-detail-header">
-                    ${book.productImage ?
-                        html`<img class="book-detail-cover" src="${this.bookManager.getProductImageUrl(book)}" alt="${book.title}">` :
-                        html`<div class="book-detail-cover-placeholder">📖</div>`
-                    }
-                    <div class="book-detail-info">
-                        <div class="book-info-section" style="${isEditMode ? 'display: none;' : ''}">
-                            <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1rem;">
-                                <h2 style="margin: 0; color: #2c3e50; flex: 1;">${book.title}</h2>
-                                <button class="btn btn-primary edit-mode-btn" data-book-id="${book.bookId}" style="margin-left: 1rem; padding: 0.5rem 1rem; font-size: 0.9rem;">✏️ 編集</button>
-                            </div>
-                            <p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>著者:</strong> ${book.authors}</p>
-                            <p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>購入日:</strong> ${new Date(book.acquiredTime).toLocaleDateString('ja-JP')}</p>
-                            <p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>商品コード:</strong> ${book.bookId}</p>
-                            ${book.updatedBookId ? html`<p style="margin: 0 0 0.5rem 0; color: #7f8c8d;"><strong>変更後商品コード:</strong> ${book.updatedBookId}</p>` : ''}
-                        </div>
-                        <div class="book-edit-section" style="${isEditMode ? '' : 'display: none;'}">
-                            <div class="edit-field">
-                                <label>📖 タイトル</label>
-                                <input type="text" class="edit-title" data-book-id="${book.bookId}" value="${book.title}" />
-                            </div>
-                            <div class="edit-field">
-                                <label>✍️ 著者</label>
-                                <input type="text" class="edit-authors" data-book-id="${book.bookId}" value="${book.authors}" />
-                            </div>
-                            <div class="edit-field">
-                                <label>📅 購入日</label>
-                                <input type="date" class="edit-acquired-time" data-book-id="${book.bookId}" value="${new Date(book.acquiredTime).toISOString().split('T')[0]}" />
-                            </div>
-                            <div class="edit-field">
-                                <label>🔖 オリジナル商品コード</label>
-                                <input type="text" class="edit-original-asin" data-book-id="${book.bookId}" value="${book.bookId}" maxlength="10" pattern="[A-Z0-9]{10}" />
-                                <small class="field-help">※ 元の商品コード（通常は変更不要）</small>
-                            </div>
-                            <div class="edit-field">
-                                <label>🔗 変更後商品コード（オプション）</label>
-                                <input type="text" class="edit-updated-asin" data-book-id="${book.bookId}" value="${book.updatedBookId}" placeholder="新しい商品コードがある場合のみ入力" maxlength="10" pattern="[A-Z0-9]{10}" />
-                                <small class="field-help">※ Amazonで商品コードが変更された場合の新しいコードを入力</small>
-                            </div>
-                            <div class="edit-actions" style="margin-top: 1rem; display: flex; gap: 0.5rem;">
-                                <button class="btn btn-small save-book-changes" data-book-id="${book.bookId}">💾 変更を保存</button>
-                                <button class="btn btn-small btn-secondary cancel-edit-btn" data-book-id="${book.bookId}">❌ キャンセル</button>
-                            </div>
-                        </div>
-
-
-                        <div class="book-actions">
-                            ${readerUrl ? html`<a class="store-link reader-link" href="${readerUrl}" target="_blank" rel="noopener">📖 Kindleで読む</a>` : ''}
-                            <a class="store-link" href="${bookUrl}" target="_blank" rel="noopener">
-                                ${bookLinkIcon} ${bookLinkLabel}で見る
-                            </a>
-                            <button class="btn btn-danger delete-btn" data-book-id="${book.bookId}" style="${isEditMode ? '' : 'display: none;'}">
-                                🗑️ 本を削除
-                            </button>
-                        </div>
-                        
-                        <div class="bookshelf-actions" style="margin-top: 1rem; ${isEditMode ? '' : 'display: none;'}">
-                            <div style="margin-bottom: 1rem;">
-                                <label for="bookshelf-select-${book.bookId}">📚 本棚に追加:</label>
-                                <select id="bookshelf-select-${book.bookId}" class="bookshelf-select">
-                                    <option value="">本棚を選択...</option>
-                                    ${this.userData.bookshelves ? this.userData.bookshelves.map(bs => 
-                                        html`<option value="${bs.id}">${bs.emoji || '📚'} ${bs.name}</option>`
-                                    ) : ''}
-                                </select>
-                                <button class="btn btn-secondary add-to-bookshelf" data-book-id="${book.bookId}">追加</button>
-                            </div>
-                            
-                            <div class="current-bookshelves">
-                                <label>📚 現在の本棚:</label>
-                                <div id="current-bookshelves-${book.bookId}">
-                                    ${this.userData.bookshelves ? this.userData.bookshelves
-                                        .filter(bs => bs.books && bs.books.includes(book.bookId))
-                                        .map(bs => html`
-                                            <div class="bookshelf-item" style="display: inline-flex; align-items: center; margin: 0.25rem; padding: 0.25rem 0.5rem; background-color: #f0f0f0; border-radius: 4px;">
-                                                <span>${bs.emoji || '📚'} ${bs.name}</span>
-                                                <button class="btn btn-small btn-danger remove-from-bookshelf" 
-                                                        data-book-id="${book.bookId}" 
-                                                        data-bookshelf-id="${bs.id}" 
-                                                        style="margin-left: 0.5rem; padding: 0.125rem 0.25rem; font-size: 0.75rem;">
-                                                    ❌
-                                                </button>
-                                            </div>
-                                        `) : ''}
-                                </div>
-                                ${this.userData.bookshelves && this.userData.bookshelves.filter(bs => bs.books && bs.books.includes(book.bookId)).length === 0 ? 
-                                    html`<p style="color: #888; font-style: italic; margin: 0.5rem 0;">この本はまだどの本棚にも追加されていません</p>` : ''}
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                
-                <div class="book-notes-section" style="${!isEditMode && !userNote.memo ? 'display: none;' : ''}">
-                    <h3>📝 個人メモ</h3>
-                    ${!isEditMode && userNote.memo ? html`
-                        <div class="note-display" style="background: #f8f9fa; padding: 1rem; border-radius: 8px; border-left: 4px solid #007bff;">${renderMemo(userNote.memo)}</div>
-                    ` : ''}
-                    <textarea class="note-textarea large-textarea" data-book-id="${book.bookId}" rows="6" placeholder="この本についてのメモやおすすめポイントを記入...&#10;&#10;改行も使えます。" style="${isEditMode ? '' : 'display: none;'}">${userNote.memo || ''}</textarea>
-                    <div class="note-preview" style="${isEditMode ? (userNote.memo ? 'display: block;' : 'display: none;') : 'display: none;'}">
-                        <h4>📄 プレビュー</h4>
-                        <div class="note-preview-content">${isEditMode && userNote.memo ? renderMemo(userNote.memo) : ''}</div>
-                    </div>
-                    <p class="note-help" style="${isEditMode ? '' : 'display: none;'}">💡 メモを記入すると自動的に公開されます • 改行は表示に反映されます</p>
-
-                    <div class="rating-section" style="${isEditMode ? '' : 'display: none;'}">
-                        <h4>⭐ 星評価</h4>
-                        <div class="star-rating" data-book-id="${book.bookId}" data-current-rating="${userNote.rating || 0}">
-                            ${this.generateStarRating(userNote.rating || 0)}
-                        </div>
-                        <button class="btn btn-small rating-reset" data-book-id="${book.bookId}">評価をリセット</button>
-                    </div>
-                </div>
-                
-                <div class="book-highlights-section" id="highlights-${book.bookId}">
-                    <h3>🎯 ハイライト</h3>
-                    <div class="highlights-loading">ハイライトを読み込み中...</div>
-                </div>
-            </div>
-        `);
-        
-        // Setup modal event listeners
-        const noteTextarea = modalBody.querySelector('.note-textarea');
-        noteTextarea.addEventListener('blur', (e) => {
-            this.saveNote(e.target.dataset.bookId, e.target.value);
-        });
-
-        // リアルタイムプレビュー（編集モードの時のみ）
-        if (isEditMode) {
-            noteTextarea.addEventListener('input', (e) => {
-                this.updateMemoPreview(e.target);
-            });
-        }
-        
-        const addToBookshelfBtn = modalBody.querySelector('.add-to-bookshelf');
-        if (addToBookshelfBtn) {
-            addToBookshelfBtn.addEventListener('click', (e) => {
-                this.addBookToBookshelf(e.target.dataset.bookId);
-            });
-        }
-        
-        // Remove from bookshelf buttons
-        modalBody.querySelectorAll('.remove-from-bookshelf').forEach(button => {
-            button.addEventListener('click', (e) => {
-                const asin = e.target.dataset.bookId;
-                const bookshelfId = e.target.dataset.bookshelfId;
-                this.removeFromBookshelf(asin, bookshelfId);
-            });
-        });
-        
-        // Rating reset button
-        const ratingResetBtn = modalBody.querySelector('.rating-reset');
-        if (ratingResetBtn) {
-            ratingResetBtn.addEventListener('click', async (e) => {
-                const asin = e.target.dataset.bookId;
-                console.log(`🔄 評価リセット: ASIN: ${asin}`);
-                await this.saveRating(asin, 0);
-
-                // Update star display in modal
-                const starRating = modalBody.querySelector('.star-rating');
-                starRating.dataset.currentRating = 0;
-                const stars = starRating.querySelectorAll('.star');
-                stars.forEach(star => {
-                    star.classList.remove('active');
-                });
-
-                // Update display in main bookshelf
-                this.bookListView.render();
-                this.updateStats();
-            });
-        }
-
-        const deleteBtn = modalBody.querySelector('.delete-btn');
-        if (deleteBtn) {
-            deleteBtn.addEventListener('click', (e) => {
-                this.deleteBook(e.target.dataset.bookId);
-            });
-        }
-        
-        // Add book edit functionality
-        const saveChangesBtn = modalBody.querySelector('.save-book-changes');
-        if (saveChangesBtn) {
-            saveChangesBtn.addEventListener('click', (e) => {
-                this.saveBookChanges(e.target.dataset.bookId);
-            });
-        }
-        
-        
-        // Add star rating functionality
-        const starRating = modalBody.querySelector('.star-rating');
-        if (starRating) {
-            // Initialize star display based on current rating
-            const currentRating = parseInt(starRating.dataset.currentRating) || 0;
-            const stars = starRating.querySelectorAll('.star');
-            stars.forEach((star, index) => {
-                if (index + 1 <= currentRating) {
-                    star.classList.add('active');
-                    star.style.color = '#ffa500';
-                } else {
-                    star.classList.remove('active');
-                    star.style.color = '#ddd';
-                }
-            });
-            
-            // Add hover effects for better UX
-            starRating.addEventListener('mouseover', (e) => {
-                if (e.target.classList.contains('star')) {
-                    const hoverRating = parseInt(e.target.dataset.rating);
-                    const stars = starRating.querySelectorAll('.star');
-                    stars.forEach((star, index) => {
-                        if (index + 1 <= hoverRating) {
-                            star.style.color = '#ffa500';
-                        } else {
-                            star.style.color = '#ddd';
-                        }
-                    });
-                }
-            });
-            
-            starRating.addEventListener('mouseleave', () => {
-                const currentRating = parseInt(starRating.dataset.currentRating) || 0;
-                const stars = starRating.querySelectorAll('.star');
-                stars.forEach((star, index) => {
-                    if (index + 1 <= currentRating) {
-                        star.style.color = '#ffa500';
-                    } else {
-                        star.style.color = '#ddd';
-                    }
-                });
-            });
-            
-            starRating.addEventListener('click', async (e) => {
-                if (e.target.classList.contains('star')) {
-                    const rating = parseInt(e.target.dataset.rating);
-                    const asin = starRating.dataset.bookId;
-                    console.log(`⭐ 星評価: ${rating}星, ASIN: ${asin}`);
-                    await this.saveRating(asin, rating);
-                    
-                    // Update current rating data
-                    starRating.dataset.currentRating = rating;
-                    
-                    // Update star display in modal
-                    const stars = starRating.querySelectorAll('.star');
-                    stars.forEach((star, index) => {
-                        star.classList.toggle('active', (index + 1) <= rating);
-                    });
-                    
-                    // Update display in main bookshelf
-                    this.bookListView.render();
-                    this.updateStats();
-                }
-            });
-        }
-        
-        // Load highlights
-        this.loadBookHighlights(book);
-        
-        modal.classList.add('show');
-    }
 
     /**
      * シリーズ詳細モーダルを表示する。
@@ -859,7 +605,7 @@ class BookLogApp {
         volumesList.replaceChildren(...series.volumes.map(({ book }) =>
             createBookCardElement(this.describeBookCard(book), view, () => {
                 this.closeSeriesModal();
-                this.showBookDetail(book);
+                this.bookDetailView.show(book);
             })
         ));
 
@@ -879,54 +625,6 @@ class BookLogApp {
             }, 300);
         }
     }
-
-    closeModal() {
-        const modal = document.getElementById('book-modal');
-        modal.classList.remove('show');
-        
-        // Clear modal body to prevent event listener conflicts
-        const modalBody = document.getElementById('modal-body');
-        modalBody.replaceChildren();
-    }
-
-    async saveNote(asin, memo) {
-        await this.session.setMemo(asin, memo);
-    }
-
-
-    async loadBookHighlights(book) {
-        const highlightsContainer = document.getElementById(`highlights-${book.bookId}`);
-        const loadingElement = highlightsContainer.querySelector('.highlights-loading');
-        
-        try {
-            // Use HighlightsManager for ASIN-based loading
-            if (window.highlightsManager) {
-                const highlights = await window.highlightsManager.loadHighlightsForBook(book);
-                
-                loadingElement.style.display = 'none';
-                
-                if (highlights.length > 0) {
-                    // Use the HighlightsManager's render method
-                    const highlightsListContainer = document.createElement('div');
-                    window.highlightsManager.renderHighlights(highlights, highlightsListContainer);
-                    
-                    // Replace loading with rendered highlights
-                    setHtml(highlightsContainer, html`<h3>🎯 ハイライト</h3>`);
-                    highlightsContainer.appendChild(highlightsListContainer);
-                } else {
-                    // No highlights found
-                    setHtml(highlightsContainer, html`<h3>🎯 ハイライト</h3><p class="no-highlights">この本のハイライトはありません</p>`);
-                }
-            } else {
-                // Fallback if HighlightsManager not available
-                loadingElement.textContent = 'ハイライトマネージャーが利用できません';
-            }
-        } catch (error) {
-            console.error('ハイライト読み込みエラー:', error);
-            loadingElement.textContent = 'ハイライトの読み込みに失敗しました';
-        }
-    }
-
 
     updateStats() {
         const totalBooks = this.books.length;
@@ -1269,46 +967,9 @@ class BookLogApp {
             showMessage(`✅ 「${bookTitle}」を「${bookshelf.name}」から除外しました`);
             
             // Close modal to show the updated bookshelf
-            this.closeModal();
+            this.bookDetailView.close();
         }
     }
-
-    /**
-     * 確認を取ってから、本を蔵書から消す。メモ・星評価・本棚・並び順・シリーズ設定からも消える
-     */
-    async deleteBook(asin) {
-        const book = this.books.find(b => b.bookId === asin);
-        if (!book) {
-            showMessage('❌ 指定された書籍が見つかりません');
-            return;
-        }
-
-        const confirmMessage = `🗑️ 書籍「${book.title}」を完全削除しますか？
-
-⚠️ この操作は取り消せません。
-📝 お気に入り、メモ、本棚からも削除されます。`;
-
-        if (!confirmAction(confirmMessage)) {
-            return;
-        }
-
-        try {
-            await this.session.deleteBook(asin);
-
-            // 表示を更新
-            this.refreshBookList();
-            this.renderBookshelfOverview();
-            
-            // モーダルを閉じる
-            this.closeModal();
-            
-            showMessage(`✅ 「${book.title}」を削除しました`);
-        } catch (error) {
-            console.error('削除エラー:', error);
-            showMessage(`❌ 削除に失敗しました: ${error.message}`);
-        }
-    }
-
 
     showBookSelectionForImport(books, source) {
         this.pendingImportBooks = books;
@@ -1480,112 +1141,6 @@ class BookLogApp {
         this.pendingImportBooks = null;
         this.importSource = null;
     }
-
-    async saveBookChanges(asin) {
-        const titleInput = document.querySelector(`.edit-title[data-book-id="${asin}"]`);
-        const authorsInput = document.querySelector(`.edit-authors[data-book-id="${asin}"]`);
-        const acquiredTimeInput = document.querySelector(`.edit-acquired-time[data-book-id="${asin}"]`);
-        const originalAsinInput = document.querySelector(`.edit-original-asin[data-book-id="${asin}"]`);
-        const updatedAsinInput = document.querySelector(`.edit-updated-asin[data-book-id="${asin}"]`);
-
-        const newTitle = titleInput.value.trim();
-        const newAuthors = authorsInput.value.trim();
-        const newAcquiredTime = acquiredTimeInput.value;
-        const newOriginalAsin = originalAsinInput.value.trim();
-        const newUpdatedAsin = updatedAsinInput.value.trim();
-
-        if (!newTitle) {
-            showMessage('📖 タイトルは必須です');
-            return;
-        }
-
-        // オリジナル商品コードの妥当性チェック
-        if (!newOriginalAsin || !this.bookManager.isValidASIN(newOriginalAsin)) {
-            showMessage('🔖 オリジナル商品コードは10桁の英数字で入力してください（例: B07ABC1234 または 4798121967）');
-            return;
-        }
-
-        // 変更後商品コードの妥当性チェック
-        if (newUpdatedAsin && !this.bookManager.isValidASIN(newUpdatedAsin)) {
-            showMessage('🔗 変更後商品コードは10桁の英数字で入力してください（例: B07ABC1234 または 4798121967）');
-            return;
-        }
-
-        // オリジナル商品コードが変更された場合の重複チェック
-        if (newOriginalAsin !== asin) {
-            const existingBook = this.books.find(book => book.bookId === newOriginalAsin);
-            if (existingBook) {
-                showMessage('🔖 この商品コードは既に使用されています');
-                return;
-            }
-        }
-
-        try {
-            const updateData = {
-                title: newTitle,
-                authors: newAuthors || '著者未設定'
-            };
-
-            // オリジナルbookIdが変更された場合
-            if (newOriginalAsin !== asin) {
-                updateData.bookId = newOriginalAsin;
-            }
-
-            // 購入日が変更されている場合は更新
-            if (newAcquiredTime) {
-                updateData.acquiredTime = new Date(newAcquiredTime).getTime();
-            }
-
-            // 変更後bookIdの処理
-            if (newUpdatedAsin) {
-                updateData.updatedBookId = newUpdatedAsin;
-                // 新しいbookIdで画像URLも更新
-                updateData.productImage = `https://images-na.ssl-images-amazon.com/images/P/${newUpdatedAsin}.01.L.jpg`;
-            } else {
-                // 変更後bookIdが削除された場合、プロパティを削除
-                updateData.updatedBookId = undefined;
-                // 元のASIN（変更された可能性がある）で画像URLを復元
-                updateData.productImage = `https://images-na.ssl-images-amazon.com/images/P/${newOriginalAsin}.01.L.jpg`;
-            }
-
-            await this.session.updateBook(asin, updateData);
-
-            // 表示を更新
-            this.refreshBookList();
-
-            showMessage('✅ 本の情報を更新しました');
-
-            // 編集モードから表示モードに戻る
-            if (newOriginalAsin !== asin) {
-                // ASINが変更された場合はモーダルを閉じる
-                this.closeModal();
-            } else {
-                // 表示モードで再表示
-                const book = this.books.find(b => b.bookId === newOriginalAsin);
-                if (book) {
-                    this.showBookDetail(book, false);
-                }
-            }
-
-        } catch (error) {
-            console.error('本の更新エラー:', error);
-            showMessage(`❌ 更新に失敗しました: ${error.message}`);
-        }
-    }
-
-    updateMemoPreview(textarea) {
-        const preview = textarea.parentElement.querySelector('.note-preview');
-        const previewContent = preview.querySelector('.note-preview-content');
-        
-        const text = textarea.value.trim();
-        if (text) {
-            setHtml(previewContent, renderMemo(text));
-            preview.style.display = 'block';
-        } else {
-            preview.style.display = 'none';
-        }
-    }
-
 
     /**
      * Kindleインポートモーダルを、ファイルを選ぶ欄から始まる状態で表示する。
@@ -2331,22 +1886,8 @@ class BookLogApp {
         setHtml(bookshelf, html`<div class="error-message">❌ ${message}</div>`);
     }
     
-    /**
-     * 押して星評価を付けるための、5 つの星の HTML を返す。
-     * @param {number} rating - 今の星評価（0〜5）。この数までの星を、付いている色にする
-     * @returns {import('./ui/html.js').SafeHtml[]}
-     */
-    generateStarRating(rating) {
-        return [1, 2, 3, 4, 5].map(star => {
-            const isActive = star <= rating;
-            return html`<span class="star ${isActive ? 'active' : ''}" data-rating="${star}" style="color: ${isActive ? '#ffa500' : '#ddd'};">⭐</span>`;
-        });
-    }
     
     
-    async saveRating(asin, rating) {
-        await this.session.setRating(asin, rating);
-    }
     
     /**
      * ローディング表示

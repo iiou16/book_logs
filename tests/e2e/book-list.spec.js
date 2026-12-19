@@ -46,7 +46,7 @@ test('検索欄に入れた文字をタイトルか著者に含む本だけを�
 
 test('星評価のチェックを外すと、その星評価の本を表示しない', async ({ page }) => {
     await openUngroupedList(page);
-    await page.evaluate(() => window.bookshelf.saveRating('B000000006', 4));
+    await page.evaluate(() => window.bookshelf.session.setRating('B000000006', 4));
 
     await page.locator('#star-4').uncheck();
 
