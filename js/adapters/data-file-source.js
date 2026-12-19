@@ -103,7 +103,7 @@ async function fetchHighlightIndexOrNull() {
     }
     const index = parseJsonFile(HIGHLIGHT_INDEX_FILE_URL, await response.text());
     const isIndex = typeof index === 'object' && index !== null && !Array.isArray(index)
-        && Object.values(index).every(fileName => typeof fileName === 'string');
+        && Object.values(index).every(fileName => typeof fileName === 'string' && fileName !== '');
     if (!isIndex) {
         throw new DataFileReadError(`${HIGHLIGHT_INDEX_FILE_URL} が、本の ID とファイル名の一覧表になっていません`);
     }

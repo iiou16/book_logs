@@ -130,7 +130,8 @@ describe('fetchHighlightIndexOrNull', () => {
         await assert.rejects(fetchHighlightIndexOrNull(), DataFileReadError);
     });
 
-    for (const [label, body] of [['配列', '[]'], ['null', 'null'], ['ファイル名が文字列でない', '{"B000000001": 1}']]) {
+    for (const [label, body] of [['配列', '[]'], ['null', 'null'], ['ファイル名が文字列でない', '{"B000000001": 1}'],
+        ['ファイル名が空', '{"B000000001": ""}']]) {
         test(`中身が${label}なら DataFileReadError を投げる`, async t => {
             stubFetch(t, { status: 200, body });
 

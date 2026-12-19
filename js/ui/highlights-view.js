@@ -54,23 +54,26 @@ function renderHighlightList(container, highlights) {
  *
  * ファイルを読めなかったときは、欄にそのことと理由を出す。ハイライトは本の詳細の一部で、
  * 読めなくても、ほかの欄は使えるためである。
+ * それ以外の失敗でも、欄を「読み込み中」のまま残さないように、出せなかったことを欄に出してから、例外を伝える。
  *
  * @param {HTMLElement} section - ハイライトの欄。中身を置き換える
  * @param {() => Promise<import('../domain/highlights.js').Highlight[]>} loadHighlights - この本のハイライトを読み込む処理
  * @returns {Promise<void>}
+ * @throws loadHighlights が投げた例外のうち、DataFileReadError 以外のもの
  */
 async function showHighlights(section, loadHighlights) {
     let highlights;
     try {
         highlights = await loadHighlights();
     } catch (error) {
+        const reason = error instanceof DataFileReadError ? `: ${error.message}` : '';
+        setHtml(section, html`
+            <h3>🎯 ハイライト</h3>
+            <p class="highlights-error">ハイライトの読み込みに失敗しました${reason}</p>
+        `);
         if (!(error instanceof DataFileReadError)) {
             throw error;
         }
-        setHtml(section, html`
-            <h3>🎯 ハイライト</h3>
-            <p class="highlights-error">ハイライトの読み込みに失敗しました: ${error.message}</p>
-        `);
         return;
     }
 
