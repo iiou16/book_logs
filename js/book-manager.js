@@ -1,94 +1,49 @@
-import { STORAGE_KEYS } from './adapters/storage-keys.js';
 import { createBookRecord } from './domain/book.js';
-import { parseLibraryFile } from './domain/library-file.js';
-import { InvalidBookRecordError, InvalidLibraryFileError } from './domain/errors.js';
 
 // Amazon は外部サイトへの埋め込み（iframe）を禁じているため、この URL へのリンクは別タブ（target="_blank"）で開くこと
 const KINDLE_READER_BASE_URL = 'https://read.amazon.co.jp/';
+
+/**
+ * 1 冊もない蔵書を作る。
+ * @returns {import('./adapters/local-storage-repository.js').StoredLibrary}
+ */
+function createEmptyLibrary() {
+    return {
+        books: [],
+        metadata: { totalBooks: 0, manuallyAdded: 0, importedFromKindle: 0, lastImportDate: null }
+    };
+}
+
+/**
+ * 読み込んだ蔵書ファイルから、保存する形の蔵書を作る。
+ * @param {import('./domain/library-file.js').ParsedLibraryFile} libraryFile
+ * @returns {import('./adapters/local-storage-repository.js').StoredLibrary}
+ */
+function createLibraryFromFile(libraryFile) {
+    return {
+        books: libraryFile.books,
+        metadata: {
+            totalBooks: libraryFile.stats?.totalBooks || libraryFile.books.length,
+            manuallyAdded: 0,
+            importedFromKindle: libraryFile.books.length,
+            lastImportDate: libraryFile.exportDate
+        }
+    };
+}
 
 /**
  * BookManager - 蔵書の CRUD 管理を担当するクラス
  * kindle.json からのインポート、手動追加、削除機能を提供
  */
 class BookManager {
-    constructor() {
-        this.library = {
-            books: [],
-            metadata: {
-                lastImportDate: null,
-                totalBooks: 0,
-                manuallyAdded: 0,
-                importedFromKindle: 0
-            }
-        };
-    }
-
     /**
-     * ライブラリデータを初期化・読み込み
+     * @param {import('./adapters/local-storage-repository.js').LocalStorageLibraryRepository} repository - 蔵書の保存先
+     * @param {import('./adapters/local-storage-repository.js').StoredLibrary} library - 起動時に読み込んだ蔵書。
+     *     以後はこのオブジェクトを書き換えながら使う
      */
-    async initialize() {
-        // まずLocalStorageから確認
-        const savedLibrary = localStorage.getItem(STORAGE_KEYS.library);
-        if (savedLibrary) {
-            try {
-                const parsedLibrary = JSON.parse(savedLibrary);
-                // 後方互換性: 古い形式（asin）から新形式（bookId）に変換
-                this.library = this.normalizeLibrary(parsedLibrary);
-                // Data restored from localStorage
-                return;
-            } catch (error) {
-                // 本として扱えないデータを黙って library.json に置き換えると、次の保存でブラウザの蔵書を失うため、止めて知らせる
-                if (error instanceof InvalidBookRecordError) {
-                    throw new InvalidBookRecordError(
-                        `ブラウザに保存されている蔵書に、本として扱えないデータがあります: ${error.message}`, { cause: error }
-                    );
-                }
-                // LocalStorage loading error (fallback to file)
-            }
-        }
-
-        // LocalStorageにない場合はlibrary.jsonを確認
-        try {
-            const response = await fetch('data/library.json');
-            const libraryData = await response.json();
-            // 新しいデータ構造から変換（後方互換性付き）
-            this.library = {
-                books: parseLibraryFile(libraryData).books,
-                metadata: {
-                    totalBooks: libraryData.stats?.totalBooks || Object.keys(libraryData.books).length,
-                    manuallyAdded: 0,
-                    importedFromKindle: libraryData.stats?.totalBooks || Object.keys(libraryData.books).length,
-                    lastImportDate: libraryData.exportDate
-                }
-            };
-            // Data loaded from library.json
-        } catch (error) {
-            // 形が不正なファイルを空の蔵書として扱うと、ファイルの誤りに気づけないため、止めて知らせる
-            if (error instanceof InvalidLibraryFileError) {
-                throw error;
-            }
-            // ファイルが存在しない場合は空の蔵書で初期化（自動インポートしない）
-            // Initializing empty library (no library.json found)
-            this.library = {
-                books: [],
-                metadata: {
-                    totalBooks: 0,
-                    manuallyAdded: 0,
-                    importedFromKindle: 0,
-                    lastImportDate: null
-                }
-            };
-        }
-    }
-
-    /**
-     * ライブラリ全体を正規化（後方互換性対応）
-     */
-    normalizeLibrary(library) {
-        return {
-            books: library.books.map(book => createBookRecord(book, null)),
-            metadata: library.metadata
-        };
+    constructor(repository, library) {
+        this.repository = repository;
+        this.library = library;
     }
 
     /**
@@ -668,13 +623,12 @@ class BookManager {
     }
 
     /**
-     * ライブラリデータをファイルに保存（エクスポート用）
+     * 蔵書を保存先に保存する。
+     * @returns {Promise<Object>} 保存した蔵書
+     * @throws {import('./adapters/errors.js').StoredDataWriteError} 保存先が書き込みを受け付けなかったとき
      */
     async saveLibrary() {
-        // LocalStorage に保存
-        localStorage.setItem(STORAGE_KEYS.library, JSON.stringify(this.library));
-
-        // ダウンロード可能な形でエクスポート
+        this.repository.saveLibrary(this.library);
         return this.library;
     }
 
@@ -875,4 +829,4 @@ class AutoSaveManager {
     }
 }
 
-export { BookManager };
+export { BookManager, createEmptyLibrary, createLibraryFromFile };
