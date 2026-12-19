@@ -17,6 +17,9 @@ const DIALOGS_MODULE = 'ui/dialogs.js';
 const RAW_HTML_PATTERNS = [
     /\.innerHTML\s*\+?=(?!=)/,
     /\.outerHTML\s*\+?=(?!=)/,
+    /\[\s*['"`](?:inner|outer)HTML['"`]\s*\]/,
+    /\.srcdoc\s*=(?!=)/,
+    /\.createContextualFragment\s*\(/,
     /\.insertAdjacentHTML\s*\(/,
     /\bdocument\.write(ln)?\s*\(/,
     /\.setHTMLUnsafe\s*\(/
@@ -24,7 +27,7 @@ const RAW_HTML_PATTERNS = [
 /** ブラウザのダイアログの直接の呼び出し。メソッド名の一部（showAlert( など）は当てはめない */
 const DIALOG_CALL_PATTERN = /(?<![\w.$])(?:window\.)?(?:alert|confirm|prompt)\s*\(/;
 /** onclick="..." のような、属性に書いたイベントの処理 */
-const INLINE_HANDLER_PATTERN = /\son[a-z]+\s*=\s*["'`$]/i;
+const INLINE_HANDLER_PATTERN = /(?:^|\s)on[a-z]+\s*=\s*["'`$]|setAttribute\(\s*['"`]on/i;
 
 /**
  * js/ 以下の .js ファイルを、js/ からの相対パスで返す。
@@ -82,7 +85,8 @@ describe('HTML の入れ方とダイアログの呼び方', () => {
     test('当てはめるパターンは、禁止する書き方を見つけ、許す書き方を見つけない', () => {
         const forbidden = [
             "element.innerHTML = text;", "element.innerHTML += text;", "element.outerHTML = text;",
-            "element.insertAdjacentHTML('beforeend', text);", "document.write(text);"
+            "element.insertAdjacentHTML('beforeend', text);", "document.write(text);",
+            "element['innerHTML'] = text;", "frame.srcdoc = text;", "range.createContextualFragment(text);"
         ];
         const allowed = ["if (element.innerHTML === '') {", "const text = element.innerHTML;", "setHtml(element, html`<p></p>`);"];
 
@@ -96,7 +100,10 @@ describe('HTML の入れ方とダイアログの呼び方', () => {
             ["showMessage('a');", "this.confirm('a');", "confirmAction('a')", "dialogs.alert('a')"]
                 .filter(line => DIALOG_CALL_PATTERN.test(line)), []
         );
-        assert.ok(INLINE_HANDLER_PATTERN.test('<button onclick="go()">'));
+        assert.deepEqual(
+            ['<button onclick="go()">', 'onclick="go()">', "button.setAttribute('onclick', 'go()');"]
+                .filter(line => findMatchingLines(line, [INLINE_HANDLER_PATTERN]).length === 0), []
+        );
         assert.ok(!INLINE_HANDLER_PATTERN.test("button.addEventListener('click', go); const option = 1;"));
     });
 });

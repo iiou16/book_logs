@@ -301,6 +301,8 @@ test('商品コードを入れて本を手で足すと、蔵書に入って保�
     await page.locator('#add-manually').click();
 
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT + 1);
+    await expect(page.locator('#add-book-results')).toContainText('タイトル: 足した本');
+    await expect(page.locator('#add-book-results')).toContainText('商品コード: B0NEWBOOK1');
     expect(await readStoredBookIds(page)).toContain('B0NEWBOOK1');
 });
 

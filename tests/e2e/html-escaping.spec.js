@@ -172,3 +172,89 @@ test('共有ページを開いても、本棚と本の HTML はスクリプト�
     await expect(sharedTab.locator('.static-book-memo a')).toHaveCount(1);
     await expectNothingInjected(sharedTab);
 });
+
+test('表紙画像の URL が https: と http: でない本は、商品コードから作る画像を表示する', async ({ page }) => {
+    const cover = page.locator(`.book-item[data-book-id="${BOOK_ID}"] img.book-cover`);
+
+    await expect(cover).toHaveAttribute('data-src', `https://images-na.ssl-images-amazon.com/images/P/${BOOK_ID}.01.L.jpg`);
+    await expectNothingInjected(page);
+});
+
+test('ハイライトは、本文の HTML を文字のまま表示する', async ({ page }) => {
+    const highlightText = `${injection('highlight')} を含むハイライトの本文`;
+    await page.route('**/data/highlights-index.json*', route => route.fulfill({ json: { [BOOK_ID]: 'html-book.md' } }));
+    await page.route('**/data/HighlightsASCII/html-book.md', route => route.fulfill({
+        contentType: 'text/markdown',
+        body: `# 本\n\n## Highlights\n\n${highlightText} — location: [120]\n\n---\n\n2 つめのハイライトの本文です。 — location: [240]\n`
+    }));
+
+    await page.locator(`.book-item[data-book-id="${BOOK_ID}"] .detail-link`).click();
+
+    const highlights = page.locator('#book-modal .book-highlights-section');
+    await expect(highlights.locator('.highlights-count')).toHaveText('2個のハイライト');
+    await expect(highlights.locator('.highlight-text').first()).toHaveText(`"${highlightText}"`);
+    await expect(highlights.locator('.highlight-location').first()).toHaveText('Kindle の位置: 120');
+    await expectNothingInjected(page);
+});
+
+test('ハイライトのない本は、ハイライトがないことを表示する', async ({ page }) => {
+    await page.locator(`.book-item[data-book-id="${BOOK_ID}"] .detail-link`).click();
+
+    await expect(page.locator('#book-modal .book-highlights-section .no-highlights')).toBeVisible();
+});
+
+test('「シリーズにまとめる」画面は、シリーズ名とタイトルの HTML を文字のまま表示する', async ({ page }) => {
+    await page.locator('.series-item .series-cover-link').click();
+    await page.locator('.series-edit-button').click();
+    const editor = page.locator('.series-editor-overlay');
+
+    await expect(editor.locator('.series-editor-name')).toHaveValue(SERIES_NAME);
+    await expect(editor.locator('.series-editor-row')).toHaveCount(2);
+    await expect(editor.locator('.series-editor-row-meta').first()).toContainText(AUTHORS);
+    await expectNothingInjected(page);
+});
+
+test('取り込む本の一覧と取り込みの結果は、タイトルと著者の HTML を文字のまま表示する', async ({ page }) => {
+    const kindleBooks = [{
+        bookId: 'K0HTML0001', title: TITLE, authors: AUTHORS, acquiredTime: 1700000000000, readStatus: 'UNKNOWN', productImage: ''
+    }];
+    await page.locator('#import-kindle').click();
+    await page.locator('#kindle-file-input').setInputFiles({
+        name: 'kindle.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(kindleBooks))
+    });
+    await page.locator('#import-from-file').click();
+
+    await expect(page.locator('.book-selection-title')).toHaveText(TITLE);
+    await expect(page.locator('.book-selection-author')).toHaveText(AUTHORS);
+    await page.locator('.book-selection-item input[type="checkbox"]').check();
+    await page.locator('#import-selected-books').click();
+    await expect(page.locator('#import-results .stat-value.success')).toHaveText('1');
+    await expect(page.locator('#import-results .import-note')).toContainText('新規追加: 1冊');
+    await expectNothingInjected(page);
+});
+
+test('タイトルが文字列でない本があると、起動を止めて、どの本かを表示する', async ({ page }) => {
+    const brokenLibrary = structuredClone(HTML_LIBRARY);
+    brokenLibrary.books[BOOK_ID].title = { text: '題' };
+    await serveLibraryJson(page, brokenLibrary);
+    await page.evaluate(() => localStorage.clear());
+
+    await page.reload();
+
+    await expect(page.locator('#bookshelf .error-message')).toContainText(`bookId=${BOOK_ID}`);
+    await expect(page.locator('#bookshelf .error-message')).toContainText('title が文字列ではありません');
+});
+
+test('HTML に埋め込めない値で画面を表示できなかったら、そのことを知らせる', async ({ page }) => {
+    const messages = [];
+    page.removeAllListeners('dialog');
+    page.on('dialog', dialog => {
+        messages.push(dialog.message());
+        return dialog.accept();
+    });
+
+    await page.evaluate(() => { setTimeout(() => window.bookshelf.showError({ reason: '文字でない値' }), 0); });
+
+    await expect.poll(() => messages).toHaveLength(1);
+    expect(messages[0]).toContain('画面を表示できませんでした');
+});
