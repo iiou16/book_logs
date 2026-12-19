@@ -10,13 +10,13 @@ import { getBookshelf } from './domain/user-data.js';
 import { openLibrarySession } from './usecases/library-session.js';
 import { confirmAction, showMessage } from './ui/dialogs.js';
 import { html, safeUrlOrNull, setHtml } from './ui/html.js';
-import { createBookCardElement } from './ui/book-card.js';
 import { BookDetailView } from './ui/book-detail-view.js';
 import { BookListView } from './ui/book-list-view.js';
+import { SeriesDetailView } from './ui/series-detail-view.js';
+import { SeriesEditorView } from './ui/series-editor-view.js';
 import { HighlightsLoader } from './usecases/highlights-loader.js';
 import { applyLibraryFile, clearAllLibraryData, createLibraryFileData } from './usecases/transfer-library.js';
 import { SeriesManager } from './domain/series.js';
-import { SeriesEditor } from './series-editor.js';
 import { StaticBookshelfGenerator } from './static-bookshelf-generator.js';
 
 // book_log - Main JavaScript
@@ -109,7 +109,23 @@ class BookLogApp {
         this.seriesManager = new SeriesManager();
         this.reloadBooksAndSeries();
         this.session.subscribe((snapshot, previous) => this.reloadBooksAndSeriesIfChanged(snapshot, previous));
-        this.seriesEditor = new SeriesEditor(this);
+        this.seriesEditor = new SeriesEditorView({
+            session: this.session,
+            seriesManager: this.seriesManager,
+            getSeriesView: () => ({ seriesGroups: this.seriesGroups, bookToSeriesMap: this.bookToSeriesMap }),
+            onSaved: () => this.refreshBookList()
+        });
+        this.seriesDetailView = new SeriesDetailView({
+            session: this.session,
+            findSeriesOrNull: seriesId => this.seriesManager.getSeriesById(seriesId),
+            describeBookCard: book => this.describeBookCard(book),
+            getListViewMode: () => this.bookListView.currentView,
+            onShowBookDetail: book => this.bookDetailView.show(book),
+            onEditSeries: seriesId => this.seriesEditor.open(seriesId),
+            onAddToBookshelf: seriesId => this.addSeriesToBookshelf(seriesId),
+            onRemoveFromBookshelf: seriesId => this.removeSeriesFromBookshelf(seriesId),
+            onCardsRendered: () => window.lazyLoader.observe()
+        });
 
         this.showImagesInOverview = this.userData.settings.showImagesInOverview;
         this.bookListView = new BookListView({
@@ -118,7 +134,7 @@ class BookLogApp {
             describeBookCard: book => this.describeBookCard(book),
             findCoverImageUrlOrNull: book => this.findCoverImageUrlOrNull(book),
             onShowBookDetail: book => this.bookDetailView.show(book),
-            onShowSeriesDetail: seriesId => this.showSeriesDetail(seriesId)
+            onShowSeriesDetail: seriesId => this.seriesDetailView.show(seriesId)
         });
         this.bookDetailView = this.createBookDetailView();
         this.refreshBookList();
@@ -424,14 +440,6 @@ class BookLogApp {
     }
 
     /**
-     * 表紙の大きさの設定を返す。
-     * @returns {string} 'small' / 'medium' / 'large'。設定が無ければ 'medium'
-     */
-    getCoverSize() {
-        return this.userData.settings.coverSize;
-    }
-
-    /**
      * 本の表紙とリンク欄で使うリンク先を返す。
      * @param {Object} book - 書籍オブジェクト
      * @returns {{coverUrl: string, readerUrl: string|null, storeUrl: string, storeLabel: string}}
@@ -450,175 +458,6 @@ class BookLogApp {
             storeUrl,
             storeLabel: storeUrlInfo?.label || '詳細'
         };
-    }
-
-    /**
-     * シリーズ詳細モーダルを表示する。
-     *
-     * 巻の並びは TOP ページの表示モード（表紙／リスト）で開き、モーダル内のボタンで切り替えられる。
-     * モーダル内で切り替えても TOP ページのモードは変えない。
-     *
-     * @param {string} seriesId - シリーズID
-     */
-    showSeriesDetail(seriesId) {
-        const series = this.seriesManager.getSeriesById(seriesId);
-        if (!series) {
-            console.error('シリーズが見つかりません:', seriesId);
-            return;
-        }
-
-        // シリーズモーダルオーバーレイを作成（既存があれば削除）
-        let overlay = document.querySelector('.series-modal-overlay');
-        if (overlay) {
-            overlay.remove();
-        }
-
-        overlay = document.createElement('div');
-        overlay.className = 'series-modal-overlay';
-
-        // 本棚選択オプションを生成
-        const bookshelfOptions = this.userData.bookshelves ?
-            this.userData.bookshelves.map(bs =>
-                html`<option value="${bs.id}">${bs.emoji || '📚'} ${bs.name}</option>`
-            ) : '';
-
-        setHtml(overlay, html`
-            <div class="series-modal">
-                <div class="series-modal-header">
-                    <div>
-                        <h2 class="series-modal-title">${series.seriesName}</h2>
-                        <div class="series-modal-author">${series.authors}</div>
-                    </div>
-                    <button class="series-modal-close">&times;</button>
-                </div>
-                <div class="series-modal-actions">
-                    <div class="series-view-toggle">
-                        <button class="btn" data-view="covers">表紙表示</button>
-                        <button class="btn" data-view="list">リスト表示</button>
-                    </div>
-                    <div>
-                        <button class="btn series-edit-button">✏️ シリーズを編集（巻の追加・除外）</button>
-                    </div>
-                    <div class="series-bookshelf-add">
-                        <select id="series-bookshelf-select" class="form-select">
-                            <option value="">本棚を選択...</option>
-                            ${bookshelfOptions}
-                        </select>
-                        <button id="add-series-to-bookshelf" class="btn btn-primary" data-series-id="${series.seriesId}">
-                            全${series.volumes.length}巻を追加
-                        </button>
-                        <button id="remove-series-from-bookshelf" class="btn btn-danger" data-series-id="${series.seriesId}">
-                            全巻を削除
-                        </button>
-                    </div>
-                </div>
-                <div class="series-modal-body">
-                    <div class="series-volumes-list"></div>
-                </div>
-            </div>
-        `);
-
-        document.body.appendChild(overlay);
-
-        // アニメーション用に少し遅らせてactiveクラスを追加
-        requestAnimationFrame(() => {
-            overlay.classList.add('active');
-        });
-
-        // 閉じるボタンのイベント
-        overlay.querySelector('.series-modal-close').addEventListener('click', () => {
-            this.closeSeriesModal();
-        });
-
-        // オーバーレイクリックで閉じる
-        overlay.addEventListener('click', (e) => {
-            if (e.target === overlay) {
-                this.closeSeriesModal();
-            }
-        });
-
-        overlay.querySelectorAll('.series-view-toggle .btn').forEach(button => {
-            button.addEventListener('click', () => {
-                this.renderSeriesVolumes(overlay, series, button.dataset.view);
-            });
-        });
-
-        // シリーズ全巻を本棚に追加
-        const addSeriesBtn = overlay.querySelector('#add-series-to-bookshelf');
-        if (addSeriesBtn) {
-            addSeriesBtn.addEventListener('click', () => {
-                const seriesId = addSeriesBtn.dataset.seriesId;
-                this.addSeriesToBookshelf(seriesId);
-            });
-        }
-
-        // 編集画面で巻を足したり外したりすると、このシリーズ詳細の内容は古くなるため、閉じてから開く
-        overlay.querySelector('.series-edit-button').addEventListener('click', () => {
-            this.closeSeriesModal();
-            this.seriesEditor.open(series.seriesId);
-        });
-
-        // シリーズ全巻を本棚から削除
-        const removeSeriesBtn = overlay.querySelector('#remove-series-from-bookshelf');
-        if (removeSeriesBtn) {
-            removeSeriesBtn.addEventListener('click', () => {
-                const seriesId = removeSeriesBtn.dataset.seriesId;
-                this.removeSeriesFromBookshelf(seriesId);
-            });
-        }
-
-        // ESCキーで閉じる
-        const escHandler = (e) => {
-            if (e.key === 'Escape') {
-                this.closeSeriesModal();
-                document.removeEventListener('keydown', escHandler);
-            }
-        };
-        document.addEventListener('keydown', escHandler);
-
-        // 巻のカード生成は例外を投げうるので、閉じる操作（×・オーバーレイ・ESC）を先に有効にしてから描く
-        this.renderSeriesVolumes(overlay, series, this.bookListView.currentView);
-    }
-
-    /**
-     * シリーズ詳細モーダルの巻の並びを、指定した表示モードで描き直す。
-     *
-     * 巻は TOP ページと同じカードで描く。「詳細」を押すとシリーズ詳細を閉じてから本の詳細を開く
-     * （両方のモーダルが重なると、本の詳細で変えた評価やメモが裏のカードに反映されないため）。
-     *
-     * @param {HTMLElement} overlay - showSeriesDetail が作ったモーダルのオーバーレイ
-     * @param {SeriesInfo} series - 表示するシリーズ。全巻（series.volumes）をその並び順のまま描く
-     * @param {string} view - 'covers' なら表紙表示、'list' ならリスト表示
-     */
-    renderSeriesVolumes(overlay, series, view) {
-        overlay.querySelectorAll('.series-view-toggle .btn').forEach(button => {
-            button.classList.toggle('active', button.dataset.view === view);
-        });
-
-        const volumesList = overlay.querySelector('.series-volumes-list');
-        volumesList.className = `series-volumes-list bookshelf view-${view} size-${this.getCoverSize()}`;
-        volumesList.replaceChildren(...series.volumes.map(({ book }) =>
-            createBookCardElement(this.describeBookCard(book), view, () => {
-                this.closeSeriesModal();
-                this.bookDetailView.show(book);
-            })
-        ));
-
-        // 遅延読み込みの監視は TOP ページの本棚にしか付いていないので、ここで表紙の読み込みを始める
-        window.lazyLoader.observe();
-    }
-
-    /**
-     * シリーズモーダルを閉じる
-     */
-    closeSeriesModal() {
-        const overlay = document.querySelector('.series-modal-overlay');
-        if (overlay) {
-            overlay.classList.remove('active');
-            setTimeout(() => {
-                overlay.remove();
-            }, 300);
-        }
     }
 
     updateStats() {
