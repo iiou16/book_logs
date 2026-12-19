@@ -1,6 +1,7 @@
 /**
  * 本の詳細画面の HTML。
  */
+import { toDateInputValue } from './book-edit-form.js';
 import { html } from './html.js';
 import { renderMemo } from './memo-html.js';
 
@@ -22,10 +23,6 @@ const MEMO_PLACEHOLDER = 'この本についてのメモやおすすめポイン
  * @property {string|null} readerUrl - Kindle for Web の URL。Kindle の本以外では null
  * @property {boolean} isEditMode - 編集モードで出すか。編集欄、メモの入力欄、星評価、本棚、削除は、編集モードにだけ出す
  */
-
-function toDateInputValue(time) {
-    return new Date(time).toISOString().split('T')[0];
-}
 
 function renderInfo(book, isEditMode) {
     return html`

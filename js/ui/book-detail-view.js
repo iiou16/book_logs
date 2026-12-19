@@ -97,7 +97,7 @@ class BookDetailView {
 
     bindEditActions(book) {
         const { bookId } = book;
-        this.modalBody.querySelector('.save-book-changes').addEventListener('click', () => this.saveBookChanges(bookId));
+        this.modalBody.querySelector('.save-book-changes').addEventListener('click', () => this.saveBookChanges(book));
         this.modalBody.querySelector('.delete-btn').addEventListener('click', () => this.deleteBook(book));
         this.modalBody.querySelector('.add-to-bookshelf').addEventListener('click', () => this.onAddToBookshelf(bookId));
         this.modalBody.querySelectorAll('.remove-from-bookshelf').forEach(button => {
@@ -153,9 +153,10 @@ class BookDetailView {
 
     /**
      * 編集欄の値で、本の情報を書き換える。保存できない値のときは、理由を知らせて、編集を続けさせる。
-     * @param {string} bookId - 書き換える本の、今の商品コード
+     * @param {import('../domain/book.js').BookRecord} currentBook - 書き換える前の本
      */
-    async saveBookChanges(bookId) {
+    async saveBookChanges(currentBook) {
+        const { bookId } = currentBook;
         const values = readBookEditForm(this.modalBody.querySelector('.book-edit-section'));
         const problem = findBookEditProblemOrNull(values, {
             currentBookId: bookId,
@@ -167,7 +168,7 @@ class BookDetailView {
             return;
         }
 
-        await this.session.updateBook(bookId, buildBookUpdates(values, bookId));
+        await this.session.updateBook(bookId, buildBookUpdates(values, currentBook));
         this.onBookEdited();
         showMessage('✅ 本の情報を更新しました');
 

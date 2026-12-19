@@ -17,6 +17,15 @@ const UNKNOWN_AUTHORS_LABEL = '著者未設定';
  */
 
 /**
+ * 時刻を、購入日の入力欄（type="date"）に入れる形にする。
+ * @param {number} time - 1970 年からのミリ秒
+ * @returns {string} UTC での日付。YYYY-MM-DD
+ */
+function toDateInputValue(time) {
+    return new Date(time).toISOString().split('T')[0];
+}
+
+/**
  * 編集欄に入っている値を読む。
  * @param {HTMLElement} editSection - 詳細画面の編集欄（class="book-edit-section"）
  * @returns {BookEditValues}
@@ -62,24 +71,27 @@ function findBookEditProblemOrNull(values, { currentBookId, isValidBookId, hasBo
  * 表紙の画像は、変更後商品コードがあればその商品のもの、なければオリジナル商品コードのものにする。
  * Amazon が商品コードを変えると、元のコードでは画像を引けなくなるためである。
  *
+ * 購入日は、入力欄の日付を変えたときだけ書き換える。入力欄は日付しか持たないので、
+ * 変えていないのに書き換えると、取り込んだときの時刻が失われるためである。
+ *
  * @param {BookEditValues} values - findBookEditProblemOrNull が null を返した値
- * @param {string} currentBookId - 書き換える前の商品コード
+ * @param {{bookId: string, acquiredTime: number}} currentBook - 書き換える前の本
  * @returns {Object} LibrarySession.updateBook に渡す項目。updatedBookId が undefined なら、その項目を消す
  */
-function buildBookUpdates(values, currentBookId) {
+function buildBookUpdates(values, currentBook) {
     const updates = {
         title: values.title,
         authors: values.authors === '' ? UNKNOWN_AUTHORS_LABEL : values.authors,
         updatedBookId: values.updatedBookId === '' ? undefined : values.updatedBookId,
         productImage: buildAmazonCoverImageUrl(values.updatedBookId === '' ? values.bookId : values.updatedBookId)
     };
-    if (values.bookId !== currentBookId) {
+    if (values.bookId !== currentBook.bookId) {
         updates.bookId = values.bookId;
     }
-    if (values.acquiredDate !== '') {
+    if (values.acquiredDate !== '' && values.acquiredDate !== toDateInputValue(currentBook.acquiredTime)) {
         updates.acquiredTime = new Date(values.acquiredDate).getTime();
     }
     return updates;
 }
 
-export { readBookEditForm, findBookEditProblemOrNull, buildBookUpdates };
+export { toDateInputValue, readBookEditForm, findBookEditProblemOrNull, buildBookUpdates };
