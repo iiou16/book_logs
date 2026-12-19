@@ -284,6 +284,7 @@ test('蔵書をクリアすると、本・本棚・メモは消え、表示の�
     await page.locator('#clear-library').click();
     await waitForBookshelf(page, 0);
 
+    await expect(page.locator('#bookshelf .book-item')).toHaveCount(0);
     expect(await readStoredBookIds(page)).toEqual([]);
     const userData = await readStoredUserData(page);
     expect({ bookshelves: userData.bookshelves, notes: userData.notes, bookOrder: userData.bookOrder }).toEqual({
@@ -388,4 +389,15 @@ test('共有ページを作れなかったら理由を表示し、再試行を�
     await page.locator('#share-results .retry-static-share').click();
     await expect(page.locator('#share-generation-form')).toBeVisible();
     await expect(page.locator('#share-results')).toBeHidden();
+});
+
+test('シリーズをまとめているときは、まとめた後の数でページを数え、空のページを作らない', async ({ page }) => {
+    // テスト用の蔵書 11 冊は、3 つのシリーズ（7 冊）とそれ以外の 4 冊で、まとめると 7 つになる
+    await page.evaluate(() => window.bookshelf.setBooksPerPage(4));
+
+    await expect(page.locator('#bookshelf .book-item')).toHaveCount(4);
+    await expect(page.locator('#pagination button[data-page]', { hasText: /^\d+$/ })).toHaveText(['1', '2']);
+    await page.locator('#pagination button', { hasText: '次へ' }).click();
+    await expect(page.locator('#bookshelf .book-item')).toHaveCount(3);
+    await expect(page.locator('#pagination .next-page')).toBeDisabled();
 });

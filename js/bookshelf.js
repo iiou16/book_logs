@@ -4,7 +4,7 @@ import { fetchConfig, fetchLibraryFileOrNull } from './adapters/data-file-source
 import { CorruptStoredDataError, DataFileReadError } from './adapters/errors.js';
 import { BookManager } from './book-manager.js';
 import { InvalidLibraryFileError, InvalidSettingsError, InvalidUserDataError } from './domain/errors.js';
-import { ALL_BOOKS_PER_PAGE } from './domain/settings.js';
+import { buildBookListItems, countPages, filterBooks, getPageItems, sortBooks } from './domain/book-list.js';
 import { getBookshelf, moveBookInOrder } from './domain/user-data.js';
 import { openLibrarySession } from './usecases/library-session.js';
 import { confirmAction, showMessage } from './ui/dialogs.js';
@@ -36,13 +36,14 @@ function debugError(...args) {
 const COVER_VIEW_MEMO_MAX_LENGTH = 300;
 const LIST_VIEW_MEMO_MAX_LENGTH = 400;
 
-// 「全て表示」のときに、1 ページの冊数として使う値。蔵書の冊数より十分大きければよい
-const BOOKS_PER_PAGE_FOR_ALL = 999999;
+/** 絞り込みに使える星評価。0 は未評価。画面には、それぞれに star-0 〜 star-5 のチェック欄がある */
+const STAR_RATINGS = [0, 1, 2, 3, 4, 5];
 
 class BookLogApp {
     constructor() {
         this.books = [];
         this.filteredBooks = [];
+        this.searchQuery = '';
         this.currentView = 'covers';
         this.currentPage = 1;
         this.booksPerPage = 50;
@@ -138,7 +139,7 @@ class BookLogApp {
         const { settings } = this.userData;
         this.currentView = settings.defaultView;
         document.getElementById('cover-size').value = settings.coverSize;
-        this.booksPerPage = settings.booksPerPage === ALL_BOOKS_PER_PAGE ? BOOKS_PER_PAGE_FOR_ALL : settings.booksPerPage;
+        this.booksPerPage = settings.booksPerPage;
         document.getElementById('books-per-page').value = settings.booksPerPage;
         this.showImagesInOverview = settings.showImagesInOverview;
 
@@ -466,136 +467,45 @@ class BookLogApp {
     }
 
     search(query) {
-        this.searchQuery = query.toLowerCase();
+        this.searchQuery = query;
         this.applyFilters();
     }
 
+    /** 今の絞り込みの条件で、一覧に出す本を選び直す。 */
     applyFilters() {
-        this.filteredBooks = this.books.filter(book => {
-            // Bookshelf filter
-            if (this.currentBookshelf && this.currentBookshelf !== 'all') {
-                const bookshelf = this.userData.bookshelves?.find(b => b.id === this.currentBookshelf);
-                if (bookshelf && bookshelf.books && !bookshelf.books.includes(book.bookId)) {
-                    return false;
-                }
-            }
-            
-            
-            // Star rating filter
-            const enabledRatings = [];
-            for (let i = 0; i <= 5; i++) {
-                if (document.getElementById(`star-${i}`).checked) {
-                    enabledRatings.push(i);
-                }
-            }
-            const bookRating = this.userData.notes[book.bookId]?.rating || 0;
-            if (!enabledRatings.includes(bookRating)) {
-                return false;
-            }
-            
-            // Search filter
-            if (this.searchQuery) {
-                const searchText = `${book.title} ${book.authors}`.toLowerCase();
-                if (!searchText.includes(this.searchQuery)) {
-                    return false;
-                }
-            }
-            
-            return true;
+        const bookshelf = this.currentBookshelf && this.currentBookshelf !== 'all'
+            ? this.userData.bookshelves.find(candidate => candidate.id === this.currentBookshelf)
+            : undefined;
+        this.filteredBooks = filterBooks(this.books, {
+            bookshelfBookIds: bookshelf ? bookshelf.books : null,
+            ratings: STAR_RATINGS.filter(rating => document.getElementById(`star-${rating}`).checked),
+            searchQuery: this.searchQuery,
+            notes: this.userData.notes
         });
-        
         this.applySorting();
     }
 
+    /** 一覧に出す本を今の並び順に並べ、1 ページ目から表示し直す。 */
     applySorting() {
-        this.filteredBooks.sort((a, b) => {
-            let aValue = a[this.sortOrder];
-            let bValue = b[this.sortOrder];
-            
-            if (this.sortOrder === 'acquiredTime') {
-                aValue = parseInt(aValue);
-                bValue = parseInt(bValue);
-            }
-            
-            if (typeof aValue === 'string') {
-                aValue = aValue.toLowerCase();
-                bValue = bValue.toLowerCase();
-            }
-            
-            let comparison = 0;
-            if (aValue > bValue) comparison = 1;
-            if (aValue < bValue) comparison = -1;
-            
-            return this.sortDirection === 'asc' ? comparison : -comparison;
+        this.filteredBooks = sortBooks(this.filteredBooks, {
+            sortOrder: this.sortOrder, sortDirection: this.sortDirection
         });
-
-        // シリーズグループ化を適用
-        this.applySeriesGrouping();
-
         this.currentPage = 1;
         this.updateDisplay();
         this.updateStats();
     }
 
     /**
-     * シリーズグループ化を適用
-     * @returns {Array<Object|SeriesInfo>} 表示用リスト
+     * 絞り込みと並び替えを終えた本から、一覧に出すもの（本かシリーズ）を作る。
+     * @returns {import('./domain/book-list.js').BookListItem[]}
      */
-    applySeriesGrouping() {
-        if (!this.enableSeriesGrouping || !this.seriesManager) {
-            // グループ化が無効な場合は、filteredBooksをそのまま表示
-            this.displayItems = this.filteredBooks.map(book => ({
-                type: 'book',
-                data: book
-            }));
-            return this.displayItems;
-        }
-
-        // シリーズグループ化が有効な場合
-        const processedSeriesIds = new Set();
-        this.displayItems = [];
-
-        this.filteredBooks.forEach(book => {
-            const seriesId = this.bookToSeriesMap.get(book.bookId);
-
-            if (seriesId && !processedSeriesIds.has(seriesId)) {
-                // シリーズに属する本の場合、シリーズとして追加
-                const series = this.seriesManager.getSeriesById(seriesId);
-                if (series) {
-                    // フィルター後の本がシリーズに含まれているか確認
-                    const filteredVolumes = series.volumes.filter(v =>
-                        this.filteredBooks.some(fb => fb.bookId === v.book.bookId)
-                    );
-
-                    if (filteredVolumes.length >= 2) {
-                        // 2冊以上フィルター後に残っていればシリーズとして表示
-                        this.displayItems.push({
-                            type: 'series',
-                            data: {
-                                ...series,
-                                filteredVolumes // フィルター後の巻リスト
-                            }
-                        });
-                        processedSeriesIds.add(seriesId);
-                    } else {
-                        // 1冊のみの場合は個別の本として表示
-                        this.displayItems.push({
-                            type: 'book',
-                            data: book
-                        });
-                    }
-                }
-            } else if (!seriesId) {
-                // シリーズに属さない本
-                this.displayItems.push({
-                    type: 'book',
-                    data: book
-                });
-            }
-            // シリーズに属するが既に処理済みの場合はスキップ
+    buildDisplayItems() {
+        const currentBookshelfId = document.getElementById('bookshelf-selector').value;
+        const customOrder = this.sortOrder === 'custom' ? this.userData.bookOrder[currentBookshelfId] : undefined;
+        return buildBookListItems(this.filteredBooks, {
+            seriesGroups: this.enableSeriesGrouping ? this.seriesGroups : null,
+            customOrder: customOrder ?? null
         });
-
-        return this.displayItems;
     }
 
     /**
@@ -620,10 +530,7 @@ class BookLogApp {
      */
     async setBooksPerPage(value) {
         await this.session.updateSettings({ booksPerPage: value });
-        const { booksPerPage } = this.userData.settings;
-        this.booksPerPage = booksPerPage === ALL_BOOKS_PER_PAGE
-            ? (this.filteredBooks.length || BOOKS_PER_PAGE_FOR_ALL)
-            : booksPerPage;
+        this.booksPerPage = this.userData.settings.booksPerPage;
         this.currentPage = 1;
         this.updateDisplay();
     }
@@ -683,6 +590,7 @@ class BookLogApp {
         // Apply view and cover size classes
         bookshelf.className = `bookshelf view-${this.currentView} size-${this.getCoverSize()}`;
         
+        this.displayItems = this.buildDisplayItems();
         this.renderStandardView(bookshelf);
         
         this.setupPagination();
@@ -691,50 +599,7 @@ class BookLogApp {
 
 
     renderStandardView(container) {
-        // シリーズグループ化が有効な場合はdisplayItemsを使用
-        let itemsToRender;
-
-        if (this.enableSeriesGrouping && this.displayItems.length > 0) {
-            itemsToRender = [...this.displayItems];
-        } else {
-            // Apply custom book order only if sort order is set to 'custom'
-            const currentBookshelfId = document.getElementById('bookshelf-selector').value;
-            let booksToRender = [...this.filteredBooks];
-
-            if (this.sortOrder === 'custom' && this.userData.bookOrder && this.userData.bookOrder[currentBookshelfId]) {
-                const customOrder = this.userData.bookOrder[currentBookshelfId];
-
-                // Sort books according to custom order, with unordered books at the end
-                booksToRender.sort((a, b) => {
-                    const aIndex = customOrder.indexOf(a.bookId);
-                    const bIndex = customOrder.indexOf(b.bookId);
-
-                    if (aIndex === -1 && bIndex === -1) return 0; // Both not in custom order
-                    if (aIndex === -1) return 1; // a not in custom order, put at end
-                    if (bIndex === -1) return -1; // b not in custom order, put at end
-                    return aIndex - bIndex; // Both in custom order, use custom order
-                });
-            }
-
-            itemsToRender = booksToRender.map(book => ({ type: 'book', data: book }));
-        }
-
-        // Handle pagination - 値を一度に取得して固定
-        const booksPerPage = parseInt(this.booksPerPage) || 50;  // 安全な値として取得
-        const currentPage = parseInt(this.currentPage) || 1;
-
-        let itemsToShow;
-        if (booksPerPage >= itemsToRender.length) {
-            // Show all items
-            itemsToShow = itemsToRender;
-        } else {
-            // Show paginated items
-            const startIndex = (currentPage - 1) * booksPerPage;
-            const endIndex = startIndex + booksPerPage;
-            itemsToShow = itemsToRender.slice(startIndex, endIndex);
-        }
-
-        itemsToShow.forEach(item => {
+        getPageItems(this.displayItems, this.currentPage, this.booksPerPage).forEach(item => {
             if (item.type === 'series') {
                 container.appendChild(this.createSeriesElement(item.data, this.currentView));
             } else {
@@ -1496,10 +1361,9 @@ class BookLogApp {
 
     setupPagination() {
         const pagination = document.getElementById('pagination');
-        const totalPages = Math.ceil(this.filteredBooks.length / this.booksPerPage);
-        
-        // Hide pagination if showing all books or only one page
-        if (totalPages <= 1 || this.booksPerPage >= this.filteredBooks.length) {
+        const totalPages = countPages(this.displayItems.length, this.booksPerPage);
+
+        if (totalPages === 1) {
             pagination.replaceChildren();
             return;
         }
