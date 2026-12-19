@@ -329,3 +329,146 @@ test('星評価をリセットすると、星の色も付いていない色に�
     await expect(detail.locator('.star-rating .star.active')).toHaveCount(0);
     await expect(detail.locator('.star-rating .star').first()).toHaveCSS('color', 'rgb(221, 221, 221)');
 });
+
+test('購入日に触らずに保存すると、購入日時を書き換えない', async ({ page }) => {
+    await openLibrary(page);
+    const { acquiredTime } = await readBook(page, BOOK_ID);
+    const detail = await openBookDetailForEdit(page, BOOK_ID);
+
+    await detail.locator('.edit-title').fill('書き換えた本');
+    await detail.locator('.save-book-changes').click();
+
+    await expect(page.locator('#book-modal .book-info-section h2')).toHaveText('書き換えた本');
+    expect((await readBook(page, BOOK_ID)).acquiredTime).toBe(acquiredTime);
+});
+
+test('購入日を空にして保存すると、購入日時を書き換えない', async ({ page }) => {
+    await openLibrary(page);
+    const { acquiredTime } = await readBook(page, BOOK_ID);
+    const detail = await openBookDetailForEdit(page, BOOK_ID);
+
+    await detail.locator('.edit-acquired-time').fill('');
+    await detail.locator('.save-book-changes').click();
+
+    await expect(page.locator('#book-modal .book-edit-section')).toBeHidden();
+    expect((await readBook(page, BOOK_ID)).acquiredTime).toBe(acquiredTime);
+});
+
+/**
+ * これ以降の、ブラウザへの保存を失敗させる。
+ * @param {import('@playwright/test').Page} page
+ */
+async function failStorageWrites(page) {
+    await page.evaluate(() => {
+        Storage.prototype.setItem = () => {
+            throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        };
+    });
+}
+
+test('本の情報を保存できなかったら、保存できなかったことを知らせて、編集を続けさせる', async ({ page }) => {
+    await openLibrary(page);
+    const detail = await openBookDetailForEdit(page, BOOK_ID);
+    await failStorageWrites(page);
+
+    await detail.locator('.edit-title').fill('保存できない本');
+    await detail.locator('.save-book-changes').click();
+
+    await expect.poll(() => dialogMessages.length).toBe(1);
+    expect(dialogMessages[0]).toContain('保存できませんでした');
+    await expect(detail.locator('.book-edit-section')).toBeVisible();
+    expect((await readBook(page, BOOK_ID)).title).toBe('単発の本');
+});
+
+test('本を消せなかったら、保存できなかったことを知らせて、本を残す', async ({ page }) => {
+    await openLibrary(page);
+    const detail = await openBookDetailForEdit(page, BOOK_ID);
+    await failStorageWrites(page);
+
+    await detail.locator('.delete-btn').click();
+
+    await expect.poll(() => dialogMessages.length).toBe(2);
+    expect(dialogMessages[1]).toContain('保存できませんでした');
+    await expect(page.locator(`.book-item[data-book-id="${BOOK_ID}"]`)).toHaveCount(1);
+    expect(await readBook(page, BOOK_ID)).toBeDefined();
+});
+
+test('星評価を保存できなかったら、保存できなかったことを知らせて、星を付けない', async ({ page }) => {
+    await openLibrary(page);
+    const detail = await openBookDetailForEdit(page, BOOK_ID);
+    await failStorageWrites(page);
+
+    await detail.locator('.star-rating .star[data-rating="3"]').click();
+
+    await expect.poll(() => dialogMessages.length).toBe(1);
+    expect(dialogMessages[0]).toContain('保存できませんでした');
+    await expect(detail.locator('.star-rating .star.active')).toHaveCount(0);
+});
+
+test('シリーズ詳細の中のカードから詳細を開くと、シリーズ詳細を閉じて、その巻の詳細を出す', async ({ page }) => {
+    await openLibrary(page);
+    await page.locator('.series-item', { hasText: '星座の本' }).locator('.series-cover-link').click();
+
+    await page.locator('.series-modal-overlay .book-item[data-book-id="B000000012"] .detail-link').click();
+
+    await expect(page.locator('.series-modal-overlay')).toHaveCount(0);
+    await expect(page.locator('#book-modal .book-info-section h2')).toHaveText('星座の本 2');
+});
+
+const TWO_BOOKSHELVES = [
+    { id: 'shelf1', name: '棚 1', books: [BOOK_ID] },
+    { id: 'shelf2', name: '棚 2', books: [BOOK_ID] }
+];
+
+test('詳細から本を本棚から外すと、押した本棚からだけ外して、詳細を閉じる', async ({ page }) => {
+    await openLibrary(page, library => {
+        library.bookshelves = TWO_BOOKSHELVES;
+    });
+    const detail = await openBookDetailForEdit(page, BOOK_ID);
+
+    await detail.locator('.remove-from-bookshelf[data-bookshelf-id="shelf2"]').click();
+
+    await expect(page.locator('#book-modal')).not.toHaveClass(/show/);
+    const bookshelves = await page.evaluate(() => window.bookshelf.userData.bookshelves.map(({ id, books }) => ({ id, books })));
+    expect(bookshelves).toEqual([{ id: 'shelf1', books: [BOOK_ID] }, { id: 'shelf2', books: [] }]);
+});
+
+test('本棚を選ばずに「追加」を押すと、本棚を選ぶように知らせて、詳細を開いたままにする', async ({ page }) => {
+    await openLibrary(page, library => {
+        library.bookshelves = [{ id: 'shelf1', name: '棚 1', books: [] }];
+    });
+    const detail = await openBookDetailForEdit(page, BOOK_ID);
+
+    await detail.locator('.add-to-bookshelf').click();
+
+    await expect.poll(() => dialogMessages).toEqual(['📚 本棚を選択してください']);
+    await expect(detail).toBeVisible();
+    expect(await page.evaluate(() => window.bookshelf.userData.bookshelves[0].books)).toEqual([]);
+});
+
+test('詳細から本を本棚に足すと、足したことを知らせて、本棚の選択を空に戻す', async ({ page }) => {
+    await openLibrary(page, library => {
+        library.bookshelves = [{ id: 'shelf1', name: '棚 1', books: [] }];
+    });
+    const detail = await openBookDetailForEdit(page, BOOK_ID);
+
+    await detail.locator('.bookshelf-select').selectOption('shelf1');
+    await detail.locator('.add-to-bookshelf').click();
+
+    await expect.poll(() => dialogMessages).toEqual(['✅ 「棚 1」に追加しました！']);
+    await expect(detail.locator('.bookshelf-select')).toHaveValue('');
+    expect(await page.evaluate(() => window.bookshelf.userData.bookshelves[0].books)).toEqual([BOOK_ID]);
+});
+
+test('表紙画像のある本の詳細は、表紙の画像を出す', async ({ page }) => {
+    const imageUrl = 'https://images-na.ssl-images-amazon.com/images/I/cover.jpg';
+    await openLibrary(page, library => {
+        library.books[BOOK_ID].productImage = imageUrl;
+    });
+
+    const detail = await openBookDetail(page, BOOK_ID);
+
+    await expect(detail.locator('img.book-detail-cover')).toHaveAttribute('src', imageUrl);
+    await expect(detail.locator('img.book-detail-cover')).toHaveAttribute('alt', '単発の本');
+    await expect(detail.locator('.book-detail-cover-placeholder')).toHaveCount(0);
+});
