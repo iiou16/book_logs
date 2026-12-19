@@ -166,7 +166,11 @@ virtual-bookshelf/
 │   ├── ui/                # 画面の層
 │   │   ├── html.js        # 値をエスケープして HTML を組み立てる。要素に HTML を入れる、ただ 1 つの口
 │   │   ├── memo-html.js   # メモの表示（リンクと改行）
-│   │   └── dialogs.js     # 利用者への通知と確認の窓口
+│   │   ├── dialogs.js     # 利用者への通知と確認の窓口
+│   │   ├── book-list-view.js # 本の一覧（検索、絞り込み、並び順、ページ、表示の設定）
+│   │   ├── book-card.js   # 一覧とシリーズ詳細に並べる、本とシリーズのカード
+│   │   ├── pagination-view.js # 一覧のページ送り
+│   │   └── book-drag-reorder.js # 一覧の本の、ドラッグでの並べ替え
 │   ├── bookshelf.js       # メイン機能
 │   ├── book-manager.js    # 蔵書CRUD管理（Amazon/Google Books対応）
 │   ├── highlights.js      # ハイライト表示
