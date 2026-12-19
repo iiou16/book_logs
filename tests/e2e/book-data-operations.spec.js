@@ -327,7 +327,7 @@ test('操作を反映できなかったら、その理由を知らせる', async
         return dialog.accept();
     });
 
-    await page.evaluate(() => { window.bookshelf.setCoverSize('huge'); });
+    await page.evaluate(() => { window.bookshelf.bookListView.setCoverSize('huge'); });
 
     await expect.poll(() => messages).toHaveLength(1);
     expect(messages[0]).toContain('操作を反映できませんでした');
@@ -335,8 +335,8 @@ test('操作を反映できなかったら、その理由を知らせる', async
 });
 
 test('ページ送りのボタンを押すと、そのページの本を表示する', async ({ page }) => {
-    await page.evaluate(() => window.bookshelf.setSeriesGroupingEnabled(false));
-    await page.evaluate(() => window.bookshelf.setBooksPerPage(4));
+    await page.evaluate(() => window.bookshelf.bookListView.setSeriesGroupingEnabled(false));
+    await page.evaluate(() => window.bookshelf.bookListView.setBooksPerPage(4));
     const firstPageBookIds = await page.locator('#bookshelf .book-item').evaluateAll(
         cards => cards.map(card => card.dataset.bookId)
     );
@@ -393,7 +393,7 @@ test('共有ページを作れなかったら理由を表示し、再試行を�
 
 test('シリーズをまとめているときは、まとめた後の数でページを数え、空のページを作らない', async ({ page }) => {
     // テスト用の蔵書 11 冊は、3 つのシリーズ（7 冊）とそれ以外の 4 冊で、まとめると 7 つになる
-    await page.evaluate(() => window.bookshelf.setBooksPerPage(4));
+    await page.evaluate(() => window.bookshelf.bookListView.setBooksPerPage(4));
 
     await expect(page.locator('#bookshelf .book-item')).toHaveCount(4);
     await expect(page.locator('#pagination button[data-page]', { hasText: /^\d+$/ })).toHaveText(['1', '2']);

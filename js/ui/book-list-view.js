@@ -1,0 +1,251 @@
+/**
+ * 本の一覧の画面。検索、絞り込み、並び順、ページ、表示の設定を持ち、一覧を描く。
+ */
+import { buildBookListItems, countPages, filterBooks, getPageItems, sortBooks } from '../domain/book-list.js';
+import { moveBookInOrder } from '../domain/user-data.js';
+import { createBookCardElement, createSeriesCardElement } from './book-card.js';
+import { BookDragReorder } from './book-drag-reorder.js';
+import { renderPagination } from './pagination-view.js';
+
+/** 絞り込みに使える星評価。0 は未評価。画面には、それぞれに star-0 〜 star-5 のチェック欄がある */
+const STAR_RATINGS = [0, 1, 2, 3, 4, 5];
+/** 本棚を選んでいないこと（全ての本）を表す、本棚の選択欄の値 */
+const ALL_BOOKS_BOOKSHELF_ID = 'all';
+const COVER_SIZE_CLASSES = ['size-small', 'size-medium', 'size-large'];
+const TEXT_SORT_DIRECTION_LABELS = { asc: '↑ 昇順（A→Z）', desc: '↓ 降順（Z→A）' };
+/** 並び順ごとの、昇順・降順のボタンに出す文字 */
+const SORT_DIRECTION_LABELS = {
+    acquiredTime: { asc: '↑ 古い順', desc: '↓ 新しい順' },
+    title: TEXT_SORT_DIRECTION_LABELS,
+    authors: TEXT_SORT_DIRECTION_LABELS
+};
+
+/**
+ * 一覧が、ほかの部品から受け取るもの。
+ * @typedef {Object} BookListViewDependencies
+ * @property {import('../usecases/library-session.js').LibrarySession} session - メモ、本棚、並び順、設定を読み、設定と並び順を変える
+ * @property {function(): {books: readonly Object[], seriesGroups: readonly Object[]}} getLibraryView - 今の蔵書の本と、
+ *     そこから判定したシリーズを返す
+ * @property {function(Object): import('./book-card.js').BookCardContent} describeBookCard - 本のカードに出すものを返す
+ * @property {function(Object): string|null} findCoverImageUrlOrNull - 本の表紙画像の URL を返す。画像のない本は null
+ * @property {function(Object): void} onShowBookDetail - 本の「詳細」を押したときに、その本を渡して呼ぶ処理
+ * @property {function(string): void} onShowSeriesDetail - シリーズの表紙を押したときに、シリーズの ID を渡して呼ぶ処理
+ */
+
+class BookListView {
+    /**
+     * @param {BookListViewDependencies} dependencies
+     */
+    constructor(dependencies) {
+        Object.assign(this, dependencies);
+        this.filteredBooks = [];
+        this.displayItems = [];
+        this.searchQuery = '';
+        this.currentBookshelfId = ALL_BOOKS_BOOKSHELF_ID;
+        this.currentPage = 1;
+        this.dragReorder = new BookDragReorder((draggedBookId, targetBookId) => {
+            this.reorderBooks(draggedBookId, targetBookId);
+        });
+        this.applySettings();
+    }
+
+    get settings() {
+        return this.session.userData.settings;
+    }
+
+    /** 保存されている表示の設定を、一覧の状態と操作部品に写す。 */
+    applySettings() {
+        const { settings } = this;
+        this.currentView = settings.defaultView;
+        this.sortOrder = settings.sortOrder;
+        this.sortDirection = settings.sortDirection;
+        document.getElementById('cover-size').value = settings.coverSize;
+        document.getElementById('books-per-page').value = settings.booksPerPage;
+        document.getElementById('series-grouping').checked = settings.enableSeriesGrouping;
+        document.getElementById('sort-order').value = this.sortOrder;
+        this.updateSortDirectionButton();
+    }
+
+    /**
+     * 一覧の操作部品に、操作したときの処理を登録する。
+     * 前提: 起動時に 1 回だけ呼ぶこと。呼ぶたびに処理が足される。
+     */
+    bindControls() {
+        document.getElementById('view-covers').addEventListener('click', () => this.setView('covers'));
+        document.getElementById('view-list').addEventListener('click', () => this.setView('list'));
+        document.getElementById('search-input').addEventListener('input', event => this.search(event.target.value));
+        STAR_RATINGS.forEach(rating => {
+            document.getElementById(`star-${rating}`).addEventListener('change', () => this.applyFilters());
+        });
+        document.getElementById('series-grouping').addEventListener('change', event => {
+            this.setSeriesGroupingEnabled(event.target.checked);
+        });
+        document.getElementById('sort-order').addEventListener('change', event => this.setSortOrder(event.target.value));
+        document.getElementById('sort-direction').addEventListener('click', () => this.toggleSortDirection());
+        document.getElementById('books-per-page').addEventListener('change', event => {
+            this.setBooksPerPage(event.target.value);
+        });
+        document.getElementById('cover-size').addEventListener('change', event => this.setCoverSize(event.target.value));
+    }
+
+    /**
+     * 表示する本棚を変えて、一覧を選び直す。
+     * @param {string} bookshelfId - 本棚の ID。全ての本を出すなら 'all'
+     */
+    showBookshelf(bookshelfId) {
+        this.currentBookshelfId = bookshelfId;
+        this.applyFilters();
+    }
+
+    setView(view) {
+        this.currentView = view;
+        document.querySelectorAll('.view-toggle .btn').forEach(button => button.classList.remove('active'));
+        document.getElementById(`view-${view}`).classList.add('active');
+        this.render();
+    }
+
+    search(query) {
+        this.searchQuery = query;
+        this.applyFilters();
+    }
+
+    /** 今の絞り込みの条件で、一覧に出す本を選び直し、1 ページ目から表示する。 */
+    applyFilters() {
+        const { userData } = this.session;
+        const bookshelf = this.currentBookshelfId === ALL_BOOKS_BOOKSHELF_ID
+            ? undefined
+            : userData.bookshelves.find(candidate => candidate.id === this.currentBookshelfId);
+        this.filteredBooks = filterBooks(this.getLibraryView().books, {
+            bookshelfBookIds: bookshelf ? bookshelf.books : null,
+            ratings: STAR_RATINGS.filter(rating => document.getElementById(`star-${rating}`).checked),
+            searchQuery: this.searchQuery,
+            notes: userData.notes
+        });
+        this.applySorting();
+    }
+
+    /** 一覧に出す本を今の並び順に並べ、1 ページ目から表示する。 */
+    applySorting() {
+        this.filteredBooks = sortBooks(this.filteredBooks, {
+            sortOrder: this.sortOrder, sortDirection: this.sortDirection
+        });
+        this.currentPage = 1;
+        this.render();
+    }
+
+    setSortOrder(sortOrder) {
+        this.sortOrder = sortOrder;
+        this.updateSortDirectionButton();
+        this.applySorting();
+    }
+
+    toggleSortDirection() {
+        this.sortDirection = this.sortDirection === 'asc' ? 'desc' : 'asc';
+        this.updateSortDirectionButton();
+        this.applySorting();
+    }
+
+    updateSortDirectionButton() {
+        const button = document.getElementById('sort-direction');
+        const isCustomOrder = this.sortOrder === 'custom';
+        button.disabled = isCustomOrder;
+        button.style.opacity = isCustomOrder ? '0.5' : '1';
+        button.textContent = isCustomOrder
+            ? '📝 カスタム順'
+            : SORT_DIRECTION_LABELS[this.sortOrder][this.sortDirection];
+    }
+
+    async setSeriesGroupingEnabled(enabled) {
+        await this.session.updateSettings({ enableSeriesGrouping: enabled });
+        this.applyFilters();
+    }
+
+    /**
+     * 1 ページに出す本の数を変えて、保存する。
+     * @param {string} value - 画面の選択肢の値。冊数を表す数字か 'all'
+     */
+    async setBooksPerPage(value) {
+        await this.session.updateSettings({ booksPerPage: value });
+        this.currentPage = 1;
+        this.render();
+    }
+
+    async setCoverSize(size) {
+        await this.session.updateSettings({ coverSize: size });
+        const bookshelf = document.getElementById('bookshelf');
+        bookshelf.classList.remove(...COVER_SIZE_CLASSES);
+        bookshelf.classList.add(`size-${size}`);
+    }
+
+    /**
+     * 絞り込みと並び替えを終えた本から、一覧に出すもの（本かシリーズ）を作る。
+     * @returns {import('../domain/book-list.js').BookListItem[]}
+     */
+    buildDisplayItems() {
+        // 並べた順は、絞り込みに使う本棚ではなく、本棚の選択欄に出ている本棚のものを使う
+        const selectedBookshelfId = document.getElementById('bookshelf-selector').value;
+        const customOrder = this.sortOrder === 'custom' ? this.session.userData.bookOrder[selectedBookshelfId] : undefined;
+        return buildBookListItems(this.filteredBooks, {
+            seriesGroups: this.settings.enableSeriesGrouping ? this.getLibraryView().seriesGroups : null,
+            customOrder: customOrder ?? null
+        });
+    }
+
+    /** 今の状態で、一覧とページ送りを描き直す。本の選び直しと並び替えはしない。 */
+    render() {
+        const bookshelf = document.getElementById('bookshelf');
+        bookshelf.className = `bookshelf view-${this.currentView} size-${this.settings.coverSize}`;
+        this.displayItems = this.buildDisplayItems();
+        const { booksPerPage } = this.settings;
+        bookshelf.replaceChildren(
+            ...getPageItems(this.displayItems, this.currentPage, booksPerPage).map(item => this.createItemElement(item))
+        );
+        renderPagination(
+            document.getElementById('pagination'),
+            { currentPage: this.currentPage, totalPages: countPages(this.displayItems.length, booksPerPage) },
+            page => this.goToPage(page)
+        );
+    }
+
+    createItemElement(item) {
+        if (item.type === 'series') {
+            const series = item.data;
+            return createSeriesCardElement(
+                { series, coverImageUrl: this.findCoverImageUrlOrNull(series.representativeBook) },
+                this.currentView,
+                () => this.onShowSeriesDetail(series.seriesId)
+            );
+        }
+        const book = item.data;
+        const bookElement = createBookCardElement(
+            this.describeBookCard(book), this.currentView, () => this.onShowBookDetail(book)
+        );
+        this.dragReorder.attach(bookElement);
+        return bookElement;
+    }
+
+    goToPage(page) {
+        this.currentPage = page;
+        this.render();
+        document.getElementById('bookshelf').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    /**
+     * 本を、別の本の位置へ動かして、その並び順を保存する。並び順は、利用者が並べた順（カスタム順）に切り替える。
+     * @param {string} draggedBookId - 動かす本の ID
+     * @param {string} targetBookId - 動かす先にある本の ID
+     */
+    async reorderBooks(draggedBookId, targetBookId) {
+        const selectedBookshelfId = document.getElementById('bookshelf-selector').value;
+        const savedOrder = this.session.userData.bookOrder[selectedBookshelfId] ?? [];
+        // まだ並べ替えたことのない本棚は、今の表示の順から始める
+        const currentOrder = savedOrder.length === 0 ? this.filteredBooks.map(book => book.bookId) : savedOrder;
+        await this.session.setBookOrder(selectedBookshelfId, moveBookInOrder(currentOrder, draggedBookId, targetBookId));
+
+        this.sortOrder = 'custom';
+        document.getElementById('sort-order').value = 'custom';
+        this.render();
+    }
+}
+
+export { BookListView };
