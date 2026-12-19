@@ -305,3 +305,60 @@ test.describe('本棚の一覧', () => {
         await expect(page.locator('#toggle-bookshelf-display')).toHaveText('🖼️ 画像表示切替');
     });
 });
+
+test.describe('本棚が変わったときの、ほかの画面への反映', () => {
+    test('本棚を作ると、読み込み直さなくても、本棚の一覧に出る', async ({ page }) => {
+        await openWith(page, {});
+        await page.locator('#manage-bookshelves').click();
+        await page.locator('#add-bookshelf').click();
+
+        await page.locator('#bookshelf-name').fill('積読');
+        await page.locator('#save-bookshelf-form').click();
+
+        await expect(page.locator('#bookshelves-grid .bookshelf-preview h3')).toHaveText(/積読/);
+    });
+
+    test('表示している本棚の名前を変えても、選択欄はその本棚を選んだままにする', async ({ page }) => {
+        await openWith(page, { bookshelves: [PUBLIC_SHELF, PRIVATE_SHELF] });
+        await page.locator('#bookshelf-selector').selectOption(PRIVATE_SHELF.id);
+        await page.locator('#manage-bookshelves').click();
+        await page.locator(`.edit-bookshelf[data-id="${PRIVATE_SHELF.id}"]`).click();
+
+        await page.locator('#bookshelf-name').fill('別の名前');
+        await page.locator('#save-bookshelf-form').click();
+
+        await expect(page.locator('#bookshelf-selector option:checked')).toHaveText('📚 別の名前');
+        await expect(page.locator('#bookshelf .book-item')).toHaveCount(1);
+    });
+
+    test('本を本棚に足すと、読み込み直さなくても、本棚の一覧の冊数が変わる', async ({ page }) => {
+        await openWith(page, { bookshelves: [PRIVATE_SHELF] });
+        await page.locator('#bookshelf .book-item[data-book-id="B000000007"] .detail-link').click();
+        await page.locator('#book-modal .edit-mode-btn').click();
+
+        await page.locator('#bookshelf-select-B000000007').selectOption(PRIVATE_SHELF.id);
+        await page.locator('#book-modal .add-to-bookshelf').click();
+
+        await expect(page.locator('#bookshelves-grid .book-count')).toHaveText('2冊');
+    });
+
+    test('蔵書をクリアすると、本棚の一覧を隠し、選択欄から本棚を消す', async ({ page }) => {
+        await openWith(page, { bookshelves: [PUBLIC_SHELF] });
+        await page.locator('#bookshelf-selector').selectOption(PUBLIC_SHELF.id);
+
+        await page.locator('#clear-library').click();
+
+        await expect(page.locator('#bookshelves-overview')).toBeHidden();
+        await expect(page.locator('#bookshelf-selector option')).toHaveText(['📚 全ての本']);
+        await expect(page.locator('#bookshelf-selector')).toHaveValue('all');
+    });
+
+    test('表紙を出さない設定で起動すると、切り替えのボタンの文面も、その設定に合っている', async ({ page }) => {
+        await page.route('**/data/config.json', route => route.fulfill({ json: { showImagesInOverview: false } }));
+
+        await openWith(page, { bookshelves: [PUBLIC_SHELF] });
+
+        await expect(page.locator('#bookshelves-grid .bookshelf-preview')).toHaveClass(/text-only/);
+        await expect(page.locator('#toggle-bookshelf-display')).toHaveText('📝 テキストのみ');
+    });
+});
