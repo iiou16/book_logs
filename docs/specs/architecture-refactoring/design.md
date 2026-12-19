@@ -105,7 +105,7 @@ js/
 | `usecases/transfer-library.js` | ユースケース | 蔵書とユーザーデータをまるごと出し入れする操作（エクスポート、蔵書ファイルの適用、蔵書のクリア） | R-データ-5 |
 | `adapters/storage-keys.js` | アダプター | 今の `storage-keys.js`（localStorage のキーと、旧いキーからの引き継ぎ） | R-保持-2 |
 | `adapters/local-storage-repository.js` | アダプター | `LibraryRepository` の実装。今の 2 つのキーの形のまま読み書きする | R-データ-4、R-保持-2 |
-| `adapters/data-file-source.js` | アダプター | `data/library.json` `data/config.json` とハイライトの読み込み。「ない」と「読めない」を区別する | R-失敗-2 |
+| `adapters/data-file-source.js` | アダプター | `data/library.json` `data/config.json` とハイライト、共有ページのテンプレートの読み込み。「ない」と「読めない」を区別する | R-失敗-2 |
 | `adapters/errors.js` | アダプター | 保存先やファイルとのやり取りの失敗を表す例外（`CorruptStoredDataError` `StoredDataWriteError` `DataFileReadError` `KindleFileFormatError` `GoogleBooksRequestError`） | R-失敗-3 |
 | `adapters/google-books-client.js` | アダプター | Google Books の問い合わせ。通信の失敗を固有の例外に変える | R-失敗-3 |
 | `adapters/kindle-file-parser.js` | アダプター | Kindle のファイルを `BookRecord` の配列に変える | R-保持-1 |
