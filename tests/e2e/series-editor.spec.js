@@ -231,3 +231,32 @@ test('キャンセルボタンで閉じると、チェックや巻数を保存�
     await expect(page.locator('.series-editor-overlay')).toHaveCount(0);
     expect(await describeSeries(page)).not.toContainEqual(expect.stringContaining('天体物語'));
 });
+
+test('シリーズから本を外して保存すると、すぐに一覧にその本のカードが単独で出る', async ({ page }) => {
+    const removedBookCard = page.locator('#bookshelf .book-item:not(.series-item)[data-book-id="B000000012"]');
+    await openSeriesEditorFromDetail(page, '星座の本');
+    await expect(removedBookCard).toHaveCount(0);
+
+    await editorRow(page, '星座の本 2').locator('.series-editor-check').uncheck();
+    await saveSeriesEditor(page);
+
+    await expect(removedBookCard).toHaveCount(1);
+});
+
+const WAYS_TO_CLOSE_EDITOR = [
+    { name: '閉じるボタン', close: page => page.locator('.series-editor-close').click() },
+    { name: '画面の外側', close: page => page.locator('.series-editor-overlay').click({ position: { x: 5, y: 5 } }) },
+    { name: 'ESC キー', close: page => page.keyboard.press('Escape') }
+];
+
+for (const { name, close } of WAYS_TO_CLOSE_EDITOR) {
+    test(`${name}で「シリーズにまとめる」画面を閉じると、保存しない`, async ({ page }) => {
+        await openSeriesEditorFromDetail(page, '星座の本');
+        await editorRow(page, '星座の本 2').locator('.series-editor-check').uncheck();
+
+        await close(page);
+
+        await expect(page.locator('.series-editor-overlay')).toHaveCount(0);
+        expect(await readCurrentSeriesOverrides(page)).not.toHaveProperty('B000000012');
+    });
+}
