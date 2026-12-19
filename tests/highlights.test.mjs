@@ -21,6 +21,12 @@ describe('parseHighlights', () => {
         assert.equal(highlight.text, '1 行目の本文です。\n2 行目の本文です。');
     });
 
+    for (const separator of [' —location: [120]', ' —  location: [120]', '—location:[120]']) {
+        test(`位置の前後の空白が「${separator}」のように標準と違っても、ハイライトとして読む`, () => {
+            assert.deepEqual(parseHighlights(`## Highlights\n${FIRST_TEXT}${separator}\n`), [{ text: FIRST_TEXT, location: '120' }]);
+        });
+    }
+
     test('「## Highlights」の見出しがなければ、空を返す', () => {
         assert.deepEqual(parseHighlights(`# 本\n\n${FIRST_TEXT} — location: [120]\n`), []);
     });
