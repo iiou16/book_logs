@@ -1,5 +1,5 @@
 // 蔵書（本の一覧と、その集計）の形と、蔵書を変える操作。どの操作も元の蔵書を書き換えず、新しい蔵書を返す
-import { BookNotFoundError, DuplicateBookError } from './errors.js';
+import { BookNotFoundError, DuplicateBookError, InvalidBookRecordError } from './errors.js';
 
 /**
  * @typedef {Object} LibraryMetadata
@@ -76,11 +76,15 @@ function addBooks(library, books, importedAt) {
  * @param {Object} updates - 書き換える項目と値。値が undefined の項目は、本から消す。bookId を入れると本の ID を変える
  * @returns {Library}
  * @throws {BookNotFoundError} bookId の本が蔵書にないとき
+ * @throws {InvalidBookRecordError} updates の bookId が、空でない文字列でないとき。本の ID は消せない
  * @throws {DuplicateBookError} 変えた後の ID が、ほかの本と重なるとき
  */
 function updateBook(library, bookId, updates) {
     assertHasBook(library, bookId);
-    const newBookId = updates.bookId ?? bookId;
+    const newBookId = Object.hasOwn(updates, 'bookId') ? updates.bookId : bookId;
+    if (typeof newBookId !== 'string' || newBookId === '') {
+        throw new InvalidBookRecordError(`本の ID（bookId）を ${JSON.stringify(newBookId)} にはできません: ${bookId}`);
+    }
     if (newBookId !== bookId && library.books.some(book => book.bookId === newBookId)) {
         throw new DuplicateBookError(`この商品コードは既に使用されています: ${newBookId}`);
     }

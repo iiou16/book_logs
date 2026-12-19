@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
     addBooks, createEmptyLibrary, createLibrary, createLibraryFromFile, removeBook, updateBook
 } from '../js/domain/library.js';
-import { BookNotFoundError, DuplicateBookError } from '../js/domain/errors.js';
+import { BookNotFoundError, DuplicateBookError, InvalidBookRecordError } from '../js/domain/errors.js';
 import { parseLibraryFile } from '../js/domain/library-file.js';
 
 const KINDLE_BOOK = Object.freeze({ bookId: 'B000000001', title: '取り込んだ本', source: 'kindle_import' });
@@ -106,6 +106,12 @@ describe('updateBook', () => {
 
         assert.deepEqual([library.metadata.manuallyAdded, library.metadata.importedFromKindle], [2, 0]);
     });
+
+    for (const invalidBookId of [undefined, null, '', 123]) {
+        test(`bookId を ${JSON.stringify(invalidBookId)} にしようとすると InvalidBookRecordError を投げる`, () => {
+            assert.throws(() => updateBook(createFrozenLibrary(), 'B000000001', { bookId: invalidBookId }), InvalidBookRecordError);
+        });
+    }
 
     test('蔵書にない本を書き換えようとすると BookNotFoundError を投げる', () => {
         assert.throws(() => updateBook(createFrozenLibrary(), 'NONE', { title: 'x' }), error =>

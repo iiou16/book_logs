@@ -279,12 +279,13 @@ class LibrarySession {
      * 本の項目を書き換える。本の ID を変えたときは、メモ・本棚・並び順・シリーズ設定も新しい ID に付け替える。
      * @param {string} bookId - 書き換える本の、今の ID
      * @param {Object} updates - 書き換える項目と値。値が undefined の項目は本から消す。bookId を入れると本の ID を変える
-     * @returns {Promise<void>} 本がなければ BookNotFoundError、変えた後の ID が重なれば DuplicateBookError で拒否する
+     * @returns {Promise<void>} 本がなければ BookNotFoundError、変えた後の ID が空でない文字列でなければ InvalidBookRecordError、
+     *     ほかの本と重なれば DuplicateBookError で拒否する
      */
     updateBook(bookId, updates) {
         return this.applyChange(snapshot => {
             const library = updateBook(snapshot.library, bookId, updates);
-            const newBookId = updates.bookId ?? bookId;
+            const newBookId = Object.hasOwn(updates, 'bookId') ? updates.bookId : bookId;
             const userData = newBookId === bookId
                 ? snapshot.userData
                 : userDataOperations.renameBookReferences(snapshot.userData, bookId, newBookId);
