@@ -86,3 +86,18 @@ test('本棚を選ぶと、その本棚の本を、その本棚で並べた順�
     await page.locator('#bookshelf-selector').selectOption('all');
     expect((await readListedBookIds(page))[0]).toBe('B000000013');
 });
+
+test('「全て表示」を選んだ後に本棚から全ての本へ切り替えても、すべてを 1 ページに出す', async ({ page }) => {
+    const library = JSON.parse(fs.readFileSync(FIXTURE_LIBRARY_PATH, 'utf8'));
+    library.bookshelves = [{ id: 'shelf1', name: '棚', books: ['B000000006', 'B000000007'] }];
+    await serveLibraryJson(page, library);
+    await openUngroupedList(page);
+    await page.locator('#bookshelf-selector').selectOption('shelf1');
+    await expect(page.locator('#bookshelf .book-item')).toHaveCount(2);
+
+    await page.locator('#books-per-page').selectOption('all');
+    await page.locator('#bookshelf-selector').selectOption('all');
+
+    await expect(page.locator('#bookshelf .book-item')).toHaveCount(FIXTURE_BOOK_COUNT);
+    await expect(page.locator('#pagination button')).toHaveCount(0);
+});

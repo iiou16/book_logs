@@ -284,6 +284,7 @@ test('蔵書をクリアすると、本・本棚・メモは消え、表示の�
     await page.locator('#clear-library').click();
     await waitForBookshelf(page, 0);
 
+    await expect(page.locator('#bookshelf .book-item')).toHaveCount(0);
     expect(await readStoredBookIds(page)).toEqual([]);
     const userData = await readStoredUserData(page);
     expect({ bookshelves: userData.bookshelves, notes: userData.notes, bookOrder: userData.bookOrder }).toEqual({
