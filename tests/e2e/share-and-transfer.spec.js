@@ -161,6 +161,54 @@ test.describe('共有ページを作る', () => {
         await expect(info).toContainText(`ファイル名: ${PUBLIC_SHELF.id}.html`);
     });
 
+    test('本棚を作った日を載せる', async ({ page, context }) => {
+        await reloadWithStoredUserData(page, { bookshelves: [PUBLIC_SHELF] });
+
+        const sharedTab = await openSharedPage(context, await generateSharedPage(page));
+
+        await expect(sharedTab.locator('.bookshelf-stat').nth(1)).toHaveText('📅 2026年1月15日');
+    });
+
+    test('テンプレートを読めなかったら、共有ページを書き出さずに理由を出し、再試行して作り直せる', async ({ page }) => {
+        await reloadWithStoredUserData(page, { bookshelves: [PUBLIC_SHELF] });
+        let isTemplateAvailable = false;
+        await page.route('**/templates/bookshelf-template.html', route =>
+            (isTemplateAvailable ? route.fallback() : route.fulfill({ status: 500 })));
+        let downloadCount = 0;
+        page.on('download', () => {
+            downloadCount += 1;
+        });
+        await page.locator('#manage-bookshelves').click();
+        await page.locator('#bookshelves-list .share-bookshelf').click();
+        await expect(page.locator('#share-results .error-message'))
+            .toContainText('templates/bookshelf-template.html を取得できませんでした（HTTP 500）');
+        expect(downloadCount).toBe(0);
+        isTemplateAvailable = true;
+
+        await page.locator('#share-results .retry-static-share').click();
+        await page.locator('#generate-static-page').click();
+
+        await expect(page.locator('#share-results .success-message')).toBeVisible();
+        expect(downloadCount).toBe(1);
+    });
+
+    test('共有ページの情報を保存できなかったら、保存できなかったことを知らせて、作り直せる画面に戻す', async ({ page }) => {
+        await reloadWithStoredUserData(page, { bookshelves: [PUBLIC_SHELF] });
+        await page.locator('#manage-bookshelves').click();
+        await page.evaluate(() => {
+            Storage.prototype.setItem = () => {
+                throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+            };
+        });
+
+        await page.locator('#bookshelves-list .share-bookshelf').click();
+
+        await expect.poll(() => dialogMessages).toHaveLength(1);
+        expect(dialogMessages[0]).toContain('保存できませんでした');
+        await expect(page.locator('#generate-static-page')).toBeEnabled();
+        await expect(page.locator('#share-results')).toBeHidden();
+    });
+
     test('作った後の画面を × で閉じられる', async ({ page }) => {
         await reloadWithStoredUserData(page, { bookshelves: [PUBLIC_SHELF] });
         await generateSharedPage(page);
@@ -191,6 +239,15 @@ test.describe('共有ページを開く', () => {
 
         const [openedUrl] = await readOpenedUrls(page);
         expect(new URL(openedUrl).pathname).toBe(`/static/${PUBLIC_SHELF.id}.html`);
+    });
+
+    test('公開しない本棚を表示しているときは、「静的ページ」のボタンを出さない', async ({ page }) => {
+        await page.locator('#bookshelf-selector').selectOption(PUBLIC_SHELF.id);
+        await expect(page.locator('#view-static-page')).toBeVisible();
+
+        await page.locator('#bookshelf-selector').selectOption(PRIVATE_SHELF.id);
+
+        await expect(page.locator('#view-static-page')).toBeHidden();
     });
 
     test('公開しない本棚の一覧には、「静的ページ」のボタンを出さない', async ({ page }) => {
@@ -270,6 +327,20 @@ test.describe('サーバーデータの適用と、蔵書のクリア', () => {
 
         await expect.poll(() => dialogMessages).toHaveLength(1);
         expect(dialogMessages[0]).toContain('全データを完全にクリアしますか？');
+        expect(await page.evaluate(() => window.bookshelf.session.books.length)).toBe(FIXTURE_BOOK_COUNT);
+    });
+
+    test('蔵書をクリアできなかったら、保存できなかったことを知らせて、クリアしたとは出さない', async ({ page }) => {
+        await page.evaluate(() => {
+            Storage.prototype.setItem = () => {
+                throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+            };
+        });
+
+        await page.locator('#clear-library').click();
+
+        await expect.poll(() => dialogMessages).toHaveLength(2);
+        expect(dialogMessages[1]).toContain('保存できませんでした');
         expect(await page.evaluate(() => window.bookshelf.session.books.length)).toBe(FIXTURE_BOOK_COUNT);
     });
 

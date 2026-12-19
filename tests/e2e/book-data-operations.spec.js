@@ -378,14 +378,12 @@ test('共有ページを作れなかったら理由を表示し、再試行を�
     await page.locator('#bookshelf-name').fill('公開棚');
     await page.locator('#bookshelf-is-public').check();
     await page.locator('#save-bookshelf-form').click();
-    await page.evaluate(() => {
-        window.bookshelf.staticGenerator.generateStaticBookshelf =
-            async () => ({ success: false, error: '<b>テンプレートを読めません</b>' });
-    });
+    await page.route('**/templates/bookshelf-template.html', route => route.fulfill({ body: '<b>{{UNKNOWN_NAME}}</b>' }));
 
     await page.locator('#bookshelves-list .share-bookshelf').click();
 
-    await expect(page.locator('#share-results .error-message')).toContainText('エラー: <b>テンプレートを読めません</b>');
+    await expect(page.locator('#share-results .error-message'))
+        .toContainText('エラー: 共有ページのテンプレートに、知らない置き換え箇所があります: {{UNKNOWN_NAME}}');
     await page.locator('#share-results .retry-static-share').click();
     await expect(page.locator('#share-generation-form')).toBeVisible();
     await expect(page.locator('#share-results')).toBeHidden();
