@@ -12,9 +12,20 @@ const SAFE_URL_PROTOCOLS = ['https:', 'http:'];
 const safeHtmlTexts = new WeakMap();
 
 /**
+ * HTML として扱えない値を、html に埋め込もうとした、または setHtml に渡したことを表す。
+ * 描画の途中で投げられるので、最外層がこの型を見分けて、画面を表示できなかったことを利用者に知らせる。
+ */
+class InvalidHtmlValueError extends TypeError {
+    constructor(message) {
+        super(message);
+        this.name = 'InvalidHtmlValueError';
+    }
+}
+
+/**
  * html が組み立てた、エスケープ済みの HTML。
  * 文字列に変換すると HTML を返す。HTML のファイルを書き出すときに使う。
- * html を通さずに new で作ったものは、HTML として扱われない（html と setHtml が TypeError を投げる）。
+ * html を通さずに new で作ったものは、HTML として扱われない（html と setHtml が InvalidHtmlValueError を投げる）。
  */
 class SafeHtml {
     toString() {
@@ -48,7 +59,7 @@ function renderValue(value) {
     if (value === null || value === undefined) {
         return '';
     }
-    throw new TypeError(`HTML に埋め込めない値です（${typeof value}）: ${String(value)}`);
+    throw new InvalidHtmlValueError(`HTML に埋め込めない値です（${typeof value}）: ${String(value)}`);
 }
 
 /**
@@ -63,7 +74,7 @@ function renderValue(value) {
  *     文字列はエスケープし、数値は文字にする。html の結果はそのまま入れ、配列は要素を順につなげる。
  *     null と undefined は、値のない任意の項目として何も出さない
  * @returns {SafeHtml}
- * @throws {TypeError} 上のどれでもない値（真偽値、オブジェクトなど）を埋め込もうとしたとき
+ * @throws {InvalidHtmlValueError} 上のどれでもない値（真偽値、オブジェクトなど）を埋め込もうとしたとき
  * @example
  * html`<ul>${books.map(book => html`<li title="${book.authors}">${book.title}</li>`)}</ul>`
  */
@@ -78,11 +89,11 @@ function html(strings, ...values) {
  * 要素の中身を、html で組み立てた HTML に置き換える。
  * @param {Element} element - 中身を置き換える要素
  * @param {SafeHtml} safeHtml - html の結果
- * @throws {TypeError} safeHtml が html の結果でないとき
+ * @throws {InvalidHtmlValueError} safeHtml が html の結果でないとき
  */
 function setHtml(element, safeHtml) {
     if (!safeHtmlTexts.has(safeHtml)) {
-        throw new TypeError('setHtml には、html で組み立てた HTML を渡してください');
+        throw new InvalidHtmlValueError('setHtml には、html で組み立てた HTML を渡してください');
     }
     element.innerHTML = safeHtmlTexts.get(safeHtml);
 }
@@ -102,4 +113,4 @@ function safeUrlOrNull(value) {
     return SAFE_URL_PROTOCOLS.includes(url.protocol) ? url.href : null;
 }
 
-export { SafeHtml, html, safeUrlOrNull, setHtml };
+export { InvalidHtmlValueError, SafeHtml, html, safeUrlOrNull, setHtml };

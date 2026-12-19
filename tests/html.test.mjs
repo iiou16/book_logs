@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { html, safeUrlOrNull, setHtml } from '../js/ui/html.js';
+import { InvalidHtmlValueError, html, safeUrlOrNull, setHtml } from '../js/ui/html.js';
 import { renderMemo, renderMemoWithoutLineBreaks } from '../js/ui/memo-html.js';
 
 describe('html', () => {
@@ -35,8 +35,8 @@ describe('html', () => {
     });
 
     for (const value of [true, false, { toString: () => '<b>' }, () => '<b>']) {
-        test(`${typeof value} の値を埋め込もうとすると TypeError を投げる`, () => {
-            assert.throws(() => html`<p>${value}</p>`, TypeError);
+        test(`${typeof value} の値を埋め込もうとすると InvalidHtmlValueError を投げる`, () => {
+            assert.throws(() => html`<p>${value}</p>`, InvalidHtmlValueError);
         });
     }
 
@@ -57,10 +57,10 @@ describe('setHtml', () => {
     });
 
     for (const value of ['<p>文字列</p>', { toString: () => '<p>' }, null, undefined]) {
-        test(`html の結果でない値（${JSON.stringify(value) ?? 'undefined'}）を渡すと TypeError を投げ、要素を変えない`, () => {
+        test(`html の結果でない値（${JSON.stringify(value) ?? 'undefined'}）を渡すと InvalidHtmlValueError を投げ、要素を変えない`, () => {
             const element = { innerHTML: '元の中身' };
 
-            assert.throws(() => setHtml(element, value), TypeError);
+            assert.throws(() => setHtml(element, value), InvalidHtmlValueError);
 
             assert.equal(element.innerHTML, '元の中身');
         });

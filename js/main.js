@@ -6,6 +6,7 @@ import {
 import { InvalidSeriesOverrideError } from './domain/series.js';
 import { SnapshotListenerError } from './usecases/library-session.js';
 import { showMessage } from './ui/dialogs.js';
+import { InvalidHtmlValueError } from './ui/html.js';
 import { STORAGE_KEYS } from './adapters/storage-keys.js';
 import { BookLogApp, LazyLoader } from './bookshelf.js';
 
@@ -28,6 +29,8 @@ function notifyIfOperationFailed(error) {
         showMessage(`❌ ${error.message}\n\n今の変更は保存されていません。ページを再読み込みすると、最後に保存できた状態に戻ります。`);
     } else if (error instanceof SnapshotListenerError) {
         showMessage(`❌ ${error.message}`);
+    } else if (error instanceof InvalidHtmlValueError) {
+        showMessage(`❌ 画面を表示できませんでした: ${error.message}\n\n蔵書のデータに、文字や数でない値が入っている可能性があります。`);
     } else if (REJECTED_OPERATION_ERRORS.some(errorClass => error instanceof errorClass)) {
         showMessage(`❌ 操作を反映できませんでした: ${error.message}\n\nページを再読み込みすると、保存されている状態に戻ります。`);
     }

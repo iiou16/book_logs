@@ -25,17 +25,21 @@ const BOOK_FIELDS = Object.freeze([
     'addedDate'
 ]);
 
+/** 画面に文字として出す項目。文字列でない値が入っていると、検索や表示の途中で止まる */
+const TEXT_FIELDS = Object.freeze(['title', 'authors']);
+
 /**
  * 保存済みのデータや取り込んだデータから、本 1 冊のデータを作る。
  *
  * BOOK_FIELDS にない項目は写さない。古い形式の項目名（asin、updatedAsin）は、今の項目名に読み替える。
- * 項目の値が正しいかどうかは確かめず、元のデータにない項目は undefined のままにする。
+ * 元のデータにない項目は undefined のままにする。項目の値は、画面に文字として出すタイトルと著者だけを確かめる。
  *
  * @param {Object} source - 本のデータ。bookId（古い形式では asin）のほか、BOOK_FIELDS の項目を持つ
  * @param {string|null} fallbackBookId - source に bookId も asin もないときに使う ID。
  *     蔵書ファイルのように、本の ID をキーにして本を持つ形式のためにある。使わないなら null
  * @returns {BookRecord}
- * @throws {InvalidBookRecordError} source がオブジェクトでないとき、本の ID が決まらないとき
+ * @throws {InvalidBookRecordError} source がオブジェクトでないとき、本の ID が決まらないとき、
+ *     タイトルか著者が文字列でないとき（ない場合は除く）
  */
 function createBookRecord(source, fallbackBookId) {
     if (source === null || typeof source !== 'object' || Array.isArray(source)) {
@@ -46,6 +50,13 @@ function createBookRecord(source, fallbackBookId) {
     if (typeof bookId !== 'string' || bookId === '') {
         throw new InvalidBookRecordError(`本の ID（bookId）がありません: title=${source.title}`);
     }
+
+    TEXT_FIELDS.forEach(field => {
+        const value = source[field];
+        if (value !== undefined && value !== null && typeof value !== 'string') {
+            throw new InvalidBookRecordError(`本の ${field} が文字列ではありません（${JSON.stringify(value)}）: bookId=${bookId}`);
+        }
+    });
 
     const record = { bookId };
     BOOK_FIELDS.forEach(field => {

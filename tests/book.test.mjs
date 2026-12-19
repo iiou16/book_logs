@@ -89,3 +89,23 @@ describe('createBookRecord', () => {
         });
     }
 });
+
+describe('createBookRecord: 文字として出す項目', () => {
+    for (const field of ['title', 'authors']) {
+        for (const value of [true, 12, { text: '題' }, ['著者A']]) {
+            test(`${field} が ${JSON.stringify(value)} のときは InvalidBookRecordError を投げる`, () => {
+                assert.throws(
+                    () => createBookRecord({ bookId: 'B000000001', title: '題', authors: '著者', [field]: value }, null),
+                    error => error instanceof InvalidBookRecordError && error.message.includes(field)
+                );
+            });
+        }
+
+        test(`${field} がない本は、そのまま受け付ける`, () => {
+            const source = { bookId: 'B000000001', title: '題', authors: '著者' };
+            delete source[field];
+
+            assert.equal(createBookRecord(source, null)[field], undefined);
+        });
+    }
+});
