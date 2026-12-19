@@ -762,7 +762,7 @@ class BookLogApp {
         const removedCount = seriesBookIds.filter(bookId => bookshelf.books.includes(bookId)).length;
         await this.session.removeBooksFromBookshelf(bookshelfId, seriesBookIds);
         this.renderBookshelfList();
-        this.bookListView.render();
+        this.refreshBookList();
 
         if (removedCount > 0) {
             showMessage(`✅ 「${bookshelf.name}」から${removedCount}巻を削除しました`);

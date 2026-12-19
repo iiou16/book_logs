@@ -170,3 +170,25 @@ test('シリーズ詳細から開いた巻に星評価を付けると、一覧�
     const volumeCard = page.locator(`.series-modal-overlay.active .book-item[data-book-id="${SERIES_BOOK_IDS[1]}"]`);
     await expect(volumeCard.locator('.book-rating .stars')).toHaveText('⭐⭐⭐');
 });
+
+test('表示している本棚からシリーズの全巻を外すと、確認を取ってから外し、裏の一覧からも消す', async ({ page }) => {
+    await serveLibraryJson(page, {
+        ...JSON.parse(fs.readFileSync(FIXTURE_LIBRARY_PATH, 'utf8')),
+        bookshelves: [{ ...SHELF, books: [...SERIES_BOOK_IDS, 'B000000006'] }]
+    });
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+    await page.locator('#bookshelf-selector').selectOption(SHELF.id);
+    await page.locator('#bookshelf .series-item .series-cover-link').click();
+    const overlay = page.locator('.series-modal-overlay');
+
+    await overlay.locator('#series-bookshelf-select').selectOption(SHELF.id);
+    await overlay.locator('#remove-series-from-bookshelf').click();
+
+    await expect.poll(() => dialogMessages).toEqual([
+        '「棚 1」から「星座の本」の全巻を削除しますか？', '✅ 「棚 1」から3巻を削除しました'
+    ]);
+    expect(await readShelfBookIds(page)).toEqual(['B000000006']);
+    await expect(page.locator('#bookshelf .book-item')).toHaveCount(1);
+    await expect(page.locator('#bookshelf .series-item')).toHaveCount(0);
+});
