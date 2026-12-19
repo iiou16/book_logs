@@ -148,7 +148,7 @@
 | 7 | `refactor/book-list-view` | 一覧、本のカード、ページ送り、ドラッグでの並び替え、表示の設定 | `ui/book-list-view.js` `ui/book-card.js` `ui/pagination-view.js` `ui/book-drag-reorder.js` |
 | 8 | `refactor/book-detail-view` | 本の詳細、編集、メモ、星評価、ハイライト | `ui/book-detail-view.js` `ui/book-detail-html.js` `ui/book-edit-form.js` `ui/highlights-view.js` `domain/highlights.js` `usecases/highlights-loader.js`。ハイライトのファイルの読み込みは `adapters/data-file-source.js` |
 | 9 | `refactor/series-views` | シリーズ詳細と「シリーズにまとめる」画面 | `ui/series-detail-view.js` `ui/series-editor-view.js` `ui/series-editor-selection.js` |
-| 10 | `refactor/bookshelf-views` | 本棚の管理、本棚の一覧、本棚への追加と削除 | `ui/bookshelf-manager-view.js` `ui/bookshelf-drag-reorder.js` `ui/bookshelf-overview-view.js` `ui/bookshelf-membership.js` |
+| 10 | `refactor/bookshelf-views` | 本棚の管理、本棚の一覧、本棚への追加と削除 | `ui/bookshelf-manager-view.js` `ui/bookshelf-drag-reorder.js` `ui/bookshelf-overview-view.js` `ui/bookshelf-membership.js` `ui/bookshelf-label.js` |
 | 11 | `refactor/import-views` | Kindle の取り込み、本の追加（商品コード、Google Books） | `ui/import-view.js` `ui/add-book-view.js` `usecases/import-books.js` `adapters/kindle-file-parser.js` `adapters/google-books-client.js` |
 | 12 | `refactor/share-and-transfer-views` | 共有ページ、エクスポート、サーバーデータの適用、蔵書のクリア | `ui/share-view.js` `ui/data-transfer-view.js` `ui/static-page-html.js` `adapters/file-download.js` |
 | 13 | `refactor/remove-book-log-app` | `js/bookshelf.js` と `js/book-manager.js` の残りを消し、`main.js` を配線だけにする。`window.bookshelf` を消し、E2E テストが内部の状態を読まないように直す。README のプロジェクト構造を直す | `main.js` |
@@ -227,15 +227,19 @@
 - 振る舞いの変更
   - 本棚を作る・変える・消す・並べ替える、本を本棚に足す・外す、蔵書をクリアすると、読み込み直さなくても、本棚の一覧に反映する
     （今は、起動したとき、本を消したとき、サーバーデータを適用したとき、表紙の表示を切り替えたときだけ描き直していた）
+  - 本の一覧をドラッグで並べ替えたとき、本を足した・取り込んだ・編集したときも、本棚の一覧のプレビュー（順番、表紙、冊数）にすぐ反映する。
+    一覧の表示の設定を変えたときも描き直すが、見た目は変わらない
   - 本棚の選択欄を作り直しても、選んでいる本棚を保つ（今は、本棚を作る・変える・並べ替えるたびに、選択欄だけが「全ての本」に戻り、
     一覧は元の本棚のままで、食い違っていた）
   - 表示している本棚がなくなったとき（本棚の削除、サーバーデータの適用、蔵書のクリア）は、全ての本の一覧に戻す
     （今は、本棚の削除のときだけ戻していた）。蔵書をクリアすると、選択欄からも本棚を消す
+  - 表示している本棚がなくなったときと、公開をやめたときは、共有ページを開くボタンを隠す（今は、出たまま残っていた）
   - 起動したときに、表紙の表示を切り替えるボタンの文面を、設定に合わせる（今は、表紙を出さない設定でも「画像表示切替」のままだった）
   - 本棚の一覧のクリックの処理を、1 度だけ登録する（今は、一覧を描き直すたびに重ねて登録し、1 回のクリックで本棚の切り替えが何度も走っていた）
   - シリーズの全巻を本棚から外したときに一覧を絞り込み直すのは、外した先が表示している本棚のときだけにする
     （本を 1 冊外すときと同じ。それ以外のときは、一覧のページを変えない）
-  - 選択欄や一覧にある本棚やシリーズが見つからないときは、例外を投げる。本棚が見つからない例外は、ほかの操作と同じ文面で知らせる
+  - 選択欄や一覧にある本棚・シリーズ・本が見つからないときは、例外を投げて、ほかの操作と同じ文面で知らせる。
+    シリーズ詳細と「シリーズにまとめる」画面で、シリーズが見つからないときも同じ（`SeriesNotFoundError` を足した）
     （今は「本棚が見つかりません」「シリーズが見つかりません」と出すか、黙って何もしなかった）
   - 本棚の一覧のボタンに、使われていない属性（`data-bookshelf-id`。本棚のカードの側にある）を付けない
 

@@ -183,7 +183,8 @@ virtual-bookshelf/
 │   │   ├── bookshelf-manager-view.js # 本棚の管理画面（作成、編集、削除、並べ替え）
 │   │   ├── bookshelf-drag-reorder.js # 本棚の管理画面の、ドラッグでの並べ替え
 │   │   ├── bookshelf-overview-view.js # 本棚の一覧（プレビュー、本棚の切り替え）
-│   │   └── bookshelf-membership.js # 本やシリーズを、本棚に足す・本棚から外す操作
+│   │   ├── bookshelf-membership.js # 本やシリーズを、本棚に足す・本棚から外す操作
+│   │   └── bookshelf-label.js # 本棚の、絵文字つきの名前の出し方
 │   ├── bookshelf.js       # メイン機能
 │   ├── book-manager.js    # 蔵書CRUD管理（Amazon/Google Books対応）
 │   └── static-bookshelf-generator.js # 静的ページ生成
