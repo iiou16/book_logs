@@ -276,6 +276,8 @@ test('保存されている表示の設定を、起動したときに一覧と�
 
     await expect(page.locator('#bookshelf')).toHaveClass(/view-list/);
     await expect(page.locator('#bookshelf')).toHaveClass(/size-large/);
+    await expect(page.locator('#view-list')).toHaveClass(/active/);
+    await expect(page.locator('#view-covers')).not.toHaveClass(/active/);
     await expect(page.locator('#bookshelf .book-item:not(.series-item)')).toHaveCount(FIXTURE_BOOK_COUNT);
     await expect(page.locator('#cover-size')).toHaveValue('large');
     await expect(page.locator('#books-per-page')).toHaveValue('25');

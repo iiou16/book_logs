@@ -53,7 +53,10 @@ class BookListView {
         return this.session.userData.settings;
     }
 
-    /** 保存されている表示の設定を、一覧の状態と操作部品に写す。 */
+    /**
+     * 保存されている表示の設定を、一覧の状態と操作部品に写す。一覧は描き直さない。
+     * 利用者の操作を通さずに設定が書き換わった後（蔵書ファイルの適用など）に呼ぶ。
+     */
     applySettings() {
         const { settings } = this;
         this.currentView = settings.defaultView;
@@ -63,6 +66,7 @@ class BookListView {
         document.getElementById('books-per-page').value = settings.booksPerPage;
         document.getElementById('series-grouping').checked = settings.enableSeriesGrouping;
         document.getElementById('sort-order').value = this.sortOrder;
+        this.updateViewButtons();
         this.updateSortDirectionButton();
     }
 
@@ -99,9 +103,13 @@ class BookListView {
 
     setView(view) {
         this.currentView = view;
-        document.querySelectorAll('.view-toggle .btn').forEach(button => button.classList.remove('active'));
-        document.getElementById(`view-${view}`).classList.add('active');
+        this.updateViewButtons();
         this.render();
+    }
+
+    updateViewButtons() {
+        document.querySelectorAll('.view-toggle .btn').forEach(button => button.classList.remove('active'));
+        document.getElementById(`view-${this.currentView}`).classList.add('active');
     }
 
     search(query) {

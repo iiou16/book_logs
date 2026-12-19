@@ -409,17 +409,6 @@ class BookLogApp {
         });
     }
 
-
-
-
-
-
-
-
-
-
-
-
     /**
      * 表紙の大きさの設定を返す。
      * @returns {string} 'small' / 'medium' / 'large'。設定が無ければ 'medium'
@@ -427,10 +416,6 @@ class BookLogApp {
     getCoverSize() {
         return this.userData.settings.coverSize;
     }
-
-
-
-
 
     /**
      * 本の表紙とリンク欄で使うリンク先を返す。
@@ -452,15 +437,6 @@ class BookLogApp {
             storeLabel: storeUrlInfo?.label || '詳細'
         };
     }
-
-
-
-
-
-
-
-
-
 
     showBookDetail(book, isEditMode = false) {
         const modal = document.getElementById('book-modal');
@@ -913,9 +889,6 @@ class BookLogApp {
         modalBody.replaceChildren();
     }
 
-
-
-
     async saveNote(asin, memo) {
         await this.session.setMemo(asin, memo);
     }
@@ -961,10 +934,6 @@ class BookLogApp {
         document.getElementById('total-books').textContent = totalBooks.toLocaleString();
     }
 
-
-
-
-
     updateBookshelfSelector() {
         const selector = document.getElementById('bookshelf-selector');
         if (!selector) return;
@@ -1004,8 +973,6 @@ class BookLogApp {
             const bookCount = bookshelf.books ? bookshelf.books.length : 0;
             const isPublic = bookshelf.isPublic || false;
             const publicBadge = isPublic ? html`<span class="public-badge">📤 公開中</span>` : '';
-
-
 
             return html`
                 <div class="bookshelf-item" data-id="${bookshelf.id}" draggable="true">
@@ -1330,7 +1297,6 @@ class BookLogApp {
 
             // 表示を更新
             this.refreshBookList();
-            this.updateStats();
             this.renderBookshelfOverview();
             
             // モーダルを閉じる
@@ -1488,7 +1454,6 @@ class BookLogApp {
             
             // 表示を更新
             this.refreshBookList();
-            this.updateStats();
             
             // 選択UIを非表示
             document.getElementById('book-selection').style.display = 'none';
@@ -1587,7 +1552,6 @@ class BookLogApp {
 
             // 表示を更新
             this.refreshBookList();
-            this.updateStats();
 
             showMessage('✅ 本の情報を更新しました');
 
@@ -1896,7 +1860,6 @@ class BookLogApp {
             
             // 表示を更新
             this.refreshBookList();
-            this.updateStats();
             
         } catch (error) {
             console.error('追加エラー:', error);
@@ -2045,7 +2008,6 @@ class BookLogApp {
 
             // 表示を更新
             this.refreshBookList();
-            this.updateStats();
 
             // フォームをクリア
             document.getElementById('google-volume-id').value = '';
@@ -2193,8 +2155,9 @@ class BookLogApp {
 
             // UI を更新
             this.updateBookshelfSelector();
+            // 適用したファイルは表示の設定も書き換えるので、一覧の状態と操作部品を合わせ直す
+            this.bookListView.applySettings();
             this.refreshBookList();
-            this.updateStats();
             this.renderBookshelfOverview();
 
             console.log('✅ サーバーデータの適用が完了しました');
@@ -2279,8 +2242,6 @@ class BookLogApp {
             const textOnlyClass = this.showImagesInOverview ? '' : 'text-only';
             const isPublic = bookshelf.isPublic || false;
             const publicBadge = isPublic ? html`<span class="public-badge">📤 公開中</span>` : '';
-
-
 
             return html`
                 <div class="bookshelf-preview ${textOnlyClass}" data-bookshelf-id="${bookshelf.id}">

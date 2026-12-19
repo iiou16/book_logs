@@ -371,7 +371,6 @@ class SeriesEditor {
 
         await this.bookshelf.session.setSeriesOverrides(seriesOverrides);
         this.bookshelf.refreshBookList();
-        this.bookshelf.updateStats();
         this.close();
     }
 
