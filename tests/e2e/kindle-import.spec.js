@@ -244,3 +244,54 @@ test('bookId の代わりに asin を持つ古い形式の本も、蔵書にあ�
 
     await expect(page.locator('#book-list input[type="checkbox"]')).toBeDisabled();
 });
+
+/**
+ * 通知の文面を集め始める。
+ * @param {import('@playwright/test').Page} page
+ * @returns {string[]} 出た通知の文面が、出た順に入っていく配列
+ */
+function collectDialogMessages(page) {
+    const messages = [];
+    page.on('dialog', async dialog => {
+        messages.push(dialog.message());
+        await dialog.accept();
+    });
+    return messages;
+}
+
+test('ファイルを選ばずに「ファイルをインポート」を押すと、ファイルを選ぶように知らせる', async ({ page }) => {
+    const messages = collectDialogMessages(page);
+    await page.locator('#import-kindle').click();
+
+    await page.locator('#import-from-file').click();
+
+    await expect.poll(() => messages).toEqual(['📁 ファイルを選択してください']);
+    await expect(page.locator('#book-selection')).toBeHidden();
+});
+
+test('JSON でないファイルを選ぶと、読み込みに失敗したことを知らせて、本を選ぶ画面を出さない', async ({ page }) => {
+    const messages = collectDialogMessages(page);
+    await page.locator('#import-kindle').click();
+    await page.locator('#kindle-file-input').setInputFiles({
+        name: 'kindle.json', mimeType: 'application/json', buffer: Buffer.from('これは JSON ではない')
+    });
+
+    await page.locator('#import-from-file').click();
+
+    await expect.poll(() => messages).toHaveLength(1);
+    expect(messages[0]).toContain('❌ ファイルの読み込みに失敗しました');
+    await expect(page.locator('#book-selection')).toBeHidden();
+});
+
+test('選んだ本を取り込むと、Kindle から取り込んだ本として蔵書に入り、結果に冊数を出す', async ({ page }) => {
+    await openBookSelection(page, SECOND_FILE_BOOKS);
+    await page.locator('#book-list input[type="checkbox"]').first().check();
+
+    await page.locator('#import-selected-books').click();
+
+    await expect(page.locator('#import-results .stat-value')).toHaveText(['1', '1', '0', '0']);
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT + 1);
+    const importedBook = await page.evaluate(() =>
+        window.bookshelf.session.books.find(book => book.bookId === 'K000000002'));
+    expect(importedBook).toMatchObject({ title: '取り込み物語 2', authors: '著者K', source: 'kindle_import' });
+});
