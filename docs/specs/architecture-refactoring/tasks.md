@@ -103,11 +103,22 @@
 - ブランチ: `refactor/safe-html`
 - 要件: R-安全-1、R-安全-2、R-安全-3、R-構成-2
 - 内容
-  - `ui/html.js`（`html` `setHtml` `safeUrl`）と `ui/dialogs.js` を作る
-  - `js/` 全体の `innerHTML` への代入 27 か所を、すべて `html` と `setHtml` に置き換える。`onclick` の属性を `addEventListener` に置き換える
-  - `alert` `confirm` `prompt` の 61 か所を、`ui/dialogs.js` の呼び出しに置き換える
-- テスト: `html` のユニットテスト。HTML を含むタイトル・著者・メモ・本棚の名前・商品コードを読み込んでも、スクリプトが動かない E2E テスト。`js/` 全体で、`ui/html.js` のほかに `innerHTML` への直接の代入と `alert` `confirm` `prompt` の直接の呼び出しが残っていないことを、ソースを調べて確かめるテスト。メモのリンク先が `javascript:` `data:`、URL として解釈できない文字列、引用符を含む URL のときに、リンクにならない・属性の外に出ないテスト
-- 振る舞いの変更: HTML として解釈されていた値が、文字のまま表示される。`https:` と `http:` 以外のリンクは、リンクにならない
+  - `ui/html.js`（`html` `setHtml` `safeUrlOrNull`）、`ui/memo-html.js`（メモのリンクと改行）、`ui/dialogs.js`（`showMessage` `confirmAction`）を作る
+  - `js/` 全体の `innerHTML` への代入 31 か所を、すべて `html` と `setHtml`（空にするだけの箇所は `replaceChildren()`）に置き換える。
+    `onclick` の属性 7 か所（ページ送り、共有ページの結果の画面）を `addEventListener` に置き換える
+  - 共有ページの HTML の組み立ても `html` に置き換える。メモ、本棚の絵文字、本棚の ID をエスケープせずに書き出していた
+  - `alert` `confirm` の 64 か所を、`ui/dialogs.js` の呼び出しに置き換える（`prompt` は使っていない）
+  - 画面ごとに 3 つあった `escapeHtml` と、2 つあったメモのリンクの変換を消す
+- テスト: `html` `setHtml` `safeUrlOrNull` とメモの表示のユニットテスト。HTML を含むタイトル・著者・メモ・本棚の名前と説明・商品コード・シリーズ名を読み込んでも、
+  一覧、本の詳細と編集欄、本棚の一覧と管理画面、シリーズ詳細、共有ページでスクリプトが動かない E2E テスト。
+  `js/` 全体で、`ui/html.js` のほかに `innerHTML` への直接の代入が、`ui/dialogs.js` のほかに `alert` `confirm` `prompt` の直接の呼び出しが、
+  `js/` と `index.html` に属性に書いたイベントの処理が残っていないことを、ソースを調べて確かめるテスト。
+  メモのリンク先が `javascript:` `data:`、URL として解釈できない文字列、引用符を含む URL のときに、リンクにならない・属性の外に出ないテスト
+- 振る舞いの変更
+  - HTML として解釈されていた値（本の詳細のタイトル・著者・商品コード・メモ、本棚の名前と説明、取り込む本の一覧、共有ページのメモなど）が、文字のまま表示される
+  - 本の編集欄に、引用符を含むタイトルや著者が、途中で切れずに入る
+  - メモのリンクは、`https:` と `http:` の絶対 URL だけがリンクになる。それ以外（相対パスを含む）は、書かれた文字のまま表示される
+  - 本に入っている表紙画像の URL が `https:` `http:` でないときは、商品コードから作る画像か、代わりの画像を表示する
 
 ### タスク 6: 一覧の絞り込みと並び替えを純粋な関数にする
 
@@ -128,7 +139,7 @@
 | 9 | `refactor/series-views` | シリーズ詳細と「シリーズにまとめる」画面 | `ui/series-detail-view.js` `ui/series-editor-view.js` |
 | 10 | `refactor/bookshelf-views` | 本棚の管理、本棚の一覧、本棚への追加と削除 | `ui/bookshelf-manager-view.js` `ui/bookshelf-overview-view.js` |
 | 11 | `refactor/import-views` | Kindle の取り込み、本の追加（商品コード、Google Books） | `ui/import-view.js` `ui/add-book-view.js` `usecases/import-books.js` `adapters/kindle-file-parser.js` `adapters/google-books-client.js` |
-| 12 | `refactor/share-and-transfer-views` | 共有ページ、エクスポート、サーバーデータの適用、蔵書のクリア | `ui/share-view.js` `ui/data-transfer-view.js` `adapters/static-page-generator.js` `adapters/file-download.js` |
+| 12 | `refactor/share-and-transfer-views` | 共有ページ、エクスポート、サーバーデータの適用、蔵書のクリア | `ui/share-view.js` `ui/data-transfer-view.js` `ui/static-page-html.js` `adapters/file-download.js` |
 | 13 | `refactor/remove-book-log-app` | `js/bookshelf.js` と `js/book-manager.js` の残りを消し、`main.js` を配線だけにする。`window.bookshelf` を消し、E2E テストが内部の状態を読まないように直す。README のプロジェクト構造を直す | `main.js` |
 
 - 完了の条件（各タスク共通）: 移したメソッドが `BookLogApp` から消えている。新しいファイルが 1 つの責任を持ち、200 行を超えるときは理由を設計に書いている
@@ -140,5 +151,6 @@
 | 1 | 完了 | #26 |
 | 2 | 完了 | #27 |
 | 3 | 完了 | #28 |
-| 4 | 実装済み（PR のレビュー中） | — |
-| 5〜13 | 未着手 | — |
+| 4 | 完了 | #29 |
+| 5 | 実装済み（PR のレビュー中） | — |
+| 6〜13 | 未着手 | — |

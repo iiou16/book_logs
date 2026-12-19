@@ -162,6 +162,10 @@ virtual-bookshelf/
 │   │   ├── data-file-source.js # data/ 以下のファイル（library.json・config.json）の読み込み
 │   │   ├── errors.js      # 保存先やファイルとのやり取りの失敗を表す例外
 │   │   └── storage-keys.js # ブラウザ（localStorage）に保存するときのキー名と、旧いキー名からの引き継ぎ
+│   ├── ui/                # 画面の層
+│   │   ├── html.js        # 値をエスケープして HTML を組み立てる。要素に HTML を入れる、ただ 1 つの口
+│   │   ├── memo-html.js   # メモの表示（リンクと改行）
+│   │   └── dialogs.js     # 利用者への通知と確認の窓口
 │   ├── bookshelf.js       # メイン機能
 │   ├── book-manager.js    # 蔵書CRUD管理（Amazon/Google Books対応）
 │   ├── highlights.js      # ハイライト表示
