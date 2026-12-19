@@ -2,11 +2,11 @@
  * 本の詳細画面の HTML。
  */
 import { toDateInputValue } from './book-edit-form.js';
+import { formatBookshelfLabel } from './bookshelf-label.js';
 import { html } from './html.js';
 import { renderMemo } from './memo-html.js';
 
 const STAR_RATINGS = [1, 2, 3, 4, 5];
-const DEFAULT_BOOKSHELF_EMOJI = '📚';
 const INFO_LINE_STYLE = 'margin: 0 0 0.5rem 0; color: #7f8c8d;';
 const HIDDEN_STYLE = 'display: none;';
 /** メモの入力欄が空のときに出す案内。改行を含む */
@@ -95,7 +95,7 @@ function renderBookshelfActions({ book, bookshelves, isEditMode }) {
                 <select id="bookshelf-select-${book.bookId}" class="bookshelf-select">
                     <option value="">本棚を選択...</option>
                     ${bookshelves.map(bookshelf =>
-                        html`<option value="${bookshelf.id}">${bookshelf.emoji || DEFAULT_BOOKSHELF_EMOJI} ${bookshelf.name}</option>`)}
+                        html`<option value="${bookshelf.id}">${formatBookshelfLabel(bookshelf)}</option>`)}
                 </select>
                 <button class="btn btn-secondary add-to-bookshelf">追加</button>
             </div>
@@ -104,7 +104,7 @@ function renderBookshelfActions({ book, bookshelves, isEditMode }) {
                 <div id="current-bookshelves-${book.bookId}">
                     ${containingBookshelves.map(bookshelf => html`
                         <div class="bookshelf-item" style="display: inline-flex; align-items: center; margin: 0.25rem; padding: 0.25rem 0.5rem; background-color: #f0f0f0; border-radius: 4px;">
-                            <span>${bookshelf.emoji || DEFAULT_BOOKSHELF_EMOJI} ${bookshelf.name}</span>
+                            <span>${formatBookshelfLabel(bookshelf)}</span>
                             <button class="btn btn-small btn-danger remove-from-bookshelf"
                                     data-bookshelf-id="${bookshelf.id}"
                                     style="margin-left: 0.5rem; padding: 0.125rem 0.25rem; font-size: 0.75rem;">

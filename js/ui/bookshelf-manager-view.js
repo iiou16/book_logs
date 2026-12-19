@@ -3,10 +3,10 @@
  */
 import { getBookshelf } from '../domain/user-data.js';
 import { bindBookshelfDragReorder } from './bookshelf-drag-reorder.js';
+import { DEFAULT_BOOKSHELF_EMOJI, formatBookshelfLabel } from './bookshelf-label.js';
 import { confirmAction, showMessage } from './dialogs.js';
 import { html, setHtml } from './html.js';
 
-const DEFAULT_BOOKSHELF_EMOJI = '📚';
 const FORM_TITLES = { create: '📚 新しい本棚', edit: '📚 本棚を編集' };
 
 /**
@@ -81,7 +81,7 @@ class BookshelfManagerView {
             <div class="bookshelf-item" data-id="${bookshelf.id}" draggable="true">
                 <div class="bookshelf-drag-handle">⋮⋮</div>
                 <div class="bookshelf-info">
-                    <h4>${bookshelf.emoji || DEFAULT_BOOKSHELF_EMOJI} ${bookshelf.name} ${
+                    <h4>${formatBookshelfLabel(bookshelf)} ${
                         bookshelf.isPublic ? html`<span class="public-badge">📤 公開中</span>` : ''}</h4>
                     <p>${bookshelf.description || ''}</p>
                     <span class="book-count">${bookshelf.books.length}冊</span>

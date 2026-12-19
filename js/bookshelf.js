@@ -11,7 +11,8 @@ import { openLibrarySession } from './usecases/library-session.js';
 import { confirmAction, showMessage } from './ui/dialogs.js';
 import { html, safeUrlOrNull, setHtml } from './ui/html.js';
 import { BookDetailView } from './ui/book-detail-view.js';
-import { BookListView } from './ui/book-list-view.js';
+import { ALL_BOOKS_BOOKSHELF_ID, BookListView } from './ui/book-list-view.js';
+import { formatBookshelfLabel } from './ui/bookshelf-label.js';
 import { BookshelfManagerView } from './ui/bookshelf-manager-view.js';
 import { BookshelfMembership } from './ui/bookshelf-membership.js';
 import { BookshelfOverviewView } from './ui/bookshelf-overview-view.js';
@@ -26,9 +27,6 @@ import { StaticBookshelfGenerator } from './static-bookshelf-generator.js';
 // Debug flag system
 const DEBUG = false; // Set to false for production
 /** ストアの URL を作れない本の詳細画面に出す、移動しないリンク */
-const DEFAULT_BOOKSHELF_EMOJI = '📚';
-/** 本棚の選択欄で「全ての本」を表す値 */
-const ALL_BOOKS_ID = 'all';
 const UNLINKED_STORE_LINK = Object.freeze({ url: '#', label: 'ストア', icon: '📖' });
 
 function debugLog(...args) {
@@ -455,22 +453,24 @@ class BookLogApp {
 
     /**
      * 本棚の選択欄を、今の本棚で作り直す。選んでいる本棚はそのままにし、その本棚がなくなっていたら、全ての本の一覧に戻す。
+     * 公開の設定が変わっていることがあるので、共有ページを開くボタンも合わせ直す。
      */
     updateBookshelfSelector() {
         const selector = document.getElementById('bookshelf-selector');
         const { bookshelves } = this.userData;
         selector.replaceChildren(
-            new Option('📚 全ての本', ALL_BOOKS_ID),
+            new Option('📚 全ての本', ALL_BOOKS_BOOKSHELF_ID),
             ...bookshelves.map(bookshelf =>
-                new Option(`${bookshelf.emoji || DEFAULT_BOOKSHELF_EMOJI} ${bookshelf.name}`, bookshelf.id))
+                new Option(formatBookshelfLabel(bookshelf), bookshelf.id))
         );
 
         const currentBookshelfId = this.bookListView.currentBookshelfId;
-        if (currentBookshelfId === ALL_BOOKS_ID || bookshelves.some(bookshelf => bookshelf.id === currentBookshelfId)) {
+        if (currentBookshelfId === ALL_BOOKS_BOOKSHELF_ID || bookshelves.some(bookshelf => bookshelf.id === currentBookshelfId)) {
             selector.value = currentBookshelfId;
+            this.updateStaticPageButton(currentBookshelfId);
         } else {
-            selector.value = ALL_BOOKS_ID;
-            this.switchBookshelf(ALL_BOOKS_ID);
+            selector.value = ALL_BOOKS_BOOKSHELF_ID;
+            this.switchBookshelf(ALL_BOOKS_BOOKSHELF_ID);
         }
     }
 
@@ -1426,7 +1426,7 @@ class BookLogApp {
         const button = document.getElementById('view-static-page');
         if (!button) return;
 
-        if (bookshelfId === 'all') {
+        if (bookshelfId === ALL_BOOKS_BOOKSHELF_ID) {
             button.style.display = 'none';
         } else {
             const bookshelf = this.userData.bookshelves?.find(b => b.id === bookshelfId);
@@ -1443,7 +1443,7 @@ class BookLogApp {
      */
     openStaticPage() {
         const currentBookshelfId = document.getElementById('bookshelf-selector').value;
-        if (currentBookshelfId === 'all') return;
+        if (currentBookshelfId === ALL_BOOKS_BOOKSHELF_ID) return;
 
         this.openStaticPageById(currentBookshelfId);
     }

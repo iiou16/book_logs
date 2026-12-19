@@ -2,9 +2,9 @@
  * 本棚の一覧。本棚ごとに、名前・冊数・先頭の何冊かの表紙を並べ、押した本棚に切り替える。
  */
 import { applyCustomOrder } from '../domain/book-list.js';
+import { formatBookshelfLabel } from './bookshelf-label.js';
 import { html, setHtml } from './html.js';
 
-const DEFAULT_BOOKSHELF_EMOJI = '📚';
 /** 1 つの本棚のプレビューに並べる本の上限 */
 const MAX_PREVIEW_BOOKS = 8;
 /** 本棚を切り替えてから、本の一覧までスクロールし始めるまでの待ち時間（ミリ秒）。一覧を描き終えてから動かす */
@@ -105,7 +105,7 @@ class BookshelfOverviewView {
         return html`
             <div class="bookshelf-preview ${textOnlyClass}" data-bookshelf-id="${bookshelf.id}">
                 <div class="bookshelf-preview-header">
-                    <h3>${bookshelf.emoji || DEFAULT_BOOKSHELF_EMOJI} ${bookshelf.name} ${
+                    <h3>${formatBookshelfLabel(bookshelf)} ${
                         bookshelf.isPublic ? html`<span class="public-badge">📤 公開中</span>` : ''}</h3>
                     <div class="bookshelf-preview-actions">
                         <button class="btn btn-small btn-secondary select-bookshelf">📚 表示</button>
@@ -124,7 +124,8 @@ class BookshelfOverviewView {
 
     /**
      * プレビューの 1 冊を描く。
-     * @param {Object|undefined} book - 本棚が指している本。蔵書にない本を指しているときは undefined
+     * @param {Object|undefined} book - 本棚が指している本。蔵書にない本を指しているときは undefined。
+     *     蔵書ファイルを差し替えると、本棚に蔵書にない本の ID が残ることがあるため、表紙のない本と同じ印で出す
      */
     renderPreviewBook(book) {
         const coverImageUrl = book === undefined ? null : this.findCoverImageUrlOrNull(book);
