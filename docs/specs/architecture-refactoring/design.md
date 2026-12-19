@@ -103,6 +103,7 @@ js/
 | `adapters/storage-keys.js` | アダプター | 今の `storage-keys.js`（localStorage のキーと、旧いキーからの引き継ぎ） | R-保持-2 |
 | `adapters/local-storage-repository.js` | アダプター | `LibraryRepository` の実装。今の 2 つのキーの形のまま読み書きする | R-データ-4、R-保持-2 |
 | `adapters/data-file-source.js` | アダプター | `data/library.json` `data/config.json` とハイライトの読み込み。「ない」と「読めない」を区別する | R-失敗-2 |
+| `adapters/errors.js` | アダプター | 保存先やファイルとのやり取りの失敗を表す例外（`CorruptStoredDataError` `StoredDataWriteError` `DataFileReadError`） | R-失敗-3 |
 | `adapters/google-books-client.js` | アダプター | Google Books の問い合わせ。通信の失敗を固有の例外に変える | R-失敗-3 |
 | `adapters/kindle-file-parser.js` | アダプター | Kindle のファイルを `BookRecord` の配列に変える | R-保持-1 |
 | `adapters/static-page-generator.js` | アダプター | 今の `static-bookshelf-generator.js` | R-保持-1 |
@@ -166,6 +167,9 @@ js/
  */
 ```
 
+この形になるのは、状態を 1 つにまとめるタスク 4 からである。それまでの `adapters/local-storage-repository.js` は、
+蔵書とユーザーデータを別々に読み書きする口（`load` `saveLibrary` `saveUserData` `saveAll`）を持ち、同期的に動く。
+
 localStorage の実装は、今と同じ 2 つのキーに同じ形で書く（R-保持-2）。保存先をサーバーに移すとき（Issue #17）は、
 この実装を差し替える。読み書きを非同期にしておくのは、そのためである。
 
@@ -177,6 +181,9 @@ localStorage には、2 つのキーをまとめて書く手段がない。1 つ
 - **書く順番**: 蔵書（`bookLog_library`）を先に、ユーザーデータ（`bookLog_userData`）を後に書く。
   途中で失敗したときに残るずれを、「ユーザーデータが、蔵書にない本の ID を指している」「蔵書にある本の付随データがまだない」の
   2 通りに限るためである。どちらも、本そのものは失わない
+- **蔵書をまるごと入れ替える保存は、失敗したら元に戻す**: 「サーバーデータを適用」のように蔵書とユーザーデータの両方を入れ替えるとき、
+  ユーザーデータを書けなかったら、蔵書を保存する前の内容に戻す。入れ替え前後の蔵書は別物で、新しい蔵書と古いユーザーデータの組は
+  上の 2 通りのずれに収まらないためである
 - **保存は 1 つずつ**: 前の保存が終わる前に次の保存を始めない。セッションが保存を順に並べる
 - **読み込みはずれを許す**: 蔵書にない本の ID を指すメモ、本棚の中身、並び順、シリーズ設定があっても、エラーにしない。
   データには残したまま、表示と集計の対象から外す。付随データのない本は、メモなし・星評価なしの本として扱う

@@ -150,6 +150,9 @@ virtual-bookshelf/
 │   │   ├── errors.js      # ドメインの例外
 │   │   └── series.js      # 漫画シリーズ検出・グループ化
 │   ├── adapters/          # アダプター層（保存先や外部とのやり取り）
+│   │   ├── local-storage-repository.js # 蔵書とユーザーデータの、ブラウザ（localStorage）への保存と読み込み
+│   │   ├── data-file-source.js # data/ 以下のファイル（library.json・config.json）の読み込み
+│   │   ├── errors.js      # 保存先やファイルとのやり取りの失敗を表す例外
 │   │   └── storage-keys.js # ブラウザ（localStorage）に保存するときのキー名と、旧いキー名からの引き継ぎ
 │   ├── bookshelf.js       # メイン機能
 │   ├── book-manager.js    # 蔵書CRUD管理（Amazon/Google Books対応）

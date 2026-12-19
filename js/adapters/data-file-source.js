@@ -1,0 +1,85 @@
+// data/ 以下に置かれたファイル（蔵書ファイルと設定ファイル）を読み込む
+import { parseLibraryFile } from '../domain/library-file.js';
+import { DataFileReadError } from './errors.js';
+
+const LIBRARY_FILE_URL = 'data/library.json';
+const CONFIG_FILE_URL = 'data/config.json';
+const HTTP_STATUS_NOT_FOUND = 404;
+
+/**
+ * ファイルを取得する。
+ * @param {string} url
+ * @param {RequestInit} requestOptions
+ * @returns {Promise<Response>}
+ * @throws {DataFileReadError} サーバーに届かなかったとき
+ */
+async function fetchFile(url, requestOptions) {
+    try {
+        return await fetch(url, requestOptions);
+    } catch (error) {
+        // fetch は、サーバーに届かないときに TypeError を投げる
+        if (!(error instanceof TypeError)) {
+            throw error;
+        }
+        throw new DataFileReadError(`${url} を取得できませんでした: ${error.message}`, { cause: error });
+    }
+}
+
+/**
+ * 文字列を JSON として読む。
+ * @param {string} url - メッセージに出す、ファイルの場所
+ * @param {string} text
+ * @returns {*}
+ * @throws {DataFileReadError} JSON として読めないとき
+ */
+function parseJsonFile(url, text) {
+    try {
+        return JSON.parse(text);
+    } catch (error) {
+        if (!(error instanceof SyntaxError)) {
+            throw error;
+        }
+        throw new DataFileReadError(`${url} が JSON として読めません: ${error.message}`, { cause: error });
+    }
+}
+
+/**
+ * 蔵書ファイル（data/library.json）を読み込む。
+ *
+ * ファイルが置かれていないときと、中身が空のときは、蔵書ファイルがないものとして null を返す。
+ * 初めて使うときは、どちらの状態もありうるためである。
+ *
+ * @param {{useCache: boolean}} options - useCache が false なら、ブラウザのキャッシュを使わずに取得する
+ * @returns {Promise<import('../domain/library-file.js').ParsedLibraryFile|null>}
+ * @throws {DataFileReadError} サーバーが 404 以外の失敗を返したとき、JSON として読めないとき
+ * @throws {import('../domain/errors.js').InvalidLibraryFileError} 中身が蔵書ファイルの形でないとき
+ */
+async function fetchLibraryFileOrNull({ useCache }) {
+    const response = await fetchFile(LIBRARY_FILE_URL, useCache ? {} : { cache: 'no-store' });
+    if (response.status === HTTP_STATUS_NOT_FOUND) {
+        return null;
+    }
+    if (!response.ok) {
+        throw new DataFileReadError(`${LIBRARY_FILE_URL} を取得できませんでした（HTTP ${response.status}）`);
+    }
+    const text = await response.text();
+    if (text.trim() === '') {
+        return null;
+    }
+    return parseLibraryFile(parseJsonFile(LIBRARY_FILE_URL, text));
+}
+
+/**
+ * 設定ファイル（data/config.json）を読み込む。
+ * @returns {Promise<Object>} 設定の項目と値
+ * @throws {DataFileReadError} 取得できないとき、JSON として読めないとき
+ */
+async function fetchConfig() {
+    const response = await fetchFile(CONFIG_FILE_URL, {});
+    if (!response.ok) {
+        throw new DataFileReadError(`${CONFIG_FILE_URL} を取得できませんでした（HTTP ${response.status}）`);
+    }
+    return parseJsonFile(CONFIG_FILE_URL, await response.text());
+}
+
+export { fetchLibraryFileOrNull, fetchConfig };

@@ -1,7 +1,10 @@
-import { STORAGE_KEYS, StorageKeyConflictError, migrateLegacyStorageKeys } from './adapters/storage-keys.js';
-import { BookManager } from './book-manager.js';
-import { parseLibraryFile, serializeLibraryFile } from './domain/library-file.js';
-import { InvalidBookRecordError, InvalidLibraryFileError } from './domain/errors.js';
+import { StorageKeyConflictError, migrateLegacyStorageKeys } from './adapters/storage-keys.js';
+import { LocalStorageLibraryRepository } from './adapters/local-storage-repository.js';
+import { fetchConfig, fetchLibraryFileOrNull } from './adapters/data-file-source.js';
+import { CorruptStoredDataError, DataFileReadError } from './adapters/errors.js';
+import { BookManager, createEmptyLibrary, createLibraryFromFile } from './book-manager.js';
+import { serializeLibraryFile } from './domain/library-file.js';
+import { InvalidLibraryFileError } from './domain/errors.js';
 import { HighlightsManager } from './highlights.js';
 import { SeriesManager } from './domain/series.js';
 import { SeriesEditor } from './series-editor.js';
@@ -50,7 +53,7 @@ class BookLogApp {
 
     async init() {
         try {
-            // loadData が蔵書（BookManager の初期化）とユーザーデータを localStorage から読むため、その前に移す
+            // loadData が蔵書とユーザーデータを localStorage から読むため、その前に移す
             migrateLegacyStorageKeys(localStorage);
             await this.loadData();
             this.setupEventListeners();
@@ -82,65 +85,34 @@ class BookLogApp {
         if (error instanceof StorageKeyConflictError) {
             return error.message;
         }
+        // ブラウザの保存データは、利用者が開発者ツールで直すしかないため、直し方を添える
+        if (error instanceof CorruptStoredDataError) {
+            return `データの読み込みに失敗しました。${error.message}。`
+                + 'ブラウザの開発者ツールで、このキーの値を控えてからキーを削除し、ページを再読み込みしてください。'
+                + '削除したデータは、data/library.json があればそこから読み直します。';
+        }
         // データのどこが不正かが分からないと直せないため、理由を添える
-        if (error instanceof InvalidBookRecordError || error instanceof InvalidLibraryFileError) {
+        const isDataError = [DataFileReadError, InvalidLibraryFileError]
+            .some(errorClass => error instanceof errorClass);
+        if (isDataError) {
             return `データの読み込みに失敗しました。${error.message}`;
         }
         return 'データの読み込みに失敗しました。';
     }
 
     async loadData() {
-        // Initialize BookManager
-        this.bookManager = new BookManager();
-        await this.bookManager.initialize();
+        this.repository = new LocalStorageLibraryRepository(localStorage);
+        const stored = this.repository.load();
 
-        // Load config data
-        let config = {};
-        try {
-            const configResponse = await fetch('data/config.json');
-            config = await configResponse.json();
-        } catch (error) {
-            console.error('Failed to load config.json:', error);
-            throw new Error('設定ファイルの読み込みに失敗しました');
-        }
-        
-        // Check localStorage first for user data
-        const savedUserData = localStorage.getItem(STORAGE_KEYS.userData);
-        
-        if (savedUserData) {
-            // Use localStorage data as primary source
-            this.userData = JSON.parse(savedUserData);
-            this.userData.seriesOverrides = this.readSeriesOverrides(this.userData);
-        } else {
-            // Fallback to file if localStorage is empty
-            try {
-                const libraryResponse = await fetch('data/library.json');
-                if (!libraryResponse.ok) {
-                    throw new Error('library.json not found');
-                }
-                
-                const text = await libraryResponse.text();
-                if (!text.trim()) {
-                    // 空ファイルの場合はデフォルトデータを使用
-                    console.log('Empty library.json detected, using defaults');
-                    this.userData = this.createDefaultUserData();
-                } else {
-                    const libraryFile = parseLibraryFile(JSON.parse(text));
-                    this.userData = this.createUserDataFromLibraryFile(
-                        libraryFile, libraryFile.settings || this.getDefaultSettings()
-                    );
-                }
-            } catch (error) {
-                // 形が不正なファイルを既定のデータに置き換えると、本棚やメモを持つファイルの誤りに気づけないため、止めて知らせる
-                if (error instanceof InvalidLibraryFileError) {
-                    throw error;
-                }
-                console.error('Failed to load library.json:', error);
-                console.log('Using default user data');
-                this.userData = this.createDefaultUserData();
-            }
-        }
-        
+        // 蔵書ファイルは、ブラウザにまだ保存していないデータを補うときだけ読む
+        const needsLibraryFile = stored.library === null || stored.userData === null;
+        const libraryFile = needsLibraryFile ? await fetchLibraryFileOrNull({ useCache: true }) : null;
+        const config = await fetchConfig();
+
+        this.bookManager = new BookManager(this.repository, stored.library ?? this.createInitialLibrary(libraryFile));
+        this.userData = stored.userData ?? this.createInitialUserData(libraryFile);
+        this.userData.seriesOverrides = this.readSeriesOverrides(this.userData);
+
         // Merge config into userData settings
         this.userData.settings = { ...this.userData.settings, ...config };
         
@@ -192,12 +164,33 @@ class BookLogApp {
     }
 
     /**
-     * localStorage から読んだユーザーデータから、手動のシリーズ設定を取り出す。
+     * ブラウザに蔵書を保存していないときの、最初の蔵書を作る。
+     * @param {import('./domain/library-file.js').ParsedLibraryFile|null} libraryFile - 読み込んだ蔵書ファイル。なければ null
+     * @returns {import('./adapters/local-storage-repository.js').StoredLibrary} 蔵書ファイルの蔵書。なければ空の蔵書
+     */
+    createInitialLibrary(libraryFile) {
+        return libraryFile === null ? createEmptyLibrary() : createLibraryFromFile(libraryFile);
+    }
+
+    /**
+     * ブラウザにユーザーデータを保存していないときの、最初のユーザーデータを作る。
+     * @param {import('./domain/library-file.js').ParsedLibraryFile|null} libraryFile - 読み込んだ蔵書ファイル。なければ null
+     * @returns {Object} 蔵書ファイルに書かれたユーザーデータ。なければ既定のユーザーデータ
+     */
+    createInitialUserData(libraryFile) {
+        if (libraryFile === null) {
+            return this.createDefaultUserData();
+        }
+        return this.createUserDataFromLibraryFile(libraryFile, libraryFile.settings || this.getDefaultSettings());
+    }
+
+    /**
+     * ユーザーデータから、手動のシリーズ設定を取り出す。
      *
      * キーが無いデータは、手動のシリーズ設定が無いものとして空の設定を返す。
      * キーがあれば値をそのまま返し、null などの不正な値は SeriesManager の検証で落とす。
      *
-     * @param {Object} data - localStorage から読んだユーザーデータ
+     * @param {Object} data - ユーザーデータ
      * @returns {*} bookId をキーにした手動のシリーズ設定。正しい形かはまだ確かめていない
      */
     readSeriesOverrides(data) {
@@ -1693,7 +1686,7 @@ class BookLogApp {
     }
 
     saveUserData() {
-        localStorage.setItem(STORAGE_KEYS.userData, JSON.stringify(this.userData));
+        this.repository.saveUserData(this.userData);
     }
 
     updateBookshelfSelector() {
@@ -3061,44 +3054,22 @@ class BookLogApp {
         }
 
         try {
-            console.log('🔄 サーバーからデータを同期中...');
-
-            // library.json を読み込み
-            const libraryResponse = await fetch('data/library.json', {
-                cache: 'no-store' // キャッシュを無視して最新を取得
-            });
-
-            if (!libraryResponse.ok) {
-                throw new Error('library.json の読み込みに失敗しました');
+            const libraryFile = await fetchLibraryFileOrNull({ useCache: false });
+            if (libraryFile === null) {
+                throw new DataFileReadError('data/library.json がないか、中身が空です');
             }
 
-            const text = await libraryResponse.text();
-            if (!text.trim()) {
-                throw new Error('library.json が空です');
-            }
-
-            const libraryFile = parseLibraryFile(JSON.parse(text));
-
-            // 不正な設定を localStorage に保存すると、以後の起動がすべて失敗するため、保存より前に確かめる
+            // 不正な設定を保存すると、以後の起動がすべて失敗するため、保存より前に確かめる
             this.seriesManager.assertValidSeriesOverrides(libraryFile.seriesOverrides);
 
-            this.bookManager.library = {
-                books: libraryFile.books,
-                metadata: {
-                    totalBooks: libraryFile.stats?.totalBooks || libraryFile.books.length,
-                    manuallyAdded: 0,
-                    importedFromKindle: libraryFile.books.length,
-                    lastImportDate: libraryFile.exportDate
-                }
-            };
-            await this.bookManager.saveLibrary();
-
-            this.userData = this.createUserDataFromLibraryFile(
+            const library = createLibraryFromFile(libraryFile);
+            const userData = this.createUserDataFromLibraryFile(
                 libraryFile, { ...this.userData.settings, ...libraryFile.settings }
             );
-
-            // userData の localStorage を更新
-            this.saveUserData();
+            // 保存に失敗したときに、画面のデータだけが新しくならないよう、保存してから入れ替える
+            this.repository.saveAll(library, userData);
+            this.bookManager.library = library;
+            this.userData = userData;
 
             this.reloadBooksAndSeries();
 
