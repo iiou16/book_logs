@@ -1,10 +1,11 @@
 /**
  * シリーズ詳細の画面。シリーズの全巻を並べ、本棚への追加と削除、シリーズの編集の入口を置く。
  */
+import { SeriesNotFoundError } from '../domain/errors.js';
 import { createBookCardElement } from './book-card.js';
+import { formatBookshelfLabel } from './bookshelf-label.js';
 import { html, setHtml } from './html.js';
 
-const DEFAULT_BOOKSHELF_EMOJI = '📚';
 /** 閉じるときの、消えていくアニメーションの長さ（ミリ秒）。CSS の .series-modal-overlay の transition に合わせる */
 const CLOSE_ANIMATION_MS = 300;
 
@@ -44,12 +45,12 @@ class SeriesDetailView {
      * 画面の中で切り替えても、一覧の表示モードは変えない。
      *
      * @param {string} seriesId
-     * @throws {Error} seriesId のシリーズが見つからない場合
+     * @throws {SeriesNotFoundError} seriesId のシリーズが見つからない場合
      */
     show(seriesId) {
         const series = this.findSeriesOrNull(seriesId);
         if (series === null) {
-            throw new Error(`シリーズが見つかりません: ${seriesId}`);
+            throw new SeriesNotFoundError(`シリーズが見つかりません: ${seriesId}`);
         }
 
         this.removeOverlays();
@@ -106,7 +107,7 @@ class SeriesDetailView {
                         <select id="series-bookshelf-select" class="form-select">
                             <option value="">本棚を選択...</option>
                             ${this.session.userData.bookshelves.map(bookshelf =>
-                                html`<option value="${bookshelf.id}">${bookshelf.emoji || DEFAULT_BOOKSHELF_EMOJI} ${bookshelf.name}</option>`)}
+                                html`<option value="${bookshelf.id}">${formatBookshelfLabel(bookshelf)}</option>`)}
                         </select>
                         <button id="add-series-to-bookshelf" class="btn btn-primary">
                             全${series.volumes.length}巻を追加

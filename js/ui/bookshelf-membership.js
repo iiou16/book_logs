@@ -1,6 +1,7 @@
 /**
  * 本やシリーズを、本棚に足す・本棚から外す操作。本の詳細とシリーズ詳細の、本棚の選択欄とボタンから呼ばれる。
  */
+import { BookNotFoundError, SeriesNotFoundError } from '../domain/errors.js';
 import { getBookshelf } from '../domain/user-data.js';
 import { confirmAction, showMessage } from './dialogs.js';
 
@@ -32,10 +33,13 @@ class BookshelfMembership {
         return bookshelfSelect.value === '' ? null : getBookshelf(this.session.userData, bookshelfSelect.value);
     }
 
+    /**
+     * @throws {SeriesNotFoundError} その ID のシリーズがないとき
+     */
     getSeries(seriesId) {
         const series = this.findSeriesOrNull(seriesId);
         if (series === null) {
-            throw new Error(`シリーズが見つかりません: ${seriesId}`);
+            throw new SeriesNotFoundError(`シリーズが見つかりません: ${seriesId}`);
         }
         return series;
     }
@@ -63,8 +67,10 @@ class BookshelfMembership {
 
     /**
      * 確認を取ってから、本を本棚から外して、本の詳細を閉じる。その本棚に入っていないときは、知らせて何もしない。
-     * @param {string} bookId - 外す本。蔵書にある本
+     * @param {string} bookId - 外す本
      * @param {string} bookshelfId
+     * @throws {import('../domain/errors.js').BookshelfNotFoundError} その ID の本棚がないとき
+     * @throws {BookNotFoundError} 外す本が蔵書にないとき
      */
     async removeBookFromBookshelf(bookId, bookshelfId) {
         const bookshelf = getBookshelf(this.session.userData, bookshelfId);
@@ -72,7 +78,11 @@ class BookshelfMembership {
             showMessage(`📚 この本は「${bookshelf.name}」にありません`);
             return;
         }
-        const { title } = this.session.books.find(book => book.bookId === bookId);
+        const book = this.session.books.find(candidate => candidate.bookId === bookId);
+        if (book === undefined) {
+            throw new BookNotFoundError(`本が見つかりません: ${bookId}`);
+        }
+        const { title } = book;
         if (!confirmAction(`📚 「${title}」を「${bookshelf.name}」から除外しますか？\n\n⚠️ 本自体は削除されず、この本棚からのみ削除されます。`)) {
             return;
         }

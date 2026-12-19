@@ -98,12 +98,26 @@ class InvalidSettingsError extends Error {
     }
 }
 
+/**
+ * 指定した ID のシリーズが、今の蔵書から判定したシリーズにないことを表す。
+ */
+class SeriesNotFoundError extends Error {
+    /**
+     * @param {string} message - どの ID のシリーズがないかを含むメッセージ
+     */
+    constructor(message) {
+        super(message);
+        this.name = 'SeriesNotFoundError';
+    }
+}
+
 export {
     InvalidBookRecordError,
     InvalidLibraryFileError,
     BookNotFoundError,
     DuplicateBookError,
     BookshelfNotFoundError,
+    SeriesNotFoundError,
     InvalidUserDataError,
     InvalidSettingsError
 };
