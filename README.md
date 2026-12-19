@@ -159,6 +159,7 @@ virtual-bookshelf/
 │   ├── usecases/          # ユースケース層（操作の流れ）
 │   │   ├── library-session.js # 蔵書とユーザーデータの状態を持ち、操作を受けて保存し、変更を知らせる
 │   │   ├── highlights-loader.js # 本のハイライトの読み込み
+│   │   ├── series-catalog.js # 蔵書から判定した今のシリーズ（蔵書やシリーズ設定が変わるたびに判定し直す）
 │   │   ├── import-books.js # Kindle のファイルから読んだ本のうち、蔵書にない本の取り込み
 │   │   └── transfer-library.js # 蔵書と設定のエクスポート、蔵書ファイルの適用、蔵書のクリア
 │   ├── adapters/          # アダプター層（保存先や外部とのやり取り）
@@ -173,6 +174,11 @@ virtual-bookshelf/
 │   │   ├── html.js        # 値をエスケープして HTML を組み立てる。要素に HTML を入れる、ただ 1 つの口
 │   │   ├── memo-html.js   # メモの表示（リンクと改行）
 │   │   ├── dialogs.js     # 利用者への通知と確認の窓口
+│   │   ├── startup-view.js # 起動中の表示と、起動に失敗したときの表示
+│   │   ├── operation-failure-notice.js # 画面のどこにも受けられなかった、操作の失敗の知らせ
+│   │   ├── book-links.js  # 本の表紙の URL と、ストアや Kindle for Web へのリンクの組み立て
+│   │   ├── lazy-image-loader.js # 表紙画像の遅延読み込み
+│   │   ├── book-count-view.js # 蔵書の冊数の表示
 │   │   ├── book-list-view.js # 本の一覧（検索、絞り込み、並び順、ページ、表示の設定）
 │   │   ├── book-card.js   # 一覧とシリーズ詳細に並べる、本とシリーズのカード
 │   │   ├── pagination-view.js # 一覧のページ送り
@@ -187,6 +193,7 @@ virtual-bookshelf/
 │   │   ├── bookshelf-manager-view.js # 本棚の管理画面（作成、編集、削除、並べ替え）
 │   │   ├── bookshelf-drag-reorder.js # 本棚の管理画面の、ドラッグでの並べ替え
 │   │   ├── bookshelf-overview-view.js # 本棚の一覧（プレビュー、本棚の切り替え）
+│   │   ├── bookshelf-selector-view.js # 一覧に出す本棚を選ぶ欄
 │   │   ├── bookshelf-membership.js # 本やシリーズを、本棚に足す・本棚から外す操作
 │   │   ├── bookshelf-label.js # 本棚の、絵文字つきの名前の出し方
 │   │   ├── import-view.js # Kindle の取り込みの画面（ファイルを選ぶ、取り込む本を選ぶ）
@@ -196,8 +203,6 @@ virtual-bookshelf/
 │   │   ├── share-view.js  # 共有ページを作る画面と、作った共有ページを開く操作
 │   │   ├── static-page-html.js # 共有ページの HTML の組み立て
 │   │   └── data-transfer-view.js # エクスポート、サーバーデータの適用、蔵書のクリアのボタン
-│   ├── bookshelf.js       # メイン機能
-│   ├── book-manager.js    # 本の表紙の URL と、ストアや Kindle for Web へのリンクの組み立て
 ├── templates/
 │   └── bookshelf-template.html # 静的ページテンプレート
 ├── static/                 # 静的ページファイル（手動配置・Git管理外）
@@ -536,7 +541,7 @@ git push origin main
 
 ### 機能の追加
 
-- 新機能は適切なクラス（BookLogApp/BookManager等）に追加
+- 新機能は、層に合うフォルダ（`js/domain` `js/usecases` `js/adapters` `js/ui`）に部品として足し、`js/main.js` でつなぐ
 - スタイリングは`css/bookshelf.css`に追加
 
 ### Amazon Associatesの設定

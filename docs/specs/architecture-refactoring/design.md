@@ -115,6 +115,11 @@ js/
 | `ui/memo-html.js` | 画面 | メモの表示。`[文字](URL)` のリンクと改行を HTML にする | R-安全-3 |
 | `ui/dialogs.js` | 画面 | 通知（`alert`）と確認（`confirm`）の窓口。`prompt` は使っていないので、口を作らない | R-構成-2 |
 | `ui/*-view.js` | 画面 | 画面ごとに 1 ファイル。一覧、本の詳細、シリーズ詳細、シリーズの編集、本棚の管理、本棚の一覧、取り込み、本の追加、共有、データの出し入れ（エクスポート、サーバーデータの適用、蔵書のクリア）、ハイライト。複数の画面が使う本のカードは `ui/book-card.js` に置く。本の詳細は、HTML の組み立てを `ui/book-detail-html.js` に、編集欄の読み取りと確かめを `ui/book-edit-form.js` に分ける。シリーズの編集は、チェックと巻数欄の状態と、一覧に出す本の求め方を、画面の要素に触れない `ui/series-editor-selection.js` に分ける。`ui/series-editor-view.js` は 200 行を超える（約 280 行）。残っているのは、画面の骨組みの HTML、入力とボタンの配線、保存の流れで、どれも 1 つの画面を開いてから閉じるまでの状態（開いている要素、選択の状態）を共有するため、これ以上は分けない。本棚は、管理画面（`ui/bookshelf-manager-view.js`、ドラッグでの並べ替えは `ui/bookshelf-drag-reorder.js`）、本棚の一覧（`ui/bookshelf-overview-view.js`）、本やシリーズを本棚に足す・外す操作（`ui/bookshelf-membership.js`）に分ける。本棚を映す画面は、`LibrarySession` を購読して、本棚が変わったときに自分で描き直す。本を手で足す画面は、商品コードの欄（`ui/product-code-book-form.js`）と Google Play Books の欄（`ui/google-book-form.js`）を分け、画面（`ui/add-book-view.js`）は、開閉・タブ・蔵書に足して結果を出すことを受け持つ。一覧のうち、ページ送りは `ui/pagination-view.js`、ドラッグでの並べ替えは `ui/book-drag-reorder.js` に分ける。`ui/book-list-view.js` は 200 行を超える（約 250 行）。一覧の条件（本棚、検索、星評価、並び順、ページ、表示の設定）は 1 つの状態としてまとめて変わり、どれを変えても同じ描き直しに行き着くので、分けずに 1 つにしている | R-構成-4 |
+| `usecases/series-catalog.js` | ユースケース | 蔵書から判定した今のシリーズを持ち、蔵書か手動のシリーズ設定が変わるたびに判定し直す | R-構成-5 |
+| `ui/book-links.js` | 画面 | 本の表紙の URL と、ストアや Kindle for Web へのリンクを組み立てる純粋な関数。データの URL を `ui/html.js` で確かめるため、画面の層に置く | R-テスト-1、R-安全-1 |
+| `ui/startup-view.js` | 画面 | 読み込み中の表示と、起動に失敗した理由の表示 | R-失敗-1 |
+| `ui/operation-failure-notice.js` | 画面 | 画面のどこにも受けられなかった操作の失敗を、利用者に知らせる | R-失敗-1 |
+| `ui/lazy-image-loader.js` `ui/book-count-view.js` `ui/bookshelf-selector-view.js` | 画面 | 表紙画像の遅延読み込み、蔵書の冊数の表示、一覧に出す本棚を選ぶ欄 | R-構成-4 |
 | `main.js` | 画面 | 部品を作ってつなぎ、起動時の失敗を画面に出す | R-失敗-1 |
 
 ### 2.3 データの形と流れ
@@ -270,6 +275,10 @@ setHtml(container, list);
 どの関数も同じ抽象化の高さにあり、半分以上が説明のコメントである。本棚、メモ、並び順で分けると、
 本の ID を変える・消すときに全部をまとめて直す関数の置き場がなくなるため、分けない。`usecases/library-session.js` も同じ理由で 200 行を超える。
 
+`main.js` も 200 行を超える。中身は、部品を作って、互いの呼び出しをつなぐ処理だけで、判定や計算を持たない。
+画面は互いを呼び合うため、つなぐ処理をファイルに分けると、どの画面がどの画面を呼ぶかを 1 か所で読めなくなるので、分けない。
+作った部品は 1 つの入れ物（`AppParts`）に置き、後から作る画面も、呼ばれる時点でそこから引けるようにする。
+
 ## 3. 決めたこと
 
 設計のうち選び方が分かれた点と、採った案（2026-12-19 に決定）。
@@ -286,8 +295,7 @@ setHtml(container, list);
 - `file://` では動かない。今も `data/` を `fetch` で読むため HTTP での配信が前提で、条件は変わらない
 - `js/` に `package.json`（`{"type": "module"}`）を置き、Node.js でもモジュールとして読めるようにする。
   ユニットテストは `import` で読み込み、`new Function('window', source)` で読む今の方法はやめる
-- E2E テストと移行中の画面が使う `window.bookshelf` は、画面の分割が終わるまで `main.js` が置く。
-  分割が終わったら、テストが内部の状態を読まないように直して、消す
+- アプリの部品を `window` に置かない。E2E テストは、画面の表示、ブラウザに保存されたデータ、エクスポートしたファイルで確かめる
 
 ## 4. 移し方
 
