@@ -314,3 +314,34 @@ for (const [name, content, reason] of [
         await expect(page.locator('#book-selection')).toBeHidden();
     });
 }
+
+test('インポート済みの本を隠したまま、後ろにある新しい本を選んで取り込むと、選んだ本が蔵書に入る', async ({ page }) => {
+    const [newBook, existingBook] = NEW_AND_EXISTING_FILE_BOOKS;
+    await openBookSelection(page, [existingBook, newBook]);
+    await expect(page.locator('#book-list .book-selection-item')).toHaveCount(1);
+    await page.locator('#book-list input[type="checkbox"]').check();
+
+    await page.locator('#import-selected-books').click();
+
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT + 1);
+    const titles = await page.evaluate(() => window.bookshelf.session.books.map(book => book.title));
+    expect(titles).toContain(newBook.title);
+});
+
+test('取り込んだ本を保存できなかったら、保存できなかったことを知らせて、取り込んだとは出さない', async ({ page }) => {
+    const messages = collectDialogMessages(page);
+    await openBookSelection(page, FIRST_FILE_BOOKS);
+    await page.locator('#select-all-books').click();
+    await page.evaluate(() => {
+        Storage.prototype.setItem = () => {
+            throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        };
+    });
+
+    await page.locator('#import-selected-books').click();
+
+    await expect.poll(() => messages).toHaveLength(1);
+    expect(messages[0]).toContain('保存できませんでした');
+    await expect(page.locator('#import-results')).toBeHidden();
+    await expect(page.locator('#import-selected-books')).toBeEnabled();
+});

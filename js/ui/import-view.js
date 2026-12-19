@@ -2,7 +2,7 @@
  * Kindle の取り込みの画面。ファイルを選び、ファイルの本から取り込む本を選んで、蔵書に足す。
  */
 import { KindleFileFormatError } from '../adapters/errors.js';
-import { parseKindleFile } from '../adapters/kindle-file-parser.js';
+import { readKindleFile } from '../adapters/kindle-file-parser.js';
 import { createExistingBookChecker, importKindleBooks } from '../usecases/import-books.js';
 import { showMessage } from './dialogs.js';
 import { html, setHtml } from './html.js';
@@ -84,9 +84,8 @@ class ImportView {
             return;
         }
 
-        const text = await file.text();
         try {
-            this.pendingBooks = parseKindleFile(text);
+            this.pendingBooks = await readKindleFile(file);
         } catch (error) {
             if (!(error instanceof KindleFileFormatError)) {
                 throw error;
@@ -156,7 +155,15 @@ class ImportView {
             return;
         }
 
-        const result = await importKindleBooks(this.session, selectedBooks, this.getNow().getTime());
+        // 取り込みが終わる前にもう一度押されると、同じ本を二重に足そうとして失敗するため、終わるまで押せなくする
+        const importButton = document.getElementById('import-selected-books');
+        importButton.disabled = true;
+        let result;
+        try {
+            result = await importKindleBooks(this.session, selectedBooks, this.getNow().getTime());
+        } finally {
+            this.updateSelectedCount();
+        }
         this.showResult(result);
         this.onImported();
         this.selection.style.display = 'none';

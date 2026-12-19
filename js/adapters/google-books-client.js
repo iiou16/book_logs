@@ -20,7 +20,7 @@ const COVER_IMAGE_SIZES = ['extraLarge', 'large', 'medium', 'small', 'thumbnail'
  * @param {typeof fetch} fetchFunction
  * @param {string} url
  * @returns {Promise<Object>}
- * @throws {GoogleBooksRequestError} 通信できないとき、サーバーが失敗を返したとき、答えが JSON のオブジェクトでないとき
+ * @throws {GoogleBooksRequestError} 通信できないとき、サーバーが失敗を返したとき、答えを JSON のオブジェクトとして読めないとき
  */
 async function requestJson(fetchFunction, url) {
     let response;
@@ -41,10 +41,11 @@ async function requestJson(fetchFunction, url) {
     try {
         data = await response.json();
     } catch (error) {
-        if (!(error instanceof SyntaxError)) {
+        // 本文が JSON でなければ SyntaxError、本文を受け取る途中で通信が切れれば TypeError で拒否する
+        if (!(error instanceof SyntaxError || error instanceof TypeError)) {
             throw error;
         }
-        throw new GoogleBooksRequestError(`Google Books の答えが JSON ではありません: ${url}`, { cause: error });
+        throw new GoogleBooksRequestError(`Google Books の答えを JSON として読めません: ${url}`, { cause: error });
     }
     if (data === null || typeof data !== 'object' || Array.isArray(data)) {
         throw new GoogleBooksRequestError(`Google Books の答えの形が違います: ${url}`);

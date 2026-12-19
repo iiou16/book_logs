@@ -43,7 +43,7 @@ class DataFileReadError extends Error {
 }
 
 /**
- * 取り込もうとしたファイルが、Kindle の本の一覧として読めないことを表す。
+ * 取り込もうとしたファイルが、Kindle の本の一覧として読めないことを表す。ファイルを開けない場合も含む。
  */
 class KindleFileFormatError extends Error {
     /**

@@ -37,4 +37,25 @@ function parseKindleFile(text) {
     });
 }
 
-export { parseKindleFile };
+/**
+ * 利用者が選んだ Kindle のファイルを読んで、本の配列に変える。
+ * @param {Blob} file - 利用者が選んだファイル
+ * @returns {Promise<import('../domain/book.js').BookRecord[]>} ファイルにある順の本
+ * @throws {KindleFileFormatError} ファイルを開けないとき（選んだ後に消された、読む権限がない、など）と、
+ *     中身を本の配列として読めないとき
+ */
+async function readKindleFile(file) {
+    let text;
+    try {
+        text = await file.text();
+    } catch (error) {
+        // ブラウザは、ファイルを開けないときに DOMException（NotFoundError、NotReadableError）で拒否する
+        if (!(error instanceof DOMException)) {
+            throw error;
+        }
+        throw new KindleFileFormatError(`ファイルを開けません（${error.message}）`, { cause: error });
+    }
+    return parseKindleFile(text);
+}
+
+export { parseKindleFile, readKindleFile };

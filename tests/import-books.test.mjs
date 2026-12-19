@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GoogleBooksRequestError, KindleFileFormatError } from '../js/adapters/errors.js';
 import { GoogleBooksClient } from '../js/adapters/google-books-client.js';
-import { parseKindleFile } from '../js/adapters/kindle-file-parser.js';
+import { parseKindleFile, readKindleFile } from '../js/adapters/kindle-file-parser.js';
 import {
     createGoogleBookRecord, createManualBookRecord, isAmazonProductCode, isGoogleVolumeId
 } from '../js/domain/book.js';
@@ -68,7 +68,35 @@ describe('parseKindleFile', () => {
     }
 });
 
+describe('readKindleFile', () => {
+    test('選んだファイルの中身を、本に変える', async () => {
+        const file = new Blob([JSON.stringify([{ bookId: 'K1', title: '本 1' }])]);
+
+        assert.deepEqual((await readKindleFile(file)).map(book => book.bookId), ['K1']);
+    });
+
+    test('ファイルを開けないときは、KindleFileFormatError にする', async () => {
+        const unreadableFile = { text: async () => {
+            throw new DOMException('A requested file or directory could not be found.', 'NotFoundError');
+        } };
+
+        await assert.rejects(readKindleFile(unreadableFile), error =>
+            error instanceof KindleFileFormatError && /ファイルを開けません/.test(error.message));
+    });
+});
+
 describe('importKindleBooks', () => {
+    test('保存できなかったときは、拒否して、蔵書を変えない', async () => {
+        const { session, repository } = createSession();
+        repository.save = async () => {
+            throw new Error('保存できません');
+        };
+
+        await assert.rejects(importKindleBooks(session, [{ bookId: 'C', title: '本 C' }], IMPORTED_AT), /保存できません/);
+
+        assert.deepEqual(session.books.map(book => book.bookId), ['A', 'B']);
+    });
+
     test('蔵書にない本だけを、Kindle から取り込んだ本として足し、足さなかった数を数える', async () => {
         const { session } = createSession();
 
@@ -157,6 +185,21 @@ describe('GoogleBooksClient', () => {
         };
 
         await assert.rejects(new GoogleBooksClient(failingFetch).getVolume('abcde'), GoogleBooksRequestError);
+    });
+
+    test('答えを受け取る途中で通信が切れたときは、GoogleBooksRequestError にする', async () => {
+        const cutOffFetch = async () => ({ ok: true, status: 200, json: async () => {
+            throw new TypeError('network error');
+        } });
+
+        await assert.rejects(new GoogleBooksClient(cutOffFetch).getVolume('abcde'), GoogleBooksRequestError);
+    });
+
+    test('ISBN として見つからず、語として探す問い合わせが失敗したときは、GoogleBooksRequestError にする', async () => {
+        const stub = createFetchStub({ [ISBN_URL]: { json: {} }, [KEYWORD_URL]: { ok: false, status: 500, json: {} } });
+
+        await assert.rejects(
+            new GoogleBooksClient(stub.fetch).findVolumeByProductCodeOrNull('B012345678'), GoogleBooksRequestError);
     });
 
     test('答えが JSON でないときは、GoogleBooksRequestError にする', async () => {

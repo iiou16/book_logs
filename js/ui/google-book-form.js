@@ -38,6 +38,8 @@ class GoogleBookForm {
     bindControls() {
         document.getElementById('fetch-google-book-info').addEventListener('click', () => this.fetchBookInfo());
         document.getElementById('add-from-google').addEventListener('click', () => this.addBookFromInputs());
+        // 欄の下の知らせは、問い合わせたボリューム ID についてのものなので、ID を書き換えたら消す
+        this.volumeIdInput.addEventListener('input', () => this.hideStatus());
         this.volumeIdInput.addEventListener('keypress', event => {
             if (event.key === 'Enter') {
                 event.preventDefault();
@@ -58,6 +60,16 @@ class GoogleBookForm {
         this.status.className = `google-status ${type}`;
         this.status.textContent = message;
         this.status.style.display = 'block';
+    }
+
+    /**
+     * 欄のボリューム ID が、問い合わせたときのままかを返す。
+     * 答えを待つ間に、利用者がボリューム ID を書き換えると、届いた答えは欄の本のものではなくなる。
+     * @param {string} volumeId - 問い合わせたボリューム ID
+     * @returns {boolean}
+     */
+    isWaitingFor(volumeId) {
+        return this.volumeIdInput.value.trim() === volumeId;
     }
 
     /** ボリューム ID から、タイトルと著者を調べて、欄に入れる。調べられないときは、手で入れるように知らせる。 */
@@ -85,13 +97,25 @@ class GoogleBookForm {
             if (!(error instanceof GoogleBooksRequestError)) {
                 throw error;
             }
-            this.showStatus('error', '自動取得に失敗しました。手動で入力してください。');
+            // 利用者には手で入れてもらえば足りるが、失敗の原因は、調べられるようにコンソールに残す
+            console.error(error);
+            if (this.isWaitingFor(volumeId)) {
+                this.showStatus('error', '自動取得に失敗しました。手動で入力してください。');
+            }
+            return;
+        }
+        if (!this.isWaitingFor(volumeId)) {
             return;
         }
         this.titleInput.value = volume.title ?? '';
         this.authorsInput.value = volume.authors ?? '';
         this.fetchedCover = { volumeId, coverImageUrl: volume.coverImageUrl };
-        this.showStatus('success', '書籍情報を取得しました');
+        if (volume.title === null) {
+            this.showStatus('error', 'タイトルを取得できませんでした。手動で入力してください。');
+            this.titleInput.focus();
+        } else {
+            this.showStatus('success', '書籍情報を取得しました');
+        }
     }
 
     /** 欄の内容で、本を蔵書に足して、欄を空に戻す。入力に不備があれば、知らせて何もしない。 */

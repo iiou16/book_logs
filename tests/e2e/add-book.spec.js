@@ -25,6 +25,8 @@ test.beforeEach(async ({ page }) => {
     await serveFixtureData(page);
     await page.route('https://images-na.ssl-images-amazon.com/**', route => route.abort());
     await page.route('https://books.example/**', route => route.abort());
+    // 答えを差し込んでいない問い合わせが、実際の Google Books に出ていかないようにする。後から登録した差し込みが先に使われる
+    await page.route('https://www.googleapis.com/**', route => route.abort());
     await page.goto('/');
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
     await page.locator('#add-book-manually').click();
@@ -36,7 +38,7 @@ test.beforeEach(async ({ page }) => {
  * @param {{isbn: Object[], keyword: Object[]}} results - ISBN としての検索と、語としての検索で返す本
  */
 async function serveGoogleBooksSearch(page, results) {
-    await page.route('https://www.googleapis.com/books/v1/volumes?**', route => {
+    await page.route(/^https:\/\/www\.googleapis\.com\/books\/v1\/volumes\?/, route => {
         const query = new URL(route.request().url()).searchParams.get('q');
         return route.fulfill({ json: { items: query.startsWith('isbn:') ? results.isbn : results.keyword } });
     });
@@ -50,6 +52,43 @@ async function serveGoogleBooksSearch(page, results) {
  */
 async function readBook(page, bookId) {
     return page.evaluate(id => window.bookshelf.session.books.find(book => book.bookId === id), bookId);
+}
+
+/**
+ * これ以降の、ブラウザへの保存を失敗させる。
+ * @param {import('@playwright/test').Page} page
+ */
+async function failStorageWrites(page) {
+    await page.evaluate(() => {
+        Storage.prototype.setItem = () => {
+            throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        };
+    });
+}
+
+/**
+ * Google Books の、ボリューム ID の本の問い合わせを、答えを返すように言われるまで待たせる。
+ * @param {import('@playwright/test').Page} page
+ * @param {string} volumeId
+ * @returns {Promise<{respond: function(): Promise<void>}>} respond を呼ぶと、GOOGLE_VOLUME を答えとして返す
+ */
+async function holdGoogleVolumeResponse(page, volumeId) {
+    /** @type {function(): void} */
+    let release;
+    const released = new Promise(resolve => {
+        release = resolve;
+    });
+    const responded = page.waitForResponse(`https://www.googleapis.com/books/v1/volumes/${volumeId}`);
+    await page.route(`https://www.googleapis.com/books/v1/volumes/${volumeId}`, async route => {
+        await released;
+        await route.fulfill({ json: GOOGLE_VOLUME });
+    });
+    return {
+        respond: async () => {
+            release();
+            await responded;
+        }
+    };
 }
 
 test.describe('商品コードで足す', () => {
@@ -132,8 +171,57 @@ test.describe('商品コードで足す', () => {
         await page.locator('#add-manually').click();
 
         await expect.poll(() => dialogMessages).toHaveLength(1);
+        expect(dialogMessages[0]).toContain('❌ 追加に失敗しました: ');
         expect(dialogMessages[0]).toContain('この本は既に蔵書に追加されています');
         expect((await readBook(page, EXISTING_ASIN)).title).toBe('冒険譚 1');
+    });
+
+    test('足した本を保存できなかったら、保存できなかったことを知らせて、足したとは出さない', async ({ page }) => {
+        await page.locator('#manual-asin').fill(NEW_ASIN);
+        await page.locator('#manual-title').fill('保存できない本');
+        await failStorageWrites(page);
+
+        await page.locator('#add-manually').click();
+
+        await expect.poll(() => dialogMessages).toHaveLength(1);
+        expect(dialogMessages[0]).toContain('保存できませんでした');
+        await expect(page.locator('#add-book-results')).toBeHidden();
+        expect(await readBook(page, NEW_ASIN)).toBeUndefined();
+    });
+
+    test('自動取得で見つかった本にタイトルも著者もないと、欄を空にして、手で入れるように欄の下に出す', async ({ page }) => {
+        await serveGoogleBooksSearch(page, { isbn: [{ volumeInfo: {} }], keyword: [] });
+        await page.locator('#manual-asin').fill(NEW_ASIN);
+        await page.locator('#manual-title').fill('前に入れたタイトル');
+
+        await page.locator('#fetch-book-info').click();
+
+        await expect(page.locator('#asin-status')).toHaveText('❌ 情報取得できませんでした。手動で入力してください。');
+        await expect(page.locator('#manual-title')).toHaveValue('');
+        await expect(page.locator('#manual-authors')).toHaveValue('');
+    });
+
+    test('自動取得の答えを待つ間に画面を閉じると、届いた答えを欄に入れない', async ({ page }) => {
+        /** @type {function(): void} */
+        let release;
+        const released = new Promise(resolve => {
+            release = resolve;
+        });
+        await page.route(/^https:\/\/www\.googleapis\.com\/books\/v1\/volumes\?/, async route => {
+            await released;
+            await route.fulfill({ json: { items: [GOOGLE_VOLUME] } });
+        });
+        await page.locator('#manual-asin').fill(NEW_ASIN);
+        await page.locator('#fetch-book-info').click();
+        await expect(page.locator('#fetch-book-info')).toBeDisabled();
+        await page.locator('#add-book-modal-close').click();
+
+        release();
+
+        await expect(page.locator('#fetch-book-info')).toBeEnabled();
+        await page.locator('#add-book-manually').click();
+        await expect(page.locator('#manual-title')).toHaveValue('');
+        await expect(page.locator('#asin-status')).toBeHidden();
     });
 
     test('足した本は、手で足した本として、商品コードから作った表紙の URL を持つ', async ({ page }) => {
@@ -290,8 +378,34 @@ test.describe('Google Play Books の本を足す', () => {
         await page.locator('#add-from-google').click();
 
         await expect.poll(() => dialogMessages).toHaveLength(1);
-        expect(dialogMessages[0]).toContain('この本は既に蔵書に追加されています');
+        expect(dialogMessages[0]).toMatch(/^追加に失敗しました: .*この本は既に蔵書に追加されています/);
         await expect(page.locator('#google-title')).toHaveValue('同じ ID の本');
+    });
+
+    test('自動取得で見つかった本にタイトルも著者もないと、欄を空にして、タイトルを手で入れるように欄の下に出す', async ({ page }) => {
+        await page.route(`https://www.googleapis.com/books/v1/volumes/${VOLUME_ID}`, route =>
+            route.fulfill({ json: { volumeInfo: {} } }));
+        await page.locator('#google-volume-id').fill(VOLUME_ID);
+        await page.locator('#google-title').fill('前に入れたタイトル');
+
+        await page.locator('#fetch-google-book-info').click();
+
+        await expect(page.locator('#google-status')).toHaveText('タイトルを取得できませんでした。手動で入力してください。');
+        await expect(page.locator('#google-title')).toHaveValue('');
+        await expect(page.locator('#google-authors')).toHaveValue('');
+    });
+
+    test('自動取得の答えを待つ間にボリューム ID を書き換えると、届いた答えを欄に入れない', async ({ page }) => {
+        const held = await holdGoogleVolumeResponse(page, VOLUME_ID);
+        await page.locator('#google-volume-id').fill(VOLUME_ID);
+        await page.locator('#fetch-google-book-info').click();
+        await expect(page.locator('#google-status')).toHaveText('書籍情報を取得中...');
+        await page.locator('#google-volume-id').fill('otherVolume1');
+
+        await held.respond();
+
+        await expect(page.locator('#google-status')).toBeHidden();
+        await expect(page.locator('#google-title')).toHaveValue('');
     });
 
     test('足すと、結果を出して、入力欄を空に戻す', async ({ page }) => {

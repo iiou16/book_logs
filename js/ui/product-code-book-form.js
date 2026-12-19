@@ -38,7 +38,10 @@ class ProductCodeBookForm {
         this.codeInput.addEventListener('keypress', event => {
             if (event.key === 'Enter') {
                 event.preventDefault();
-                this.fetchBookInfo();
+                // 取得中はボタンを押せなくしているので、キーからも重ねて取得しない
+                if (!this.fetchButton.disabled) {
+                    this.fetchBookInfo();
+                }
             }
         });
     }
@@ -69,6 +72,16 @@ class ProductCodeBookForm {
         }
     }
 
+    /**
+     * 欄の商品コードが、問い合わせたときのままかを返す。
+     * 答えを待つ間に、利用者が商品コードを書き換えたり、画面を閉じたりすると、届いた答えは欄の本のものではなくなる。
+     * @param {string} productCode - 問い合わせた商品コード
+     * @returns {boolean}
+     */
+    isWaitingFor(productCode) {
+        return this.codeInput.value.trim() === productCode;
+    }
+
     /** 商品コードから、タイトルと著者を調べて、欄に入れる。見つからないときと、調べられないときは、手で入れるように知らせる。 */
     async fetchBookInfo() {
         const productCode = this.codeInput.value.trim();
@@ -86,6 +99,10 @@ class ProductCodeBookForm {
         this.fetchButton.textContent = FETCH_BUTTON_LABELS.loading;
         try {
             const volume = await this.googleBooks.findVolumeByProductCodeOrNull(productCode);
+            if (!this.isWaitingFor(productCode)) {
+                this.hideStatus();
+                return;
+            }
             // タイトルのない答えは、欄に入れるものがないので、見つからなかったときと同じに扱う
             const title = volume?.title ?? '';
             this.titleInput.value = title;
@@ -100,7 +117,13 @@ class ProductCodeBookForm {
             if (!(error instanceof GoogleBooksRequestError)) {
                 throw error;
             }
-            this.showStatus('error', '❌ 取得に失敗しました。手動で入力してください。');
+            // 利用者には手で入れてもらえば足りるが、失敗の原因は、調べられるようにコンソールに残す
+            console.error(error);
+            if (this.isWaitingFor(productCode)) {
+                this.showStatus('error', '❌ 取得に失敗しました。手動で入力してください。');
+            } else {
+                this.hideStatus();
+            }
         } finally {
             this.fetchButton.disabled = false;
             this.fetchButton.textContent = FETCH_BUTTON_LABELS.idle;
