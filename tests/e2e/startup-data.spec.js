@@ -242,3 +242,34 @@ test('config.json を取得できなければ、起動を止めて、どのフ�
 
     await expect(page.locator('.error-message')).toContainText('data/config.json を取得できませんでした');
 });
+
+test('config.json の設定の値が不正なら、起動を止めて、どの項目かを画面に出す', async ({ page }) => {
+    await page.route('**/data/config.json', route => route.fulfill({ json: { coverSize: 'huge' } }));
+
+    await page.reload();
+
+    await expect(page.locator('.error-message')).toContainText('設定 coverSize の値（"huge"）が不正です');
+});
+
+test('保存されている設定の値が不正なら、起動を止めて、どの項目かを画面に出す', async ({ page }) => {
+    await page.route('**/data/config.json', route => route.fulfill({ json: {} }));
+    await replaceStoredItems(page, {
+        [LIBRARY_KEY]: JSON.stringify(STORED_LIBRARY),
+        [USER_DATA_KEY]: JSON.stringify({ ...STORED_USER_DATA, settings: { sortDirection: 'up' } })
+    });
+
+    await page.reload();
+
+    await expect(page.locator('.error-message')).toContainText('設定 sortDirection の値（"up"）が不正です');
+});
+
+test('保存されているユーザーデータの項目の形が不正なら、起動を止めて、どの項目かを画面に出す', async ({ page }) => {
+    await replaceStoredItems(page, {
+        [LIBRARY_KEY]: JSON.stringify(STORED_LIBRARY),
+        [USER_DATA_KEY]: JSON.stringify({ ...STORED_USER_DATA, notes: [] })
+    });
+
+    await page.reload();
+
+    await expect(page.locator('.error-message')).toContainText('ユーザーデータの notes が正しい形ではありません');
+});

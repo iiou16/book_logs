@@ -19,6 +19,12 @@ const LIBRARY = Object.freeze({
     metadata: { totalBooks: 1, manuallyAdded: 1, importedFromKindle: 0, lastImportDate: null }
 });
 const USER_DATA = Object.freeze({ notes: { B000000001: { memo: 'メモ', rating: 3 } }, bookshelves: [] });
+const OLD_LIBRARY = Object.freeze({
+    books: [],
+    metadata: { totalBooks: 0, manuallyAdded: 0, importedFromKindle: 0, lastImportDate: null }
+});
+const OLD_USER_DATA = Object.freeze({ notes: {}, bookshelves: [] });
+const OLD_SNAPSHOT = Object.freeze({ library: OLD_LIBRARY, userData: OLD_USER_DATA });
 
 /**
  * localStorage の代わりに使う保存先を作る。
@@ -27,13 +33,14 @@ const USER_DATA = Object.freeze({ notes: { B000000001: { memo: 'メモ', rating:
  */
 function createStorage(initialItems = {}, failingWriteIndexes = []) {
     const items = new Map(Object.entries(initialItems));
-    let writeCount = 0;
+    const writtenKeys = [];
     return {
         items,
+        writtenKeys,
         getItem: key => (items.has(key) ? items.get(key) : null),
         setItem: (key, value) => {
-            writeCount += 1;
-            if (failingWriteIndexes.includes(writeCount)) {
+            writtenKeys.push(key);
+            if (failingWriteIndexes.includes(writtenKeys.length)) {
                 throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
             }
             items.set(key, value);
@@ -44,124 +51,159 @@ function createStorage(initialItems = {}, failingWriteIndexes = []) {
     };
 }
 
+/** 古い蔵書と古いユーザーデータが保存されている保存先の中身 */
+function createOldItems() {
+    return {
+        [STORAGE_KEYS.library]: JSON.stringify(OLD_LIBRARY),
+        [STORAGE_KEYS.userData]: JSON.stringify(OLD_USER_DATA)
+    };
+}
+
 describe('LocalStorageLibraryRepository.load', () => {
-    test('何も保存されていなければ、蔵書もユーザーデータも null を返す', () => {
+    test('何も保存されていなければ、蔵書もユーザーデータも null を返す', async () => {
         const repository = new LocalStorageLibraryRepository(createStorage());
 
-        assert.deepEqual(repository.load(), { library: null, userData: null });
+        assert.deepEqual(await repository.load(), { library: null, userData: null });
     });
 
-    test('保存した蔵書とユーザーデータを、そのまま読める', () => {
+    test('保存した蔵書とユーザーデータを、そのまま読める', async () => {
         const storage = createStorage();
-        new LocalStorageLibraryRepository(storage).saveAll(LIBRARY, USER_DATA);
+        await new LocalStorageLibraryRepository(storage).save({ library: LIBRARY, userData: USER_DATA }, OLD_SNAPSHOT);
 
-        const stored = new LocalStorageLibraryRepository(storage).load();
+        const stored = await new LocalStorageLibraryRepository(storage).load();
 
         assert.deepEqual(stored, { library: LIBRARY, userData: USER_DATA });
     });
 
-    test('片方だけ保存されていれば、もう片方は null を返す', () => {
+    test('片方だけ保存されていれば、もう片方は null を返す', async () => {
         const storage = createStorage({ [STORAGE_KEYS.library]: JSON.stringify(LIBRARY) });
 
-        const stored = new LocalStorageLibraryRepository(storage).load();
+        const stored = await new LocalStorageLibraryRepository(storage).load();
 
         assert.deepEqual(stored, { library: LIBRARY, userData: null });
     });
 
-    test('古い形式（asin）の本を bookId に読み替え、本の項目でないものは落とす', () => {
+    test('古い形式（asin）の本を bookId に読み替え、本の項目でないものは落とす', async () => {
         const storage = createStorage({
             [STORAGE_KEYS.library]: JSON.stringify({ books: [{ asin: 'B000000002', title: '旧形式の本', memo: 'メモ' }], metadata: {} })
         });
 
-        const { library } = new LocalStorageLibraryRepository(storage).load();
+        const { library } = await new LocalStorageLibraryRepository(storage).load();
 
         assert.equal(library.books[0].bookId, 'B000000002');
         assert.equal(Object.hasOwn(library.books[0], 'memo'), false);
     });
 
+    test('集計は保存されていた値を使わず、本から数え直す。最後に取り込んだ日時は保存されていた値を使う', async () => {
+        const storage = createStorage({
+            [STORAGE_KEYS.library]: JSON.stringify({
+                books: [BOOK],
+                metadata: { totalBooks: 99, manuallyAdded: 0, importedFromKindle: 99, lastImportDate: 1700000000000 }
+            })
+        });
+
+        const { library } = await new LocalStorageLibraryRepository(storage).load();
+
+        assert.deepEqual(library.metadata, {
+            totalBooks: 1, manuallyAdded: 1, importedFromKindle: 0, lastImportDate: 1700000000000
+        });
+    });
+
     for (const [label, key] of [['蔵書', STORAGE_KEYS.library], ['ユーザーデータ', STORAGE_KEYS.userData]]) {
-        test(`${label}が JSON として壊れていれば、どのキーかが分かる CorruptStoredDataError を投げる`, () => {
+        test(`${label}が JSON として壊れていれば、どのキーかが分かる CorruptStoredDataError で拒否する`, async () => {
             const repository = new LocalStorageLibraryRepository(createStorage({ [key]: '{"books": [' }));
 
-            assert.throws(() => repository.load(), error =>
+            await assert.rejects(repository.load(), error =>
                 error instanceof CorruptStoredDataError && error.message.includes(key) && error.cause instanceof SyntaxError);
         });
 
-        test(`${label}がオブジェクトでなければ CorruptStoredDataError を投げる`, () => {
+        test(`${label}がオブジェクトでなければ CorruptStoredDataError で拒否する`, async () => {
             const repository = new LocalStorageLibraryRepository(createStorage({ [key]: '[]' }));
 
-            assert.throws(() => repository.load(), CorruptStoredDataError);
+            await assert.rejects(repository.load(), CorruptStoredDataError);
         });
     }
 
-    test('蔵書の books が配列でなければ CorruptStoredDataError を投げる', () => {
+    test('蔵書の books が配列でなければ CorruptStoredDataError で拒否する', async () => {
         const repository = new LocalStorageLibraryRepository(createStorage({ [STORAGE_KEYS.library]: '{"books": {}}' }));
 
-        assert.throws(() => repository.load(), CorruptStoredDataError);
+        await assert.rejects(repository.load(), CorruptStoredDataError);
     });
 
-    test('ID のない本があれば、その本が分かる CorruptStoredDataError を投げる', () => {
+    test('ID のない本があれば、その本が分かる CorruptStoredDataError で拒否する', async () => {
         const storage = createStorage({
             [STORAGE_KEYS.library]: JSON.stringify({ books: [BOOK, { title: 'ID のない本' }], metadata: {} })
         });
 
-        assert.throws(() => new LocalStorageLibraryRepository(storage).load(), error =>
+        await assert.rejects(new LocalStorageLibraryRepository(storage).load(), error =>
             error instanceof CorruptStoredDataError && error.message.includes('ID のない本'));
     });
 });
 
-describe('LocalStorageLibraryRepository の保存', () => {
-    test('saveAll は、蔵書を先に、ユーザーデータを後に保存する', () => {
+describe('LocalStorageLibraryRepository.save', () => {
+    test('蔵書もユーザーデータも変わっていれば、蔵書を先に、ユーザーデータを後に書く', async () => {
         const storage = createStorage();
 
-        new LocalStorageLibraryRepository(storage).saveAll(LIBRARY, USER_DATA);
+        await new LocalStorageLibraryRepository(storage).save({ library: LIBRARY, userData: USER_DATA }, OLD_SNAPSHOT);
 
-        assert.deepEqual([...storage.items.keys()], [STORAGE_KEYS.library, STORAGE_KEYS.userData]);
+        assert.deepEqual(storage.writtenKeys, [STORAGE_KEYS.library, STORAGE_KEYS.userData]);
     });
 
-    test('saveAll でユーザーデータの保存に失敗したら、蔵書を保存する前の内容に戻す', () => {
-        const oldLibrary = { books: [], metadata: {} };
-        const oldUserData = { notes: {}, bookshelves: [] };
-        const storage = createStorage(
-            { [STORAGE_KEYS.library]: JSON.stringify(oldLibrary), [STORAGE_KEYS.userData]: JSON.stringify(oldUserData) }, [2]
-        );
+    test('ユーザーデータだけが変わっていれば、蔵書は書かない', async () => {
+        const storage = createStorage();
+
+        await new LocalStorageLibraryRepository(storage).save({ library: OLD_LIBRARY, userData: USER_DATA }, OLD_SNAPSHOT);
+
+        assert.deepEqual(storage.writtenKeys, [STORAGE_KEYS.userData]);
+    });
+
+    test('蔵書だけが変わっていれば、ユーザーデータは書かない', async () => {
+        const storage = createStorage();
+
+        await new LocalStorageLibraryRepository(storage).save({ library: LIBRARY, userData: OLD_USER_DATA }, OLD_SNAPSHOT);
+
+        assert.deepEqual(storage.writtenKeys, [STORAGE_KEYS.library]);
+    });
+
+    test('ユーザーデータの保存に失敗したら、蔵書を保存する前の内容に戻す', async () => {
+        const storage = createStorage(createOldItems(), [2]);
         const repository = new LocalStorageLibraryRepository(storage);
 
-        assert.throws(() => repository.saveAll(LIBRARY, USER_DATA), StoredDataWriteError);
+        await assert.rejects(repository.save({ library: LIBRARY, userData: USER_DATA }, OLD_SNAPSHOT), StoredDataWriteError);
 
-        assert.deepEqual(new LocalStorageLibraryRepository(storage).load(), { library: oldLibrary, userData: oldUserData });
+        assert.deepEqual(Object.fromEntries(storage.items), createOldItems());
     });
 
-    test('saveAll でユーザーデータの保存に失敗したとき、蔵書を保存していなかったなら、蔵書を保存していない状態に戻す', () => {
+    test('ユーザーデータの保存に失敗したとき、蔵書を保存していなかったなら、蔵書を保存していない状態に戻す', async () => {
         const storage = createStorage({}, [2]);
         const repository = new LocalStorageLibraryRepository(storage);
 
-        assert.throws(() => repository.saveAll(LIBRARY, USER_DATA), StoredDataWriteError);
-
-        assert.deepEqual(new LocalStorageLibraryRepository(storage).load(), { library: null, userData: null });
-    });
-
-    test('saveAll で蔵書を元に戻すこともできなければ、新しい蔵書と古いユーザーデータが残ったことを伝える', () => {
-        const storage = createStorage({ [STORAGE_KEYS.library]: JSON.stringify({ books: [], metadata: {} }) }, [2, 3]);
-        const repository = new LocalStorageLibraryRepository(storage);
-
-        assert.throws(() => repository.saveAll(LIBRARY, USER_DATA), error =>
-            error instanceof StoredDataWriteError && error.message.includes('新しい蔵書と古いユーザーデータ'));
-    });
-
-    test('saveAll で蔵書の保存に失敗したら、ユーザーデータを書かない', () => {
-        const storage = createStorage({}, [1]);
-        const repository = new LocalStorageLibraryRepository(storage);
-
-        assert.throws(() => repository.saveAll(LIBRARY, USER_DATA), StoredDataWriteError);
+        await assert.rejects(repository.save({ library: LIBRARY, userData: USER_DATA }, OLD_SNAPSHOT), StoredDataWriteError);
 
         assert.equal(storage.items.size, 0);
     });
 
-    test('保存先が書き込みを断ったら、どのキーかが分かる StoredDataWriteError を投げる', () => {
+    test('蔵書を元に戻すこともできなければ、新しい蔵書と古いユーザーデータが残ったことを伝える', async () => {
+        const storage = createStorage(createOldItems(), [2, 3]);
+        const repository = new LocalStorageLibraryRepository(storage);
+
+        await assert.rejects(repository.save({ library: LIBRARY, userData: USER_DATA }, OLD_SNAPSHOT), error =>
+            error instanceof StoredDataWriteError && error.message.includes('新しい蔵書と古いユーザーデータ'));
+    });
+
+    test('蔵書の保存に失敗したら、ユーザーデータを書かない', async () => {
+        const storage = createStorage({}, [1]);
+        const repository = new LocalStorageLibraryRepository(storage);
+
+        await assert.rejects(repository.save({ library: LIBRARY, userData: USER_DATA }, OLD_SNAPSHOT), StoredDataWriteError);
+
+        assert.equal(storage.items.size, 0);
+    });
+
+    test('保存先が書き込みを断ったら、どのキーかが分かる StoredDataWriteError で拒否する', async () => {
         const repository = new LocalStorageLibraryRepository(createStorage({}, [1]));
 
-        assert.throws(() => repository.saveUserData(USER_DATA), error =>
+        await assert.rejects(repository.save({ library: OLD_LIBRARY, userData: USER_DATA }, OLD_SNAPSHOT), error =>
             error instanceof StoredDataWriteError && error.message.includes(STORAGE_KEYS.userData)
                 && error.cause instanceof DOMException);
     });

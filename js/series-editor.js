@@ -328,7 +328,7 @@ class SeriesEditor {
      * 画面での選択を保存し、本棚を描き直して画面を閉じる。
      * 入力に誤りがあるか、確認で取りやめた場合は保存せず画面を開いたままにする。
      */
-    save() {
+    async save() {
         const checkedBooks = this.bookshelf.books.filter(book => this.isSelected(book.bookId));
         const removedBookIds = [...this.state.memberBookIds].filter(bookId => !this.isSelected(bookId));
         if (checkedBooks.length === 0 && removedBookIds.length === 0) {
@@ -367,9 +367,7 @@ class SeriesEditor {
             return;
         }
 
-        this.bookshelf.userData.seriesOverrides = seriesOverrides;
-        this.bookshelf.saveUserData();
-        this.bookshelf.reloadBooksAndSeries();
+        await this.bookshelf.session.setSeriesOverrides(seriesOverrides);
         this.bookshelf.applyFilters();
         this.bookshelf.updateStats();
         this.close();

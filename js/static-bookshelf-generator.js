@@ -4,10 +4,19 @@
  * アプリと同じ場所の static/ に置いて GitHub Pages などで配信する
  */
 class StaticBookshelfGenerator {
-    constructor(bookManager, userData) {
+    /**
+     * @param {import('./book-manager.js').BookManager} bookManager - 本の検索と、本のリンク・表紙画像の URL に使う
+     * @param {import('./usecases/library-session.js').LibrarySession} session - 本棚とメモを読むセッション
+     */
+    constructor(bookManager, session) {
         this.bookManager = bookManager;
-        this.userData = userData;
+        this.session = session;
         this.baseUrl = window.location.origin + window.location.pathname.replace('index.html', '');
+    }
+
+    /** @returns {import('./domain/user-data.js').UserData} 今のユーザーデータ */
+    get userData() {
+        return this.session.userData;
     }
 
     /**
@@ -55,15 +64,14 @@ class StaticBookshelfGenerator {
      * 本棚の書籍を取得
      */
     getBookshelfBooks(bookshelfId) {
-        // 最新のuserDataを取得
-        const latestUserData = window.bookshelf ? window.bookshelf.userData : this.userData;
-        
+        const latestUserData = this.userData;
+
         const bookshelf = latestUserData.bookshelves?.find(b => b.id === bookshelfId);
         if (!bookshelf || !bookshelf.books) return [];
 
         // 本棚の書籍順序に従って取得
         let books = bookshelf.books
-            .map(bookId => this.bookManager.findBookByASIN(bookId))
+            .map(bookId => this.bookManager.findBookById(bookId))
             .filter(book => book !== undefined);
 
         // カスタム順序がある場合は適用
@@ -139,7 +147,7 @@ class StaticBookshelfGenerator {
             const userNote = this.userData.notes?.[book.bookId];
             const rating = userNote?.rating || 0;
             const memo = userNote?.memo || '';
-            const bookUrlInfo = this.bookManager.getBookUrl(book, this.userData.settings?.affiliateId);
+            const bookUrlInfo = this.bookManager.getBookUrl(book, this.userData.settings.affiliateId);
             const bookUrl = bookUrlInfo?.url || '#';
 
             // マークダウンリンクをHTMLに変換
@@ -236,18 +244,6 @@ class StaticBookshelfGenerator {
         const div = document.createElement('div');
         div.textContent = text;
         return div.innerHTML;
-    }
-
-    /**
-     * 本棚の公開設定を更新
-     */
-    updateBookshelfVisibility(bookshelfId, isPublic) {
-        const bookshelf = this.userData.bookshelves?.find(b => b.id === bookshelfId);
-        if (bookshelf) {
-            bookshelf.isPublic = isPublic;
-            bookshelf.lastUpdated = Date.now();
-            // Note: saveUserData should be called from the main application
-        }
     }
 
     /**
