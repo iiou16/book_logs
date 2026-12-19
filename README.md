@@ -176,10 +176,12 @@ virtual-bookshelf/
 │   │   ├── book-detail-view.js # 本の詳細（表示、編集、メモ、星評価、削除）
 │   │   ├── book-detail-html.js # 本の詳細の HTML
 │   │   ├── book-edit-form.js # 本の詳細の、編集欄の読み取りと確かめ
-│   │   └── highlights-view.js # 本の詳細の、ハイライトの欄
+│   │   ├── highlights-view.js # 本の詳細の、ハイライトの欄
+│   │   ├── series-detail-view.js # シリーズ詳細（全巻の一覧、本棚への追加と削除の入口）
+│   │   ├── series-editor-view.js # 「シリーズにまとめる」画面
+│   │   └── series-editor-selection.js # 「シリーズにまとめる」画面の、本の選択の状態
 │   ├── bookshelf.js       # メイン機能
 │   ├── book-manager.js    # 蔵書CRUD管理（Amazon/Google Books対応）
-│   ├── series-editor.js   # 「シリーズにまとめる」画面
 │   └── static-bookshelf-generator.js # 静的ページ生成
 ├── templates/
 │   └── bookshelf-template.html # 静的ページテンプレート

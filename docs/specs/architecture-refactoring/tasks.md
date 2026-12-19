@@ -147,7 +147,7 @@
 | --- | --- | --- | --- |
 | 7 | `refactor/book-list-view` | 一覧、本のカード、ページ送り、ドラッグでの並び替え、表示の設定 | `ui/book-list-view.js` `ui/book-card.js` `ui/pagination-view.js` `ui/book-drag-reorder.js` |
 | 8 | `refactor/book-detail-view` | 本の詳細、編集、メモ、星評価、ハイライト | `ui/book-detail-view.js` `ui/book-detail-html.js` `ui/book-edit-form.js` `ui/highlights-view.js` `domain/highlights.js` `usecases/highlights-loader.js`。ハイライトのファイルの読み込みは `adapters/data-file-source.js` |
-| 9 | `refactor/series-views` | シリーズ詳細と「シリーズにまとめる」画面 | `ui/series-detail-view.js` `ui/series-editor-view.js` |
+| 9 | `refactor/series-views` | シリーズ詳細と「シリーズにまとめる」画面 | `ui/series-detail-view.js` `ui/series-editor-view.js` `ui/series-editor-selection.js` |
 | 10 | `refactor/bookshelf-views` | 本棚の管理、本棚の一覧、本棚への追加と削除 | `ui/bookshelf-manager-view.js` `ui/bookshelf-overview-view.js` |
 | 11 | `refactor/import-views` | Kindle の取り込み、本の追加（商品コード、Google Books） | `ui/import-view.js` `ui/add-book-view.js` `usecases/import-books.js` `adapters/kindle-file-parser.js` `adapters/google-books-client.js` |
 | 12 | `refactor/share-and-transfer-views` | 共有ページ、エクスポート、サーバーデータの適用、蔵書のクリア | `ui/share-view.js` `ui/data-transfer-view.js` `ui/static-page-html.js` `adapters/file-download.js` |
@@ -196,6 +196,22 @@
   - 詳細画面の要素に、どこからも使われていない属性（ボタンや入力欄の `data-book-id`、ハイライトの欄の `id`）を付けない
   - どこからも呼ばれていなかった、ハイライトの検索・書き出し・集計の処理と、`window.highlightsManager` を消す
 
+### タスク 9: シリーズの画面を分ける
+
+- ブランチ: `refactor/series-views`
+- 要件: R-構成-4、R-構成-5、R-保持-4、R-テスト-1
+- 内容: シリーズ詳細を `ui/series-detail-view.js` に移す。「シリーズにまとめる」画面（`js/series-editor.js`）を
+  `ui/series-editor-view.js` に移し、`BookLogApp` を丸ごと受け取るのをやめて、使うものだけを受け取る。
+  チェックと巻数欄の状態、一覧に出す本の求め方は、画面の要素に触れない `ui/series-editor-selection.js` に分ける。
+  シリーズの全巻を本棚に足す・外す処理は、タスク 10 まで `BookLogApp` に残し、シリーズ詳細からは受け取った処理を呼ぶ
+- テスト: 移す前に、シリーズ詳細の表示、表示モード、閉じ方、編集画面への移動、本棚への追加の E2E テストを足した。
+  選択の状態（チェック、巻数欄、一覧に出す本、今のシリーズの説明）のユニットテスト
+- 振る舞いの変更
+  - 表示している本棚からシリーズの全巻を外すと、裏の一覧からもすぐに消す（今は、絞り込みをやり直さないため、一覧に残っていた）
+  - 見つからないシリーズの詳細を開こうとしたときは、例外を投げる（今は、コンソールに書くだけで何も起きなかった）
+  - シリーズ詳細を ESC キー以外で閉じたときも、ESC キーの処理を外す（今は、開くたびに処理が残り続けていた）
+  - シリーズ詳細のボタンに、どこからも使われていない属性（`data-series-id`）を付けない
+
 ## 進み具合
 
 | タスク | 状態 | PR |
@@ -207,5 +223,6 @@
 | 5 | 完了 | #30 |
 | 6 | 完了 | #31 |
 | 7 | 完了 | #32 |
-| 8 | 実装済み（PR のレビュー中） | — |
-| 9〜13 | 未着手 | — |
+| 8 | 完了 | #33 |
+| 9 | 実装済み（PR のレビュー中） | — |
+| 10〜13 | 未着手 | — |
