@@ -132,14 +132,6 @@ class BookManager {
     isValidASIN(id) {
         return isAmazonProductCode(id);
     }
-
-    /**
-     * bookId で書籍を検索
-     */
-    findBookById(bookId) {
-        return this.library.books.find(book => book.bookId === bookId);
-    }
-
 }
 
 export { BookManager };

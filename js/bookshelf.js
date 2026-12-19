@@ -7,10 +7,8 @@ import { CorruptStoredDataError, DataFileReadError } from './adapters/errors.js'
 import { GoogleBooksClient } from './adapters/google-books-client.js';
 import { BookManager } from './book-manager.js';
 import { InvalidLibraryFileError, InvalidSettingsError, InvalidUserDataError } from './domain/errors.js';
-import { getBookshelf } from './domain/user-data.js';
 import { openLibrarySession } from './usecases/library-session.js';
-import { confirmAction, showMessage } from './ui/dialogs.js';
-import { html, safeUrlOrNull, setHtml } from './ui/html.js';
+import { html, setHtml } from './ui/html.js';
 import { BookDetailView } from './ui/book-detail-view.js';
 import { ALL_BOOKS_BOOKSHELF_ID, BookListView } from './ui/book-list-view.js';
 import { formatBookshelfLabel } from './ui/bookshelf-label.js';
@@ -18,13 +16,13 @@ import { AddBookView } from './ui/add-book-view.js';
 import { BookshelfManagerView } from './ui/bookshelf-manager-view.js';
 import { BookshelfMembership } from './ui/bookshelf-membership.js';
 import { BookshelfOverviewView } from './ui/bookshelf-overview-view.js';
+import { DataTransferView } from './ui/data-transfer-view.js';
 import { ImportView } from './ui/import-view.js';
 import { SeriesDetailView } from './ui/series-detail-view.js';
 import { SeriesEditorView } from './ui/series-editor-view.js';
+import { ShareView } from './ui/share-view.js';
 import { HighlightsLoader } from './usecases/highlights-loader.js';
-import { applyLibraryFile, clearAllLibraryData, createLibraryFileData } from './usecases/transfer-library.js';
 import { SeriesManager } from './domain/series.js';
-import { StaticBookshelfGenerator } from './static-bookshelf-generator.js';
 
 // book_log - Main JavaScript
 // Debug flag system
@@ -111,7 +109,6 @@ class BookLogApp {
             fetchConfig
         }, new Date());
         this.bookManager = new BookManager(this.session);
-        this.staticGenerator = new StaticBookshelfGenerator(this.bookManager, this.session);
 
         this.seriesManager = new SeriesManager();
         this.reloadBooksAndSeries();
@@ -144,6 +141,23 @@ class BookLogApp {
         });
         this.bookDetailView = this.createBookDetailView();
         this.createBookshelfViews();
+        this.shareView = new ShareView({
+            session: this.session,
+            describeSharedBook: book => ({
+                linkUrl: (this.bookManager.getBookUrl(book, this.userData.settings.affiliateId) ?? UNLINKED_STORE_LINK).url,
+                coverImageUrl: this.bookManager.getProductImageUrl(book)
+            }),
+            getNow: () => new Date()
+        });
+        this.dataTransferView = new DataTransferView({
+            session: this.session,
+            getNow: () => new Date(),
+            onServerDataApplied: () => {
+                this.bookListView.applySettings();
+                this.refreshBookList();
+            },
+            onLibraryCleared: () => this.refreshBookList()
+        });
         this.importView = new ImportView({
             session: this.session,
             getNow: () => new Date(),
@@ -167,7 +181,7 @@ class BookLogApp {
         this.bookshelfManagerView = new BookshelfManagerView({
             session: this.session,
             getNow: () => new Date(),
-            onShareBookshelf: bookshelfId => this.showStaticShareModal(bookshelfId)
+            onShareBookshelf: bookshelfId => this.shareView.open(bookshelfId)
         });
         this.bookshelfOverviewView = new BookshelfOverviewView({
             session: this.session,
@@ -176,7 +190,7 @@ class BookLogApp {
                 document.getElementById('bookshelf-selector').value = bookshelfId;
                 this.switchBookshelf(bookshelfId);
             },
-            onOpenStaticPage: bookshelfId => this.openStaticPageById(bookshelfId)
+            onOpenStaticPage: bookshelfId => this.shareView.openSharedPage(bookshelfId)
         });
         this.bookshelfMembership = new BookshelfMembership({
             session: this.session,
@@ -296,6 +310,8 @@ class BookLogApp {
         this.bookListView.bindControls();
         this.bookshelfManagerView.bindControls();
         this.bookshelfOverviewView.bindControls();
+        this.shareView.bindControls();
+        this.dataTransferView.bindControls();
         this.importView.bindControls();
         this.addBookView.bindControls();
 
@@ -306,56 +322,7 @@ class BookLogApp {
         // Bookshelf selector
         document.getElementById('bookshelf-selector').addEventListener('change', (e) => {
             this.switchBookshelf(e.target.value);
-            this.updateStaticPageButton(e.target.value);
         });
-
-        // Static page button
-        const viewStaticPageBtn = document.getElementById('view-static-page');
-        if (viewStaticPageBtn) {
-            viewStaticPageBtn.addEventListener('click', () => this.openStaticPage());
-        }
-
-        // Export button
-        document.getElementById('export-unified').addEventListener('click', () => {
-            this.exportUnifiedData();
-        });
-
-        // Settings export button
-        const exportSettingsBtn = document.getElementById('export-settings');
-        if (exportSettingsBtn) {
-            exportSettingsBtn.addEventListener('click', () => {
-                this.exportDefaultSettings();
-            });
-        }
-
-        // Clear library button
-        document.getElementById('clear-library').addEventListener('click', () => {
-            this.clearLibrary();
-        });
-
-        // Sync from server button
-        const syncFromServerBtn = document.getElementById('sync-from-server');
-        if (syncFromServerBtn) {
-            syncFromServerBtn.addEventListener('click', () => {
-                this.syncFromServer();
-            });
-        }
-
-        // Static share modal
-        const staticShareModalClose = document.getElementById('static-share-modal-close');
-        if (staticShareModalClose) {
-            staticShareModalClose.addEventListener('click', () => this.closeStaticShareModal());
-        }
-
-        const generateStaticPageBtn = document.getElementById('generate-static-page');
-        if (generateStaticPageBtn) {
-            generateStaticPageBtn.addEventListener('click', () => this.generateStaticPage());
-        }
-
-        const cancelStaticShareBtn = document.getElementById('cancel-static-share');
-        if (cancelStaticShareBtn) {
-            cancelStaticShareBtn.addEventListener('click', () => this.closeStaticShareModal());
-        }
 
     }
 
@@ -402,7 +369,7 @@ class BookLogApp {
         const currentBookshelfId = this.bookListView.currentBookshelfId;
         if (currentBookshelfId === ALL_BOOKS_BOOKSHELF_ID || bookshelves.some(bookshelf => bookshelf.id === currentBookshelfId)) {
             selector.value = currentBookshelfId;
-            this.updateStaticPageButton(currentBookshelfId);
+            this.shareView.updateOpenButton(currentBookshelfId);
         } else {
             selector.value = ALL_BOOKS_BOOKSHELF_ID;
             this.switchBookshelf(ALL_BOOKS_BOOKSHELF_ID);
@@ -410,173 +377,9 @@ class BookLogApp {
     }
 
     switchBookshelf(bookshelfId) {
-        this.updateStaticPageButton(bookshelfId);
+        this.shareView.updateOpenButton(bookshelfId);
         this.bookListView.showBookshelf(bookshelfId);
         this.updateStats();
-    }
-
-    /**
-     * 蔵書データをエクスポート
-     */
-    exportUnifiedData() {
-        const exportData = createLibraryFileData(this.session, new Date());
-
-        const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'library.json';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-
-        showMessage('📦 library.json をエクスポートしました！');
-    }
-
-    /**
-     * エクスポート可能な設定項目のホワイトリスト
-     */
-    static EXPORTABLE_SETTINGS = [
-        'defaultView',
-        'coverSize',
-        'booksPerPage',
-        'enableSeriesGrouping',
-        'showImagesInOverview',
-        'sortOrder',
-        'sortDirection'
-    ];
-
-    /**
-     * エクスポート用の設定オブジェクトを生成
-     * @returns {Object} フィルタリングされた設定オブジェクト
-     */
-    buildExportableSettings() {
-        if (!this.userData || !this.userData.settings) {
-            console.error('設定データが存在しません');
-            return {};
-        }
-
-        const exportSettings = {};
-        BookLogApp.EXPORTABLE_SETTINGS.forEach(key => {
-            if (this.userData.settings[key] !== undefined) {
-                exportSettings[key] = this.userData.settings[key];
-            }
-        });
-
-        return exportSettings;
-    }
-
-    /**
-     * デフォルト設定をconfig.json形式でエクスポート
-     */
-    exportDefaultSettings() {
-        console.log('⚙️ 設定エクスポート開始...');
-
-        try {
-            // 設定データの存在確認
-            if (!this.userData || !this.userData.settings) {
-                throw new Error('設定データが初期化されていません');
-            }
-
-            // エクスポート用設定を生成
-            const exportSettings = this.buildExportableSettings();
-
-            console.log('📋 エクスポート設定:', exportSettings);
-
-            // JSON文字列に変換（UTF-8、2スペースインデント）
-            const jsonString = JSON.stringify(exportSettings, null, 2);
-
-            // Blobを作成してダウンロード
-            const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = 'config.json';
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
-
-            console.log('✅ 設定エクスポート完了');
-            showMessage('⚙️ config.json をエクスポートしました！\nこのファイルをdata/config.jsonとして配置すると、デフォルト設定として適用されます。');
-        } catch (error) {
-            console.error('設定エクスポートエラー:', error);
-            showMessage('設定のエクスポートに失敗しました: ' + error.message);
-        }
-    }
-
-    /**
-     * library.json のデータをローカルに適用
-     * ローカルストレージを上書きしてサーバーデータを反映
-     */
-    async syncFromServer() {
-        const confirmMessage = `🔄 サーバーデータを適用しますか？
-
-この操作により以下が行われます：
-• library.json の内容でローカルデータを上書き
-• 現在のブラウザに保存されている変更は失われます
-
-別の端末で編集・エクスポートしたデータを
-このブラウザに反映する場合に使用してください。`;
-
-        if (!confirmAction(confirmMessage)) {
-            return;
-        }
-
-        try {
-            const libraryFile = await fetchLibraryFileOrNull({ useCache: false });
-            if (libraryFile === null) {
-                throw new DataFileReadError('data/library.json がないか、中身が空です');
-            }
-
-            await applyLibraryFile(this.session, libraryFile, new Date());
-
-            // 適用したファイルは表示の設定も書き換えるので、一覧の状態と操作部品を合わせ直す
-            this.bookListView.applySettings();
-            this.refreshBookList();
-
-            console.log('✅ サーバーデータの適用が完了しました');
-            showMessage('✅ サーバーデータを適用しました！\n\n' +
-                  `📚 ${this.books.length}冊の書籍データを読み込みました。`);
-
-        } catch (error) {
-            console.error('❌ データ適用エラー:', error);
-            showMessage('❌ サーバーデータの適用に失敗しました:\n' + error.message);
-        }
-    }
-
-    /**
-     * 蔵書を全てクリア
-     */
-    async clearLibrary() {
-        const confirmMessage = `🗑️ 全データを完全にクリアしますか？
-
-この操作により以下のデータが削除されます：
-• 全ての書籍データ
-• 全ての本棚設定
-• 全ての評価・メモ
-• 全ての並び順設定
-
-この操作は元に戻せません。`;
-
-        if (!confirmAction(confirmMessage)) {
-            return;
-        }
-
-        try {
-            this.showLoading();
-
-            await clearAllLibraryData(this.session);
-            this.refreshBookList();
-
-            showMessage('✅ 全データを完全にクリアしました');
-        } catch (error) {
-            console.error('蔵書クリア中にエラーが発生しました:', error);
-            showMessage('❌ 蔵書のクリアに失敗しました: ' + error.message);
-        } finally {
-            this.hideLoading();
-        }
     }
 
     showError(message) {
@@ -584,198 +387,11 @@ class BookLogApp {
         setHtml(bookshelf, html`<div class="error-message">❌ ${message}</div>`);
     }
 
-    /**
-     * ローディング表示
-     */
-    showLoading() {
-        const loading = document.getElementById('loading');
-        if (loading) {
-            loading.style.display = 'block';
-        }
-    }
-
     hideLoading() {
         const loading = document.getElementById('loading');
         if (loading) {
             loading.style.display = 'none';
         }
-    }
-
-    /**
-     * 静的共有モーダルを表示
-     */
-    showStaticShareModal(bookshelfId) {
-        const bookshelf = this.userData.bookshelves.find(b => b.id === bookshelfId);
-        if (!bookshelf) return;
-
-        this.currentShareBookshelf = bookshelf;
-        const modal = document.getElementById('static-share-modal');
-        const form = document.getElementById('share-generation-form');
-        const results = document.getElementById('share-results');
-
-        // フォームを非表示、結果を表示
-        form.style.display = 'none';
-        results.style.display = 'block';
-
-        modal.classList.add('show');
-
-        // 自動的に静的ページを生成
-        this.generateStaticPage();
-    }
-
-    /**
-     * 静的共有モーダルを閉じる
-     */
-    closeStaticShareModal() {
-        const modal = document.getElementById('static-share-modal');
-        modal.classList.remove('show');
-        this.currentShareBookshelf = null;
-    }
-
-    /**
-     * 静的ページを生成
-     */
-    async generateStaticPage() {
-        if (!this.currentShareBookshelf) return;
-
-        const generateBtn = document.getElementById('generate-static-page');
-        const form = document.getElementById('share-generation-form');
-        const results = document.getElementById('share-results');
-        const resultsContent = results.querySelector('.share-result-content');
-
-        // ローディング状態
-        generateBtn.disabled = true;
-        generateBtn.textContent = '生成中...';
-
-        try {
-            const options = {};
-
-            const result = await this.staticGenerator.generateStaticBookshelf(
-                this.currentShareBookshelf.id,
-                options
-            );
-
-            if (result.success) {
-                // 本棚データに公開情報を保存
-                const bookshelfId = this.currentShareBookshelf.id;
-                await this.session.updateBookshelf(bookshelfId, {
-                    staticPageInfo: {
-                        filename: result.filename,
-                        lastGenerated: new Date().toISOString(),
-                        url: result.url
-                    }
-                });
-                this.currentShareBookshelf = getBookshelf(this.userData, bookshelfId);
-
-                const pageUrl = this.currentShareBookshelf.staticPageInfo.url;
-                const safePageUrl = safeUrlOrNull(pageUrl);
-                setHtml(resultsContent, html`
-                    <div class="success-message">
-                        <h3>✅ 静的ページが生成されました！</h3>
-                        <div class="generation-info">
-                            <p><strong>本棚:</strong> ${result.bookshelf.emoji} ${result.bookshelf.name}</p>
-                            <p><strong>書籍数:</strong> ${result.totalBooks}冊</p>
-                            <p><strong>ファイル名:</strong> ${result.filename}</p>
-                            <p><strong>公開URL:</strong> ${safePageUrl === null ? pageUrl : html`<a href="${safePageUrl}" target="_blank">${pageUrl}</a>`}</p>
-                            <p><strong>注意:</strong> GitHubにpushした後にURLが有効になります</p>
-                        </div>
-
-                        <div class="form-actions">
-                            <button class="btn btn-primary copy-static-page-url">📋 URLをコピー</button>
-                            <button class="btn btn-secondary close-static-share">閉じる</button>
-                        </div>
-                    </div>
-                `);
-                resultsContent.querySelector('.copy-static-page-url').addEventListener('click', () => {
-                    navigator.clipboard.writeText(pageUrl);
-                });
-                resultsContent.querySelector('.close-static-share').addEventListener('click', () => {
-                    this.closeStaticShareModal();
-                });
-
-                // フォームを隠して結果を表示
-                form.style.display = 'none';
-                results.style.display = 'block';
-
-            } else {
-                this.showShareGenerationError('生成に失敗しました', result.error);
-            }
-
-        } catch (error) {
-            console.error('静的ページ生成エラー:', error);
-            this.showShareGenerationError('生成中にエラーが発生しました', error.message);
-        } finally {
-            // ボタンを元に戻す
-            generateBtn.disabled = false;
-            generateBtn.textContent = '📄 静的ページを生成';
-        }
-    }
-
-    /**
-     * 共有ページを作る画面に、作れなかったことと、やり直すボタンを出す。
-     * @param {string} heading - 見出しに出す、何が起きたか
-     * @param {string} reason - 作れなかった理由
-     */
-    showShareGenerationError(heading, reason) {
-        const form = document.getElementById('share-generation-form');
-        const results = document.getElementById('share-results');
-        const resultsContent = results.querySelector('.share-result-content');
-        setHtml(resultsContent, html`
-            <div class="error-message">
-                <h3>❌ ${heading}</h3>
-                <p>エラー: ${reason}</p>
-                <button class="btn btn-secondary retry-static-share">再試行</button>
-            </div>
-        `);
-        resultsContent.querySelector('.retry-static-share').addEventListener('click', () => {
-            form.style.display = 'block';
-            results.style.display = 'none';
-        });
-        form.style.display = 'none';
-        results.style.display = 'block';
-    }
-
-    /**
-     * 静的ページボタンの表示・非表示を制御
-     */
-    updateStaticPageButton(bookshelfId) {
-        const button = document.getElementById('view-static-page');
-        if (!button) return;
-
-        if (bookshelfId === ALL_BOOKS_BOOKSHELF_ID) {
-            button.style.display = 'none';
-        } else {
-            const bookshelf = this.userData.bookshelves?.find(b => b.id === bookshelfId);
-            if (bookshelf && bookshelf.isPublic) {
-                button.style.display = 'inline-block';
-            } else {
-                button.style.display = 'none';
-            }
-        }
-    }
-
-    /**
-     * 現在選択中の本棚の静的ページを開く
-     */
-    openStaticPage() {
-        const currentBookshelfId = document.getElementById('bookshelf-selector').value;
-        if (currentBookshelfId === ALL_BOOKS_BOOKSHELF_ID) return;
-
-        this.openStaticPageById(currentBookshelfId);
-    }
-
-    /**
-     * 指定IDの本棚の静的ページを開く
-     */
-    openStaticPageById(bookshelfId) {
-        const bookshelf = this.userData.bookshelves?.find(b => b.id === bookshelfId);
-        if (!bookshelf || !bookshelf.isPublic) {
-            showMessage('この本棚は公開されていません');
-            return;
-        }
-
-        const staticUrl = `${window.location.origin}${window.location.pathname.replace('index.html', '')}static/${bookshelfId}.html`;
-        window.open(staticUrl, '_blank');
     }
 }
 
@@ -802,38 +418,6 @@ class LazyLoader {
             this.observer.observe(img);
         });
     }
-}
-
-// Global utility functions
-function copyToClipboard(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(() => {
-            showMessage('URLをクリップボードにコピーしました！');
-        }).catch(() => {
-            fallbackCopyToClipboard(text);
-        });
-    } else {
-        fallbackCopyToClipboard(text);
-    }
-}
-
-function fallbackCopyToClipboard(text) {
-    const textArea = document.createElement('textarea');
-    textArea.value = text;
-    textArea.style.position = 'fixed';
-    textArea.style.left = '-999999px';
-    textArea.style.top = '-999999px';
-    document.body.appendChild(textArea);
-    textArea.focus();
-    textArea.select();
-    try {
-        document.execCommand('copy');
-        showMessage('URLをクリップボードにコピーしました！');
-    } catch (err) {
-        console.error('Failed to copy: ', err);
-        showMessage('コピーに失敗しました。手動でURLを選択してコピーしてください。');
-    }
-    document.body.removeChild(textArea);
 }
 
 export { BookLogApp, LazyLoader };

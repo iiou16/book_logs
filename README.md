@@ -160,10 +160,11 @@ virtual-bookshelf/
 │   │   ├── library-session.js # 蔵書とユーザーデータの状態を持ち、操作を受けて保存し、変更を知らせる
 │   │   ├── highlights-loader.js # 本のハイライトの読み込み
 │   │   ├── import-books.js # Kindle のファイルから読んだ本のうち、蔵書にない本の取り込み
-│   │   └── transfer-library.js # エクスポート、蔵書ファイルの適用、蔵書のクリア
+│   │   └── transfer-library.js # 蔵書と設定のエクスポート、蔵書ファイルの適用、蔵書のクリア
 │   ├── adapters/          # アダプター層（保存先や外部とのやり取り）
 │   │   ├── local-storage-repository.js # 蔵書とユーザーデータの、ブラウザ（localStorage）への保存と読み込み
-│   │   ├── data-file-source.js # data/ 以下のファイル（library.json・config.json・ハイライト）の読み込み
+│   │   ├── data-file-source.js # data/ 以下のファイル（library.json・config.json・ハイライト）と、共有ページのテンプレートの読み込み
+│   │   ├── file-download.js # ファイルとしてのダウンロード
 │   │   ├── errors.js      # 保存先・ファイル・Google Books とのやり取りの失敗を表す例外
 │   │   ├── google-books-client.js # Google Books への問い合わせ（タイトル・著者・表紙）
 │   │   ├── kindle-file-parser.js # Kindle のファイルの読み込みと解析
@@ -191,10 +192,12 @@ virtual-bookshelf/
 │   │   ├── import-view.js # Kindle の取り込みの画面（ファイルを選ぶ、取り込む本を選ぶ）
 │   │   ├── add-book-view.js # 本を手で足す画面
 │   │   ├── product-code-book-form.js # 本を手で足す画面の、商品コードの欄
-│   │   └── google-book-form.js # 本を手で足す画面の、Google Play Books の欄
+│   │   ├── google-book-form.js # 本を手で足す画面の、Google Play Books の欄
+│   │   ├── share-view.js  # 共有ページを作る画面と、作った共有ページを開く操作
+│   │   ├── static-page-html.js # 共有ページの HTML の組み立て
+│   │   └── data-transfer-view.js # エクスポート、サーバーデータの適用、蔵書のクリアのボタン
 │   ├── bookshelf.js       # メイン機能
 │   ├── book-manager.js    # 本の表紙の URL と、ストアや Kindle for Web へのリンクの組み立て
-│   └── static-bookshelf-generator.js # 静的ページ生成
 ├── templates/
 │   └── bookshelf-template.html # 静的ページテンプレート
 ├── static/                 # 静的ページファイル（手動配置・Git管理外）

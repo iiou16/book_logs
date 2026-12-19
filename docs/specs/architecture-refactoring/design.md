@@ -96,16 +96,16 @@ js/
 | `domain/settings.js` | ドメイン | 表示の設定のスキーマ（項目、型、取りうる値、既定値）と、読み込み直後の検証（2.6） | R-構成-2 |
 | `domain/series.js` | ドメイン | 今の `series-manager.js`（判定と検証） | R-保持-1 |
 | `domain/library-file.js` | ドメイン | エクスポート形式（`library.json`）と内部の形の相互変換、古い形式の読み替え、検証 | R-データ-1、R-データ-2、R-保持-3 |
-| `domain/book-list.js` | ドメイン | 検索、絞り込み、並び替え、シリーズでのまとめ、ページの切り出しを行う純粋な関数 | R-テスト-1 |
+| `domain/book-list.js` | ドメイン | 検索、絞り込み、並び替え、シリーズでのまとめ、ページの切り出し、共有ページに載せる本棚の本の並びを行う純粋な関数 | R-テスト-1 |
 | `domain/highlights.js` | ドメイン | ハイライトのファイル（Markdown）から、本文と位置を取り出す純粋な関数 | R-テスト-1 |
 | `domain/errors.js` | ドメイン | `InvalidBookRecordError` `InvalidLibraryFileError` `BookNotFoundError` `DuplicateBookError` など | R-失敗-3 |
 | `usecases/library-session.js` | ユースケース | 蔵書とユーザーデータを 1 つの状態として持つ。操作（本の追加・編集・削除、メモ、星評価、本棚、並び順、シリーズ設定）を受け、保存し、購読者に知らせる | R-データ-3、R-データ-5、R-構成-5 |
 | `usecases/highlights-loader.js` | ユースケース | 本のハイライトを、一覧表とファイルから読み込む。読み込めた本は覚えておき、読み直さない | R-保持-1 |
 | `usecases/import-books.js` | ユースケース | 取り込む本と今の蔵書を比べ、蔵書にない本だけを足す | R-保持-1 |
-| `usecases/transfer-library.js` | ユースケース | 蔵書とユーザーデータをまるごと出し入れする操作（エクスポート、蔵書ファイルの適用、蔵書のクリア） | R-データ-5 |
+| `usecases/transfer-library.js` | ユースケース | 蔵書とユーザーデータをまるごと出し入れする操作（蔵書と設定のエクスポート、蔵書ファイルの適用、蔵書のクリア） | R-データ-5 |
 | `adapters/storage-keys.js` | アダプター | 今の `storage-keys.js`（localStorage のキーと、旧いキーからの引き継ぎ） | R-保持-2 |
 | `adapters/local-storage-repository.js` | アダプター | `LibraryRepository` の実装。今の 2 つのキーの形のまま読み書きする | R-データ-4、R-保持-2 |
-| `adapters/data-file-source.js` | アダプター | `data/library.json` `data/config.json` とハイライトの読み込み。「ない」と「読めない」を区別する | R-失敗-2 |
+| `adapters/data-file-source.js` | アダプター | `data/library.json` `data/config.json` とハイライト、共有ページのテンプレートの読み込み。「ない」と「読めない」を区別する | R-失敗-2 |
 | `adapters/errors.js` | アダプター | 保存先やファイルとのやり取りの失敗を表す例外（`CorruptStoredDataError` `StoredDataWriteError` `DataFileReadError` `KindleFileFormatError` `GoogleBooksRequestError`） | R-失敗-3 |
 | `adapters/google-books-client.js` | アダプター | Google Books の問い合わせ。通信の失敗を固有の例外に変える | R-失敗-3 |
 | `adapters/kindle-file-parser.js` | アダプター | Kindle のファイルを `BookRecord` の配列に変える | R-保持-1 |

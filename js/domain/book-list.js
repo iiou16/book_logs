@@ -166,4 +166,21 @@ function getPageItems(items, page, booksPerPage) {
     return items.slice((page - 1) * booksPerPage, page * booksPerPage);
 }
 
-export { applyCustomOrder, buildBookListItems, countPages, filterBooks, getPageItems, groupBooksBySeries, sortBooks };
+/**
+ * 本棚の本を、共有ページに載せる順で返す。
+ * @param {readonly BookRecord[]} books - 蔵書の本
+ * @param {{books: readonly string[]}} bookshelf - 本棚。books は、本棚に足した順の本の ID
+ * @param {readonly string[]} customOrder - 利用者がその本棚で並べた本の ID。並べていなければ空の配列
+ * @returns {BookRecord[]} customOrder にある本をその順に並べ、ない本を、本棚に足した順のまま後ろに置く。
+ *     本棚にあっても蔵書にない本は、載せない
+ */
+function listBookshelfBooks(books, bookshelf, customOrder) {
+    const booksById = new Map(books.map(book => [book.bookId, book]));
+    const bookshelfBooks = bookshelf.books.filter(bookId => booksById.has(bookId)).map(bookId => booksById.get(bookId));
+    return applyCustomOrder(bookshelfBooks, customOrder);
+}
+
+export {
+    applyCustomOrder, buildBookListItems, countPages, filterBooks, getPageItems, groupBooksBySeries, listBookshelfBooks,
+    sortBooks
+};
