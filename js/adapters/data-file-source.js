@@ -1,4 +1,4 @@
-// data/ 以下に置かれたファイル（蔵書ファイル、設定ファイル、ハイライトのファイル）を読み込む
+// アプリと同じ場所に置かれたファイル（data/ 以下の蔵書ファイル・設定ファイル・ハイライトのファイル、共有ページのテンプレート）を読み込む
 import { parseLibraryFile } from '../domain/library-file.js';
 import { DataFileReadError } from './errors.js';
 
@@ -6,6 +6,7 @@ const LIBRARY_FILE_URL = 'data/library.json';
 const CONFIG_FILE_URL = 'data/config.json';
 const HIGHLIGHT_INDEX_FILE_URL = 'data/highlights-index.json';
 const HIGHLIGHT_FILES_URL = 'data/HighlightsASCII/';
+const SHARED_PAGE_TEMPLATE_URL = 'templates/bookshelf-template.html';
 const HTTP_STATUS_NOT_FOUND = 404;
 
 /**
@@ -125,4 +126,17 @@ async function fetchHighlightFile(fileName) {
     return response.text();
 }
 
-export { fetchLibraryFileOrNull, fetchConfig, fetchHighlightIndexOrNull, fetchHighlightFile };
+/**
+ * 共有ページのテンプレート（templates/bookshelf-template.html）を読み込む。
+ * @returns {Promise<string>} テンプレートの HTML。{{名前}} の形の置き換え箇所を持つ
+ * @throws {DataFileReadError} サーバーに届かなかったとき、サーバーが失敗を返したとき（ファイルがないときを含む）
+ */
+async function fetchSharedPageTemplate() {
+    const response = await fetchFile(SHARED_PAGE_TEMPLATE_URL, {});
+    if (!response.ok) {
+        throw new DataFileReadError(`${SHARED_PAGE_TEMPLATE_URL} を取得できませんでした（HTTP ${response.status}）`);
+    }
+    return response.text();
+}
+
+export { fetchLibraryFileOrNull, fetchConfig, fetchHighlightIndexOrNull, fetchHighlightFile, fetchSharedPageTemplate };

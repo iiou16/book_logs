@@ -5,6 +5,11 @@ import { normalizeSettings } from '../domain/settings.js';
 import { SeriesManager } from '../domain/series.js';
 import { clearBookData, createUserDataFromLibraryFile } from '../domain/user-data.js';
 
+/** 設定ファイルに書き出す、表示の設定の名前 */
+const CONFIG_FILE_SETTINGS = Object.freeze([
+    'defaultView', 'coverSize', 'booksPerPage', 'enableSeriesGrouping', 'showImagesInOverview', 'sortOrder', 'sortDirection'
+]);
+
 /**
  * 今の状態から、蔵書ファイル（エクスポート）の中身を作る。
  * @param {import('./library-session.js').LibrarySession} session
@@ -47,4 +52,14 @@ function clearAllLibraryData(session) {
     }));
 }
 
-export { createLibraryFileData, applyLibraryFile, clearAllLibraryData };
+/**
+ * 今の表示の設定から、設定ファイル（data/config.json）の中身を作る。
+ * @param {import('./library-session.js').LibrarySession} session
+ * @returns {Object} JSON にして書き出す、設定ファイルの中身。アフィリエイト ID は、利用者ごとに決めるものなので入れない
+ */
+function createConfigFileData(session) {
+    const { settings } = session.userData;
+    return Object.fromEntries(CONFIG_FILE_SETTINGS.map(name => [name, settings[name]]));
+}
+
+export { createLibraryFileData, createConfigFileData, applyLibraryFile, clearAllLibraryData };
