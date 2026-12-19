@@ -249,3 +249,27 @@ test('library.json がないときにサーバーデータを適用すると、�
     expect(await page.evaluate(() => window.bookshelf.books.length)).toBe(FIXTURE_BOOK_COUNT);
     expect(await readStoredItems(page)).toEqual(storedBefore);
 });
+
+test('「サーバーデータを適用」で表示の設定が変わったら、一覧と操作部品の両方に反映する', async ({ page }) => {
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+    await expect(page.locator('#series-grouping')).toBeChecked();
+    const library = JSON.parse(fs.readFileSync(FIXTURE_LIBRARY_PATH, 'utf8'));
+    library.settings = {
+        defaultView: 'list', coverSize: 'large', booksPerPage: 25,
+        enableSeriesGrouping: false, sortOrder: 'title', sortDirection: 'asc'
+    };
+    await serveLibraryJson(page, library);
+
+    await applyServerData(page);
+
+    await expect(page.locator('#bookshelf .book-item:not(.series-item)')).toHaveCount(FIXTURE_BOOK_COUNT);
+    await expect(page.locator('#bookshelf')).toHaveClass(/view-list/);
+    await expect(page.locator('#bookshelf')).toHaveClass(/size-large/);
+    await expect(page.locator('#series-grouping')).not.toBeChecked();
+    await expect(page.locator('#books-per-page')).toHaveValue('25');
+    await expect(page.locator('#cover-size')).toHaveValue('large');
+    await expect(page.locator('#view-list')).toHaveClass(/active/);
+    await expect(page.locator('#sort-order')).toHaveValue('title');
+    await expect(page.locator('#sort-direction')).toHaveText('↑ 昇順（A→Z）');
+});

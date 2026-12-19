@@ -145,7 +145,7 @@
 
 | タスク | ブランチ | 移すもの | 行き先 |
 | --- | --- | --- | --- |
-| 7 | `refactor/book-list-view` | 一覧、本のカード、ページ送り、ドラッグでの並び替え、表示の設定 | `ui/book-list-view.js` `ui/book-card.js` |
+| 7 | `refactor/book-list-view` | 一覧、本のカード、ページ送り、ドラッグでの並び替え、表示の設定 | `ui/book-list-view.js` `ui/book-card.js` `ui/pagination-view.js` `ui/book-drag-reorder.js` |
 | 8 | `refactor/book-detail-view` | 本の詳細、編集、メモ、星評価、ハイライト | `ui/book-detail-view.js` `ui/highlights-view.js`。ハイライトのファイルの読み込みは `adapters/data-file-source.js` |
 | 9 | `refactor/series-views` | シリーズ詳細と「シリーズにまとめる」画面 | `ui/series-detail-view.js` `ui/series-editor-view.js` |
 | 10 | `refactor/bookshelf-views` | 本棚の管理、本棚の一覧、本棚への追加と削除 | `ui/bookshelf-manager-view.js` `ui/bookshelf-overview-view.js` |
@@ -154,6 +154,22 @@
 | 13 | `refactor/remove-book-log-app` | `js/bookshelf.js` と `js/book-manager.js` の残りを消し、`main.js` を配線だけにする。`window.bookshelf` を消し、E2E テストが内部の状態を読まないように直す。README のプロジェクト構造を直す | `main.js` |
 
 - 完了の条件（各タスク共通）: 移したメソッドが `BookLogApp` から消えている。新しいファイルが 1 つの責任を持ち、200 行を超えるときは理由を設計に書いている
+
+### タスク 7: 一覧の画面を分ける
+
+- ブランチ: `refactor/book-list-view`
+- 要件: R-構成-4、R-構成-5、R-保持-4
+- 内容: 一覧の状態（本棚、検索、星評価、並び順、ページ）と描画を `ui/book-list-view.js` に、本とシリーズのカードを `ui/book-card.js` に、
+  ページ送りを `ui/pagination-view.js` に、ドラッグでの並べ替えを `ui/book-drag-reorder.js` に移す。
+  一覧は `BookLogApp` を知らない。蔵書とシリーズ、カードに出すもの、詳細を開く処理は、作るときに受け取る。
+  `BookLogApp` と「シリーズにまとめる」画面は、蔵書が変わったら `refreshBookList` を呼ぶ
+- テスト: 表示モードの切り替え、昇順と降順のボタン、カードのメモと星評価、シリーズのカード、ページ送り、ドラッグでの並べ替えの E2E テストを足した。
+  どれも、移す前のコードでも通る
+- 振る舞いの変更
+  - 本のカードに、どこからも使われていない属性 `data-book-id-attr` を付けない
+  - 本のカードでないもの（ほかの場所から引いてきた文字やファイル）を本のカードに落としても、並べ替えをしない
+  - サーバーデータを適用して表示の設定が変わったら、一覧と操作部品（表示モード、並び順、表紙の大きさ、1 ページの冊数、シリーズのまとめ）の両方に反映する（今は、表紙の大きさだけが一覧に反映され、操作部品は前の値のままだった）
+  - 起動したときに、設定の表示モードに合わせて、押されているボタンを変える（今は、リスト表示で起動しても「表紙表示」が押された見た目のままだった）
 
 ## 進み具合
 
@@ -164,5 +180,6 @@
 | 3 | 完了 | #28 |
 | 4 | 完了 | #29 |
 | 5 | 完了 | #30 |
-| 6 | 実装済み（PR のレビュー中） | — |
-| 7〜13 | 未着手 | — |
+| 6 | 完了 | #31 |
+| 7 | 実装済み（PR のレビュー中） | — |
+| 8〜13 | 未着手 | — |

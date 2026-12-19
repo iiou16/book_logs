@@ -370,8 +370,7 @@ class SeriesEditor {
         }
 
         await this.bookshelf.session.setSeriesOverrides(seriesOverrides);
-        this.bookshelf.applyFilters();
-        this.bookshelf.updateStats();
+        this.bookshelf.refreshBookList();
         this.close();
     }
 
