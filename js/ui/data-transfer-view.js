@@ -4,9 +4,7 @@
 import { fetchLibraryFileOrNull } from '../adapters/data-file-source.js';
 import { DataFileReadError, StoredDataWriteError } from '../adapters/errors.js';
 import { downloadTextFile } from '../adapters/file-download.js';
-import {
-    InvalidBookRecordError, InvalidLibraryFileError, InvalidSettingsError, InvalidUserDataError
-} from '../domain/errors.js';
+import { InvalidLibraryFileError, InvalidSettingsError, InvalidUserDataError } from '../domain/errors.js';
 import { InvalidSeriesOverrideError } from '../domain/series.js';
 import {
     applyLibraryFile, clearAllLibraryData, createConfigFileData, createLibraryFileData
@@ -18,8 +16,8 @@ const JSON_MIME_TYPE = 'application/json';
 
 /** サーバーの蔵書ファイルを適用できないときに投げられる例外。ファイルを読めない、中身が正しくない、保存できない、のいずれか */
 const APPLY_FAILURE_ERRORS = [
-    DataFileReadError, InvalidLibraryFileError, InvalidBookRecordError, InvalidUserDataError, InvalidSettingsError,
-    InvalidSeriesOverrideError, StoredDataWriteError
+    DataFileReadError, InvalidLibraryFileError, InvalidUserDataError, InvalidSettingsError, InvalidSeriesOverrideError,
+    StoredDataWriteError
 ];
 
 const APPLY_CONFIRM_MESSAGE = `🔄 サーバーデータを適用しますか？

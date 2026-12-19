@@ -54,6 +54,8 @@ class ShareView {
         this.openButton = document.getElementById('view-static-page');
         /** @type {string|null} 共有ページを作る画面を開いている本棚の ID。画面を閉じている間は null */
         this.bookshelfId = null;
+        /** @type {symbol|null} いま進めている、共有ページを作る処理の目印。作っていない間と、途中でやめた後は null */
+        this.activeGeneration = null;
     }
 
     /** 画面のボタンの処理を登録する。起動時に 1 度だけ呼ぶ。 */
@@ -87,9 +89,21 @@ class ShareView {
         await this.generate();
     }
 
+    /** 画面を閉じる。共有ページを作っている途中なら、作るのをやめる。 */
     close() {
         this.modal.classList.remove('show');
         this.bookshelfId = null;
+        this.activeGeneration = null;
+        this.setGenerating(false);
+    }
+
+    /**
+     * 作るボタンを、作っている間は押せなくする。
+     * @param {boolean} isGenerating
+     */
+    setGenerating(isGenerating) {
+        this.generateButton.disabled = isGenerating;
+        this.generateButton.textContent = isGenerating ? GENERATE_BUTTON_LABELS.generating : GENERATE_BUTTON_LABELS.idle;
     }
 
     /** 作るボタンのある欄を出して、結果の表示を消す。 */
@@ -123,7 +137,7 @@ class ShareView {
     }
 
     /**
-     * 開いている本棚の共有ページを作って、ファイルとして書き出し、作ったページの情報を本棚に保存する。
+     * 開いている本棚の共有ページを作って、作ったページの情報を本棚に保存し、ファイルとして書き出す。
      * テンプレートを読めないときと、テンプレートが正しくないときは、理由と、やり直すボタンを出す。
      * @returns {Promise<void>} 本棚がなくなっていれば BookshelfNotFoundError、保存できなければ StoredDataWriteError で拒否する
      */
@@ -133,27 +147,39 @@ class ShareView {
         const pageUrl = buildSharedPageUrl(bookshelf.id);
         const generatedAt = this.getNow();
 
-        this.generateButton.disabled = true;
-        this.generateButton.textContent = GENERATE_BUTTON_LABELS.generating;
+        // 待つ間に画面を閉じられたり、開き直されたりしたら、この処理は続けない。それを見分ける目印
+        const generation = Symbol('generation');
+        this.activeGeneration = generation;
+        this.setGenerating(true);
         try {
+            const template = await fetchSharedPageTemplate();
+            if (this.activeGeneration !== generation) {
+                return;
+            }
             const books = this.describeBooks(bookshelf);
-            const content = buildSharedPageHtml(await fetchSharedPageTemplate(), {
+            const content = buildSharedPageHtml(template, {
                 bookshelf, books, pageUrl, generatedAt,
                 emptyBookshelfImageUrl: `${getAppBaseUrl()}images/default-bookshelf-cover.png`
             });
-            downloadTextFile({ filename, content, mimeType: 'text/html' });
+            // 保存できなかったのに共有ページだけが手元に残らないよう、保存できてから書き出す
             await this.session.updateBookshelf(bookshelf.id, {
                 staticPageInfo: { filename, lastGenerated: generatedAt.toISOString(), url: pageUrl }
             });
+            downloadTextFile({ filename, content, mimeType: 'text/html' });
             this.showGenerated({ bookshelf, bookCount: books.length, filename, pageUrl });
         } catch (error) {
             if (!(error instanceof DataFileReadError || error instanceof InvalidSharedPageTemplateError)) {
                 throw error;
             }
-            this.showGenerationError(error.message);
+            if (this.activeGeneration === generation) {
+                this.showGenerationError(error.message);
+            }
         } finally {
-            this.generateButton.disabled = false;
-            this.generateButton.textContent = GENERATE_BUTTON_LABELS.idle;
+            // やめた処理は、後から始まった処理のボタンの状態を変えない
+            if (this.activeGeneration === generation) {
+                this.activeGeneration = null;
+                this.setGenerating(false);
+            }
         }
     }
 

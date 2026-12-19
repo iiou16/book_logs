@@ -74,6 +74,26 @@ function parseFileBook(bookKey, fileBook) {
 }
 
 /**
+ * 蔵書ファイルの、省略できる項目を読む。
+ * @param {Object} fileData - 蔵書ファイルの中身
+ * @param {string} name - 項目の名前
+ * @param {function(*): boolean} isValid - 値が正しい形かを返す関数
+ * @param {string} expectedShape - メッセージに出す、正しい形の呼び名
+ * @returns {*} 項目の値。項目がないか、値が null のときは null
+ * @throws {InvalidLibraryFileError} 値が正しい形でないとき
+ */
+function readOptionalField(fileData, name, isValid, expectedShape) {
+    const value = fileData[name];
+    if (value === undefined || value === null) {
+        return null;
+    }
+    if (!isValid(value)) {
+        throw new InvalidLibraryFileError(`蔵書ファイルの ${name} が、${expectedShape}ではありません`);
+    }
+    return value;
+}
+
+/**
  * 蔵書ファイルの中身を、アプリの中で使う形に変える。
  *
  * 本の中に書かれた memo と rating は、本のデータから外して notes にまとめる。
@@ -104,10 +124,10 @@ function parseLibraryFile(fileData) {
     return {
         books,
         notes,
-        bookshelves: fileData.bookshelves || [],
-        bookOrder: fileData.bookOrder || {},
+        bookshelves: readOptionalField(fileData, 'bookshelves', Array.isArray, '配列') ?? [],
+        bookOrder: readOptionalField(fileData, 'bookOrder', isPlainObject, 'オブジェクト') ?? {},
         seriesOverrides: Object.hasOwn(fileData, 'seriesOverrides') ? fileData.seriesOverrides : {},
-        settings: fileData.settings || null,
+        settings: readOptionalField(fileData, 'settings', isPlainObject, 'オブジェクト'),
         exportDate: fileData.exportDate || null,
         stats: fileData.stats || null,
         version: fileData.version || null

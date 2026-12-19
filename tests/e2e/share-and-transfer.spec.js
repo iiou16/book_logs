@@ -2,7 +2,7 @@
 // 共有ページを作る・開く操作と、エクスポート・サーバーデータの適用・蔵書のクリアを、画面から操作して確かめる E2E テスト
 const fs = require('node:fs');
 const { test, expect } = require('@playwright/test');
-const { FIXTURE_BOOK_COUNT, serveFixtureData, serveLibraryJson, waitForBookshelf } = require('./fixture-data');
+const { FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf } = require('./fixture-data');
 
 const USER_DATA_KEY = 'bookLog_userData';
 const PUBLIC_SHELF = {
@@ -12,10 +12,12 @@ const PUBLIC_SHELF = {
     description: '',
     isPublic: true,
     books: ['B000000001', 'B000000002', 'B000000003'],
-    // 日付の表示がタイムゾーンで変わらないよう、どのタイムゾーンでも同じ日になる時刻にする
     createdAt: '2026-01-15T12:00:00.000Z'
 };
 const PRIVATE_SHELF = { ...PUBLIC_SHELF, id: 'bookshelf_1700000000001', name: '非公開棚', isPublic: false };
+
+// 共有ページの日付は、ブラウザのタイムゾーンで出すので、テストを動かす場所で結果が変わらないように固定する
+test.use({ timezoneId: 'UTC' });
 
 /** @type {string[]} テストの中で出た確認と通知の文面 */
 let dialogMessages;
@@ -201,12 +203,86 @@ test.describe('共有ページを作る', () => {
             };
         });
 
+        let downloadCount = 0;
+        page.on('download', () => {
+            downloadCount += 1;
+        });
+
         await page.locator('#bookshelves-list .share-bookshelf').click();
 
         await expect.poll(() => dialogMessages).toHaveLength(1);
         expect(dialogMessages[0]).toContain('保存できませんでした');
         await expect(page.locator('#generate-static-page')).toBeEnabled();
         await expect(page.locator('#share-results')).toBeHidden();
+        expect(downloadCount).toBe(0);
+    });
+
+    test('作っている間に画面を閉じると、共有ページを書き出さず、本棚にも保存しない', async ({ page }) => {
+        await reloadWithStoredUserData(page, { bookshelves: [PUBLIC_SHELF] });
+        /** @type {function(): void} */
+        let releaseTemplate;
+        const templateReleased = new Promise(resolve => {
+            releaseTemplate = resolve;
+        });
+        await page.route('**/templates/bookshelf-template.html', async route => {
+            await templateReleased;
+            await route.fallback();
+        });
+        let downloadCount = 0;
+        page.on('download', () => {
+            downloadCount += 1;
+        });
+        await page.locator('#manage-bookshelves').click();
+        await page.locator('#bookshelves-list .share-bookshelf').click();
+        await expect(page.locator('#generate-static-page')).toBeDisabled();
+        await page.locator('#static-share-modal-close').click();
+
+        releaseTemplate();
+
+        await expect(page.locator('#generate-static-page')).toBeEnabled();
+        expect(downloadCount).toBe(0);
+        const [storedBookshelf] = await page.evaluate(key => JSON.parse(localStorage.getItem(key)).bookshelves, USER_DATA_KEY);
+        expect(storedBookshelf.staticPageInfo).toBeUndefined();
+    });
+
+    test('共有ページを、本棚の ID を名前にしたファイルとして書き出し、ファイル名・URL・作った日時を本棚に保存する', async ({ page }) => {
+        await reloadWithStoredUserData(page, { bookshelves: [PUBLIC_SHELF] });
+        await page.locator('#manage-bookshelves').click();
+        const downloadPromise = page.waitForEvent('download');
+
+        await page.locator('#bookshelves-list .share-bookshelf').click();
+
+        expect((await downloadPromise).suggestedFilename()).toBe(`${PUBLIC_SHELF.id}.html`);
+        await expect(page.locator('#share-results .success-message')).toBeVisible();
+        const { staticPageInfo } = await page.evaluate(
+            key => JSON.parse(localStorage.getItem(key)).bookshelves[0], USER_DATA_KEY);
+        expect(staticPageInfo.filename).toBe(`${PUBLIC_SHELF.id}.html`);
+        expect(new URL(staticPageInfo.url).pathname).toBe(`/static/${PUBLIC_SHELF.id}.html`);
+        expect(new Date(staticPageInfo.lastGenerated).toISOString()).toBe(staticPageInfo.lastGenerated);
+    });
+
+    test('作り直している間は、前に作ったときの結果を出さず、作るボタンを「生成中...」にして押せなくする', async ({ page }) => {
+        await reloadWithStoredUserData(page, { bookshelves: [PUBLIC_SHELF] });
+        await generateSharedPage(page);
+        await page.locator('#static-share-modal-close').click();
+        /** @type {function(): void} */
+        let releaseTemplate;
+        const templateReleased = new Promise(resolve => {
+            releaseTemplate = resolve;
+        });
+        await page.route('**/templates/bookshelf-template.html', async route => {
+            await templateReleased;
+            await route.fallback();
+        });
+
+        await page.locator('#bookshelves-list .share-bookshelf').click();
+
+        await expect(page.locator('#generate-static-page')).toBeDisabled();
+        await expect(page.locator('#generate-static-page')).toHaveText('生成中...');
+        await expect(page.locator('#share-results')).toBeHidden();
+        releaseTemplate();
+        await expect(page.locator('#share-results .success-message')).toBeVisible();
+        await expect(page.locator('#generate-static-page')).toHaveText('📄 静的ページを生成');
     });
 
     test('作った後の画面を × で閉じられる', async ({ page }) => {
@@ -302,13 +378,21 @@ test.describe('エクスポート', () => {
 
 test.describe('サーバーデータの適用と、蔵書のクリア', () => {
     test('「サーバーデータを適用」の確認で取り消すと、蔵書を変えない', async ({ page }) => {
-        await serveLibraryJson(page, { books: {} });
+        let libraryRequestCount = 0;
+        await page.route('**/data/library.json', route => {
+            libraryRequestCount += 1;
+            return route.fulfill({ json: { books: {} } });
+        });
         acceptsConfirm = false;
 
         await page.locator('#sync-from-server').click();
 
         await expect.poll(() => dialogMessages).toHaveLength(1);
         expect(dialogMessages[0]).toContain('サーバーデータを適用しますか？');
+        // 適用は、最初に library.json を取りに行く。取りに行っていなければ、適用を始めていない
+        await page.locator('#export-settings').click();
+        await expect.poll(() => dialogMessages).toHaveLength(2);
+        expect(libraryRequestCount).toBe(0);
         expect(await page.evaluate(() => window.bookshelf.session.books.length)).toBe(FIXTURE_BOOK_COUNT);
     });
 
@@ -327,7 +411,11 @@ test.describe('サーバーデータの適用と、蔵書のクリア', () => {
 
         await expect.poll(() => dialogMessages).toHaveLength(1);
         expect(dialogMessages[0]).toContain('全データを完全にクリアしますか？');
+        // クリアは保存を待ってから一覧を描き直すので、別の操作を 1 つ終えてから、変わっていないことを確かめる
+        await page.locator('#export-settings').click();
+        await expect.poll(() => dialogMessages).toHaveLength(2);
         expect(await page.evaluate(() => window.bookshelf.session.books.length)).toBe(FIXTURE_BOOK_COUNT);
+        await expect(page.locator('#bookshelf .book-item')).not.toHaveCount(0);
     });
 
     test('蔵書をクリアできなかったら、保存できなかったことを知らせて、クリアしたとは出さない', async ({ page }) => {

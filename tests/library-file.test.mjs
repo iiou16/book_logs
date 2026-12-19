@@ -101,6 +101,19 @@ describe('serializeLibraryFile', () => {
 });
 
 describe('parseLibraryFile', () => {
+    for (const [name, value] of [['bookshelves', {}], ['bookOrder', []], ['settings', 'covers']]) {
+        test(`${name} が正しい形でない蔵書ファイルは、InvalidLibraryFileError にする`, () => {
+            assert.throws(() => parseLibraryFile({ books: {}, [name]: value }), error =>
+                error instanceof InvalidLibraryFileError && error.message.includes(name));
+        });
+    }
+
+    test('bookshelves・bookOrder・settings が null の蔵書ファイルは、それらがないものとして読む', () => {
+        const parsed = parseLibraryFile({ books: {}, bookshelves: null, bookOrder: null, settings: null });
+
+        assert.deepEqual([parsed.bookshelves, parsed.bookOrder, parsed.settings], [[], {}, null]);
+    });
+
     test('書き出したデータを読み込むと、元のデータに戻る', () => {
         const content = createFullContent();
 

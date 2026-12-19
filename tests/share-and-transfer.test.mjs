@@ -6,11 +6,11 @@ import { InvalidSharedPageTemplateError, buildSharedPageHtml } from '../js/ui/st
 import { LibrarySession } from '../js/usecases/library-session.js';
 import { createConfigFileData } from '../js/usecases/transfer-library.js';
 
-// 日付の表示がタイムゾーンで変わらないよう、どのタイムゾーンでも同じ日になる時刻にする
-const GENERATED_AT = new Date('2026-12-01T12:00:00.000Z');
+// 共有ページの日付は、実行する環境のタイムゾーンで出すので、その環境のタイムゾーンでの日時から作る
+const GENERATED_AT = new Date(2026, 11, 1, 12);
 const BOOKSHELF = Object.freeze({
     id: 'shelf1', name: '棚', emoji: '🚀', description: '説明', isPublic: true, books: ['A'],
-    createdAt: '2026-01-15T12:00:00.000Z'
+    createdAt: new Date(2026, 0, 15, 12).toISOString()
 });
 const BOOK_A = Object.freeze({ bookId: 'A', title: '本 A', authors: '著者 A' });
 const BOOK_B = Object.freeze({ bookId: 'B', title: '本 B', authors: '著者 B' });
@@ -117,6 +117,12 @@ describe('buildSharedPageHtml', () => {
         const content = createContent({ bookshelf: { ...BOOKSHELF, name: '{{TOTAL_BOOKS}}' } });
 
         assert.equal(buildSharedPageHtml('{{BOOKSHELF_NAME}}', content), '{{TOTAL_BOOKS}}');
+    });
+
+    test('入れた値に $& のような、置き換えで特別な意味を持つ文字があっても、そのまま入れる', () => {
+        const content = createContent({ bookshelf: { ...BOOKSHELF, name: '$& と $1' } });
+
+        assert.equal(buildSharedPageHtml('[{{BOOKSHELF_NAME}}]', content), '[$&amp; と $1]');
     });
 
     test('知らない置き換え箇所のあるテンプレートは、InvalidSharedPageTemplateError にする', () => {
