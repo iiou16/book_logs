@@ -37,7 +37,6 @@ function debugError(...args) {
     }
 }
 
-
 class BookLogApp {
     constructor() {
         this.books = [];
@@ -63,8 +62,7 @@ class BookLogApp {
             this.setupEventListeners();
             this.updateBookshelfSelector();
             this.renderBookshelfOverview();
-            
-            
+
             // Hide loading indicator
             this.hideLoading();
         } catch (error) {
@@ -196,7 +194,6 @@ class BookLogApp {
         };
     }
 
-
     /**
      * 蔵書か手動のシリーズ設定が変わったときに、本の一覧とシリーズの判定を作り直す。
      * @param {import('./usecases/library-session.js').LibrarySnapshot} snapshot - 新しい状態
@@ -283,7 +280,6 @@ class BookLogApp {
             this.showAddBookModal();
         });
 
-
         // 統合エクスポートボタンは上で定義済み（export-library削除）
 
         // Import from file button
@@ -302,7 +298,7 @@ class BookLogApp {
         }
 
         // Modal close - individual handlers for each modal
-const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
+        const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
         if (bookshelfModalClose) {
             bookshelfModalClose.addEventListener('click', () => this.closeBookshelfModal());
         }
@@ -455,7 +451,6 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
             storeLabel: storeUrlInfo?.label || '詳細'
         };
     }
-
 
     /**
      * シリーズ詳細モーダルを表示する。
@@ -628,16 +623,16 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
 
     updateStats() {
         const totalBooks = this.books.length;
-        
+
         document.getElementById('total-books').textContent = totalBooks.toLocaleString();
     }
 
     updateBookshelfSelector() {
         const selector = document.getElementById('bookshelf-selector');
         if (!selector) return;
-        
+
         setHtml(selector, html`<option value="all">📚 全ての本</option>`);
-        
+
         if (this.userData.bookshelves) {
             this.userData.bookshelves.forEach(bookshelf => {
                 const option = document.createElement('option');
@@ -695,7 +690,7 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
         // Remove existing event listeners to prevent duplicates
         const oldContainer = container.cloneNode(true);
         container.parentNode.replaceChild(oldContainer, container);
-        
+
         // Add event listeners for edit/delete/share buttons
         oldContainer.addEventListener('click', (e) => {
             if (e.target.classList.contains('edit-bookshelf')) {
@@ -737,10 +732,10 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
             descriptionInput.value = '';
             isPublicInput.checked = false;
         }
-        
+
         // Store current editing bookshelf
         this.currentEditingBookshelf = bookshelfToEdit;
-        
+
         modal.classList.add('show');
         nameInput.focus();
     }
@@ -791,7 +786,7 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
     editBookshelf(bookshelfId) {
         const bookshelf = this.userData.bookshelves.find(b => b.id === bookshelfId);
         if (!bookshelf) return;
-        
+
         this.showBookshelfForm(bookshelf);
     }
 
@@ -803,7 +798,7 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
             await this.session.removeBookshelf(bookshelfId);
             this.updateBookshelfSelector();
             this.renderBookshelfList();
-            
+
             // If currently viewing this bookshelf, switch to "all"
             if (this.bookListView.currentBookshelfId === bookshelfId) {
                 document.getElementById('bookshelf-selector').value = 'all';
@@ -816,7 +811,7 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
     async addBookToBookshelf(asin) {
         const bookshelfSelect = document.getElementById(`bookshelf-select-${asin}`);
         const bookshelfId = bookshelfSelect.value;
-        
+
         if (!bookshelfId) {
             showMessage('📚 本棚を選択してください');
             return;
@@ -946,26 +941,26 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
             showMessage('❌ 本棚が見つかりません');
             return;
         }
-        
+
         const book = this.books.find(b => b.bookId === asin);
         const bookTitle = book ? book.title : 'この本';
-        
+
         if (!bookshelf.books.includes(asin)) {
             showMessage(`📚 この本は「${bookshelf.name}」にありません`);
             return;
         }
-        
+
         if (confirmAction(`📚 「${bookTitle}」を「${bookshelf.name}」から除外しますか？\n\n⚠️ 本自体は削除されず、この本棚からのみ削除されます。`)) {
             await this.session.removeBooksFromBookshelf(bookshelfId, [asin]);
             this.renderBookshelfList(); // Update the bookshelf management UI if open
-            
+
             // If currently viewing this bookshelf, update the display
             if (this.bookListView.currentBookshelfId === bookshelfId) {
                 this.refreshBookList();
             }
-            
+
             showMessage(`✅ 「${bookTitle}」を「${bookshelf.name}」から除外しました`);
-            
+
             // Close modal to show the updated bookshelf
             this.bookDetailView.close();
         }
@@ -1043,7 +1038,7 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
             📊 総数: ${totalBookCount}冊 | 新規: ${newBookCount}冊 | インポート済み: ${existingBookCount}冊 | 表示中: ${visibleBookCount}冊
         `);
     }
-    
+
     /**
      * 取り込む本を選ぶ画面のボタンとチェックボックスに、操作したときの処理を登録する。
      *
@@ -1089,42 +1084,42 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
             this.cancelImport();
         });
     }
-    
+
     updateSelectedCount() {
         const checkboxes = document.querySelectorAll('#book-list input[type="checkbox"]:checked');
         const count = checkboxes.length;
         document.getElementById('selected-count').textContent = count;
-        
+
         const importButton = document.getElementById('import-selected-books');
         importButton.disabled = count === 0;
     }
-    
+
     async importSelectedBooks() {
         const checkboxes = document.querySelectorAll('#book-list input[type="checkbox"]:checked');
         const selectedIndices = Array.from(checkboxes).map(cb => parseInt(cb.value));
         const selectedBooks = selectedIndices.map(index => this.pendingImportBooks[index]);
-        
+
         if (selectedBooks.length === 0) {
             showMessage('📚 インポートする本を選択してください');
             return;
         }
-        
+
         try {
             const results = await this.bookManager.importSelectedBooks(selectedBooks);
             this.showImportResults(results);
-            
+
             // 表示を更新
             this.refreshBookList();
-            
+
             // 選択UIを非表示
             document.getElementById('book-selection').style.display = 'none';
-            
+
         } catch (error) {
             console.error('選択インポートエラー:', error);
             showMessage(`❌ インポートに失敗しました: ${error.message}`);
         }
     }
-    
+
     cancelImport() {
         this.showImportFileOptions();
     }
@@ -1179,9 +1174,9 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
             const file = fileInput.files[0];
             const text = await file.text();
             const books = JSON.parse(text);
-            
+
             this.showBookSelectionForImport(books, 'file');
-            
+
         } catch (error) {
             console.error('ファイル読み込みエラー:', error);
             showMessage(`❌ ファイルの読み込みに失敗しました: ${error.message}`);
@@ -1241,11 +1236,11 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
     closeAddBookModal() {
         const modal = document.getElementById('add-book-modal');
         modal.classList.remove('show');
-        
+
         // フォームをリセット（存在する要素のみ）
         const amazonUrlInput = document.getElementById('amazon-url-input');
         if (amazonUrlInput) amazonUrlInput.value = '';
-        
+
         const manualAsin = document.getElementById('manual-asin');
         if (manualAsin) manualAsin.value = '';
 
@@ -1271,20 +1266,19 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
      * Amazonリンクから書籍を追加
      */
 
-
     async fetchBookMetadata(asin) {
         try {
             // 簡易的にASINから書籍情報を推測（完全ではない）
-            
+
             // まず既存の蔵書データから同じASINがないかチェック
             const existingBook = this.books.find(book => book.bookId === asin);
             if (existingBook) {
                 throw new Error('この本は既に蔵書に追加されています');
             }
-            
+
             // Amazon画像URLから表紙画像の存在確認
             const imageUrl = `https://images-amazon.com/images/P/${asin}.01.L.jpg`;
-            
+
             return {
                 bookId: asin,
                 title: '', // 自動取得できない
@@ -1294,20 +1288,20 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
                 productImage: imageUrl,
                 source: 'manual_add'
             };
-            
+
         } catch (error) {
             console.error('メタデータ取得エラー:', error);
             throw error;
         }
     }
-    
+
     fallbackToManualInput(asin) {
         // 自動取得に失敗した場合、手動入力フォームにASINを設定
         document.getElementById('manual-title').value = '';
         document.getElementById('manual-authors').value = '';
         document.getElementById('manual-asin').value = asin;
         document.getElementById('manual-asin').readOnly = true;
-        
+
         showMessage(`⚠️ 書籍情報の自動取得に失敗しました。\nASIN: ${asin}\n\n手動でタイトルと著者を入力してください。`);
     }
 
@@ -1412,10 +1406,10 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
 
             const newBook = await this.bookManager.addBookManually(bookData);
             this.showAddBookSuccess(newBook);
-            
+
             // 表示を更新
             this.refreshBookList();
-            
+
         } catch (error) {
             console.error('追加エラー:', error);
             showMessage(`❌ 追加に失敗しました: ${error.message}`);
@@ -1606,7 +1600,7 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
-        
+
         showMessage('📦 library.json をエクスポートしました！');
     }
 
@@ -1738,17 +1732,17 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
 • 全ての並び順設定
 
 この操作は元に戻せません。`;
-        
+
         if (!confirmAction(confirmMessage)) {
             return;
         }
-        
+
         try {
             this.showLoading();
-            
+
             await clearAllLibraryData(this.session);
             this.refreshBookList();
-            
+
             showMessage('✅ 全データを完全にクリアしました');
         } catch (error) {
             console.error('蔵書クリア中にエラーが発生しました:', error);
@@ -1761,39 +1755,39 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
     renderBookshelfOverview() {
         const overviewSection = document.getElementById('bookshelves-overview');
         const grid = document.getElementById('bookshelves-grid');
-        
+
         if (!this.userData.bookshelves || this.userData.bookshelves.length === 0) {
             overviewSection.style.display = 'none';
             return;
         }
 
         overviewSection.style.display = 'block';
-        
+
         const itemsHtml = this.userData.bookshelves.map(bookshelf => {
             const bookCount = bookshelf.books ? bookshelf.books.length : 0;
-            
+
             // Apply custom book order for preview if it exists
             let previewBooks = [];
             if (bookshelf.books && bookshelf.books.length > 0) {
                 let orderedBooks = [...bookshelf.books];
-                
+
                 // Apply custom order if exists
                 if (this.userData.bookOrder && this.userData.bookOrder[bookshelf.id]) {
                     const customOrder = this.userData.bookOrder[bookshelf.id];
                     orderedBooks.sort((a, b) => {
                         const aIndex = customOrder.indexOf(a);
                         const bIndex = customOrder.indexOf(b);
-                        
+
                         if (aIndex === -1 && bIndex === -1) return 0;
                         if (aIndex === -1) return 1;
                         if (bIndex === -1) return -1;
                         return aIndex - bIndex;
                     });
                 }
-                
+
                 previewBooks = orderedBooks.slice(0, 8);
             }
-            
+
             const textOnlyClass = this.showImagesInOverview ? '' : 'text-only';
             const isPublic = bookshelf.isPublic || false;
             const publicBadge = isPublic ? html`<span class="public-badge">📤 公開中</span>` : '';
@@ -1825,7 +1819,7 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
         });
 
         setHtml(grid, html`${itemsHtml}`);
-        
+
         // Add click handlers for bookshelf actions
         grid.addEventListener('click', (e) => {
             if (e.target.classList.contains('select-bookshelf')) {
@@ -1874,10 +1868,10 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
     async toggleBookshelfDisplay() {
         await this.session.updateSettings({ showImagesInOverview: !this.showImagesInOverview });
         this.showImagesInOverview = this.userData.settings.showImagesInOverview;
-        
+
         const button = document.getElementById('toggle-bookshelf-display');
         button.textContent = this.showImagesInOverview ? '🖼️ 画像表示切替' : '📝 テキストのみ';
-        
+
         this.renderBookshelfOverview();
     }
 
@@ -1885,10 +1879,7 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
         const bookshelf = document.getElementById('bookshelf');
         setHtml(bookshelf, html`<div class="error-message">❌ ${message}</div>`);
     }
-    
-    
-    
-    
+
     /**
      * ローディング表示
      */
@@ -1921,7 +1912,7 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
         container.addEventListener('dragover', (e) => {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'move';
-            
+
             const target = e.target.closest('.bookshelf-item');
             if (target && target !== draggedBookshelf) {
                 target.style.borderTop = '2px solid #3498db';
@@ -1937,7 +1928,7 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
 
         container.addEventListener('drop', (e) => {
             e.preventDefault();
-            
+
             const target = e.target.closest('.bookshelf-item');
             if (target && target !== draggedBookshelf) {
                 const draggedId = draggedBookshelf.dataset.id;
@@ -1956,7 +1947,7 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
                 e.target.classList.remove('dragging');
                 draggedBookshelf = null;
             }
-            
+
             // Clear all visual feedback
             container.querySelectorAll('.bookshelf-item').forEach(item => {
                 item.style.borderTop = '';
@@ -1987,7 +1978,7 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
         results.style.display = 'block';
 
         modal.classList.add('show');
-        
+
         // 自動的に静的ページを生成
         this.generateStaticPage();
     }
@@ -2006,7 +1997,6 @@ const bookshelfModalClose = document.getElementById('bookshelf-modal-close');
      */
     async generateStaticPage() {
         if (!this.currentShareBookshelf) return;
-
 
         const generateBtn = document.getElementById('generate-static-page');
         const form = document.getElementById('share-generation-form');
