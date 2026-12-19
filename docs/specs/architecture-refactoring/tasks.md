@@ -149,7 +149,7 @@
 | 8 | `refactor/book-detail-view` | 本の詳細、編集、メモ、星評価、ハイライト | `ui/book-detail-view.js` `ui/book-detail-html.js` `ui/book-edit-form.js` `ui/highlights-view.js` `domain/highlights.js` `usecases/highlights-loader.js`。ハイライトのファイルの読み込みは `adapters/data-file-source.js` |
 | 9 | `refactor/series-views` | シリーズ詳細と「シリーズにまとめる」画面 | `ui/series-detail-view.js` `ui/series-editor-view.js` `ui/series-editor-selection.js` |
 | 10 | `refactor/bookshelf-views` | 本棚の管理、本棚の一覧、本棚への追加と削除 | `ui/bookshelf-manager-view.js` `ui/bookshelf-drag-reorder.js` `ui/bookshelf-overview-view.js` `ui/bookshelf-membership.js` `ui/bookshelf-label.js` |
-| 11 | `refactor/import-views` | Kindle の取り込み、本の追加（商品コード、Google Books） | `ui/import-view.js` `ui/add-book-view.js` `usecases/import-books.js` `adapters/kindle-file-parser.js` `adapters/google-books-client.js` |
+| 11 | `refactor/import-views` | Kindle の取り込み、本の追加（商品コード、Google Books） | `ui/import-view.js` `ui/add-book-view.js` `ui/product-code-book-form.js` `ui/google-book-form.js` `usecases/import-books.js` `adapters/kindle-file-parser.js` `adapters/google-books-client.js` |
 | 12 | `refactor/share-and-transfer-views` | 共有ページ、エクスポート、サーバーデータの適用、蔵書のクリア | `ui/share-view.js` `ui/data-transfer-view.js` `ui/static-page-html.js` `adapters/file-download.js` |
 | 13 | `refactor/remove-book-log-app` | `js/bookshelf.js` と `js/book-manager.js` の残りを消し、`main.js` を配線だけにする。`window.bookshelf` を消し、E2E テストが内部の状態を読まないように直す。README のプロジェクト構造を直す | `main.js` |
 
@@ -243,6 +243,33 @@
     （今は「本棚が見つかりません」「シリーズが見つかりません」と出すか、黙って何もしなかった）
   - 本棚の一覧のボタンに、使われていない属性（`data-bookshelf-id`。本棚のカードの側にある）を付けない
 
+### タスク 11: 取り込みと本の追加の画面を分ける
+
+- ブランチ: `refactor/import-views`
+- 要件: R-構成-4、R-構成-5、R-失敗-2、R-失敗-3、R-保持-4、R-テスト-1
+- 内容: Kindle の取り込みの画面を `ui/import-view.js` に、本を手で足す画面を `ui/add-book-view.js`
+  （商品コードの欄は `ui/product-code-book-form.js`、Google Play Books の欄は `ui/google-book-form.js`）に移す。
+  Kindle のファイルの解析を `adapters/kindle-file-parser.js` に、Google Books の問い合わせを `adapters/google-books-client.js` に、
+  取り込みの処理を `usecases/import-books.js` に分ける。商品コードとボリューム ID の形の確かめ、足す本の組み立ては `domain/book.js` に置く。
+  `js/book-manager.js` からは、取り込み・本の追加・Google Books の問い合わせと、どこからも呼ばれていない処理を消す
+  （568 行から 145 行。残りは表紙とリンクの組み立てで、タスク 13 で消す）
+- テスト: 移す前に、本を手で足す画面の E2E テストと、取り込みのファイルの失敗・結果の E2E テストを足した。
+  Kindle のファイルの解析、取り込み、Google Books の問い合わせ、足す本の組み立てのユニットテスト（`tests/import-books.test.mjs`）
+- 振る舞いの変更
+  - 取り込むファイルに、ID のない本や、本でない要素があるときは、何件目がなぜ読めないかを知らせて、ファイルを読み込まない
+    （今は、本を選ぶ画面に出し、取り込むときに黙って飛ばしていた）。本の配列でないファイルも、そうと分かる文面で知らせる
+  - 取り込みの結果から、いつも 0 だった「更新」の数を消す（取り込みは、蔵書にある本を書き換えない）
+  - 取り込みの保存に失敗したときは、ほかの操作と同じ文面で知らせる（今は「インポートに失敗しました」と出していた）
+  - 商品コードの自動取得で、Google Books に問い合わせられなかったとき（通信できない、サーバーの失敗）は「取得に失敗しました」と出す
+    （今は、見つからなかったときと同じ「情報取得できませんでした」だった）
+  - 自動取得した本に著者やタイトルがないときは、欄を空にする（今は「著者未取得」「タイトル未取得」という文字を欄に入れていた）
+  - Google Play Books の自動取得で、蔵書にあるボリューム ID を入れたときは、すでにあることを欄の下に出す
+    （今は「自動取得に失敗しました」と出していた）
+  - Google Play Books で自動取得した表紙は、同じボリューム ID の本を足すときだけ使う（今は、ID を変えて足しても、前の本の表紙を付けていた）
+  - Google Play Books の本を足そうとして、同じ ID の本があるときの文面を、商品コードのときと同じ「追加に失敗しました: …」にする
+  - 本を足すときの失敗のうち、同じ ID の本があるとき以外は、ほかの操作と同じ文面で知らせる
+  - 取り込む本の冊数を出す欄を、画面を開いてから作るのをやめ、HTML にはじめから置く
+
 ## 進み具合
 
 | タスク | 状態 | PR |
@@ -256,5 +283,6 @@
 | 7 | 完了 | #32 |
 | 8 | 完了 | #33 |
 | 9 | 完了 | #34 |
-| 10 | 実装済み（PR のレビュー中） | — |
-| 11〜13 | 未着手 | — |
+| 10 | 完了 | #35 |
+| 11 | 実装済み（PR のレビュー中） | — |
+| 12〜13 | 未着手 | — |

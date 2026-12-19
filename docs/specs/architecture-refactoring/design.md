@@ -101,12 +101,12 @@ js/
 | `domain/errors.js` | ドメイン | `InvalidBookRecordError` `InvalidLibraryFileError` `BookNotFoundError` `DuplicateBookError` など | R-失敗-3 |
 | `usecases/library-session.js` | ユースケース | 蔵書とユーザーデータを 1 つの状態として持つ。操作（本の追加・編集・削除、メモ、星評価、本棚、並び順、シリーズ設定）を受け、保存し、購読者に知らせる | R-データ-3、R-データ-5、R-構成-5 |
 | `usecases/highlights-loader.js` | ユースケース | 本のハイライトを、一覧表とファイルから読み込む。読み込めた本は覚えておき、読み直さない | R-保持-1 |
-| `usecases/import-books.js` | ユースケース | 取り込む本と今の蔵書を比べ、新規と更新を決める | R-保持-1 |
+| `usecases/import-books.js` | ユースケース | 取り込む本と今の蔵書を比べ、蔵書にない本だけを足す | R-保持-1 |
 | `usecases/transfer-library.js` | ユースケース | 蔵書とユーザーデータをまるごと出し入れする操作（エクスポート、蔵書ファイルの適用、蔵書のクリア） | R-データ-5 |
 | `adapters/storage-keys.js` | アダプター | 今の `storage-keys.js`（localStorage のキーと、旧いキーからの引き継ぎ） | R-保持-2 |
 | `adapters/local-storage-repository.js` | アダプター | `LibraryRepository` の実装。今の 2 つのキーの形のまま読み書きする | R-データ-4、R-保持-2 |
 | `adapters/data-file-source.js` | アダプター | `data/library.json` `data/config.json` とハイライトの読み込み。「ない」と「読めない」を区別する | R-失敗-2 |
-| `adapters/errors.js` | アダプター | 保存先やファイルとのやり取りの失敗を表す例外（`CorruptStoredDataError` `StoredDataWriteError` `DataFileReadError`） | R-失敗-3 |
+| `adapters/errors.js` | アダプター | 保存先やファイルとのやり取りの失敗を表す例外（`CorruptStoredDataError` `StoredDataWriteError` `DataFileReadError` `KindleFileFormatError` `GoogleBooksRequestError`） | R-失敗-3 |
 | `adapters/google-books-client.js` | アダプター | Google Books の問い合わせ。通信の失敗を固有の例外に変える | R-失敗-3 |
 | `adapters/kindle-file-parser.js` | アダプター | Kindle のファイルを `BookRecord` の配列に変える | R-保持-1 |
 | `ui/static-page-html.js` | 画面 | 今の `static-bookshelf-generator.js` のうち、共有ページの HTML の組み立て。`ui/html.js` でエスケープするため、画面の層に置く | R-保持-1、R-安全-1 |
@@ -114,7 +114,7 @@ js/
 | `ui/html.js` | 画面 | エスケープ付きの HTML の組み立て（2.4） | R-安全-1 |
 | `ui/memo-html.js` | 画面 | メモの表示。`[文字](URL)` のリンクと改行を HTML にする | R-安全-3 |
 | `ui/dialogs.js` | 画面 | 通知（`alert`）と確認（`confirm`）の窓口。`prompt` は使っていないので、口を作らない | R-構成-2 |
-| `ui/*-view.js` | 画面 | 画面ごとに 1 ファイル。一覧、本の詳細、シリーズ詳細、シリーズの編集、本棚の管理、本棚の一覧、取り込み、本の追加、共有、データの出し入れ（エクスポート、サーバーデータの適用、蔵書のクリア）、ハイライト。複数の画面が使う本のカードは `ui/book-card.js` に置く。本の詳細は、HTML の組み立てを `ui/book-detail-html.js` に、編集欄の読み取りと確かめを `ui/book-edit-form.js` に分ける。シリーズの編集は、チェックと巻数欄の状態と、一覧に出す本の求め方を、画面の要素に触れない `ui/series-editor-selection.js` に分ける。`ui/series-editor-view.js` は 200 行を超える（約 280 行）。残っているのは、画面の骨組みの HTML、入力とボタンの配線、保存の流れで、どれも 1 つの画面を開いてから閉じるまでの状態（開いている要素、選択の状態）を共有するため、これ以上は分けない。本棚は、管理画面（`ui/bookshelf-manager-view.js`、ドラッグでの並べ替えは `ui/bookshelf-drag-reorder.js`）、本棚の一覧（`ui/bookshelf-overview-view.js`）、本やシリーズを本棚に足す・外す操作（`ui/bookshelf-membership.js`）に分ける。本棚を映す画面は、`LibrarySession` を購読して、本棚が変わったときに自分で描き直す。一覧のうち、ページ送りは `ui/pagination-view.js`、ドラッグでの並べ替えは `ui/book-drag-reorder.js` に分ける。`ui/book-list-view.js` は 200 行を超える（約 250 行）。一覧の条件（本棚、検索、星評価、並び順、ページ、表示の設定）は 1 つの状態としてまとめて変わり、どれを変えても同じ描き直しに行き着くので、分けずに 1 つにしている | R-構成-4 |
+| `ui/*-view.js` | 画面 | 画面ごとに 1 ファイル。一覧、本の詳細、シリーズ詳細、シリーズの編集、本棚の管理、本棚の一覧、取り込み、本の追加、共有、データの出し入れ（エクスポート、サーバーデータの適用、蔵書のクリア）、ハイライト。複数の画面が使う本のカードは `ui/book-card.js` に置く。本の詳細は、HTML の組み立てを `ui/book-detail-html.js` に、編集欄の読み取りと確かめを `ui/book-edit-form.js` に分ける。シリーズの編集は、チェックと巻数欄の状態と、一覧に出す本の求め方を、画面の要素に触れない `ui/series-editor-selection.js` に分ける。`ui/series-editor-view.js` は 200 行を超える（約 280 行）。残っているのは、画面の骨組みの HTML、入力とボタンの配線、保存の流れで、どれも 1 つの画面を開いてから閉じるまでの状態（開いている要素、選択の状態）を共有するため、これ以上は分けない。本棚は、管理画面（`ui/bookshelf-manager-view.js`、ドラッグでの並べ替えは `ui/bookshelf-drag-reorder.js`）、本棚の一覧（`ui/bookshelf-overview-view.js`）、本やシリーズを本棚に足す・外す操作（`ui/bookshelf-membership.js`）に分ける。本棚を映す画面は、`LibrarySession` を購読して、本棚が変わったときに自分で描き直す。本を手で足す画面は、商品コードの欄（`ui/product-code-book-form.js`）と Google Play Books の欄（`ui/google-book-form.js`）を分け、画面（`ui/add-book-view.js`）は、開閉・タブ・蔵書に足して結果を出すことを受け持つ。一覧のうち、ページ送りは `ui/pagination-view.js`、ドラッグでの並べ替えは `ui/book-drag-reorder.js` に分ける。`ui/book-list-view.js` は 200 行を超える（約 250 行）。一覧の条件（本棚、検索、星評価、並び順、ページ、表示の設定）は 1 つの状態としてまとめて変わり、どれを変えても同じ描き直しに行き着くので、分けずに 1 つにしている | R-構成-4 |
 | `main.js` | 画面 | 部品を作ってつなぎ、起動時の失敗を画面に出す | R-失敗-1 |
 
 ### 2.3 データの形と流れ

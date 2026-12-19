@@ -184,7 +184,11 @@ virtual-bookshelf/
 │   │   ├── bookshelf-drag-reorder.js # 本棚の管理画面の、ドラッグでの並べ替え
 │   │   ├── bookshelf-overview-view.js # 本棚の一覧（プレビュー、本棚の切り替え）
 │   │   ├── bookshelf-membership.js # 本やシリーズを、本棚に足す・本棚から外す操作
-│   │   └── bookshelf-label.js # 本棚の、絵文字つきの名前の出し方
+│   │   ├── bookshelf-label.js # 本棚の、絵文字つきの名前の出し方
+│   │   ├── import-view.js # Kindle の取り込みの画面（ファイルを選ぶ、取り込む本を選ぶ）
+│   │   ├── add-book-view.js # 本を手で足す画面
+│   │   ├── product-code-book-form.js # 本を手で足す画面の、商品コードの欄
+│   │   └── google-book-form.js # 本を手で足す画面の、Google Play Books の欄
 │   ├── bookshelf.js       # メイン機能
 │   ├── book-manager.js    # 蔵書CRUD管理（Amazon/Google Books対応）
 │   └── static-bookshelf-generator.js # 静的ページ生成
