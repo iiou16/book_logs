@@ -34,16 +34,63 @@ async function serveFixtureData(page) {
     });
 }
 
+/** アプリがブラウザ（localStorage）にデータを保存するときのキー名 */
+const STORAGE_KEYS = Object.freeze({ library: 'bookLog_library', userData: 'bookLog_userData' });
+
 /**
- * アプリの初期化が終わり、指定した冊数の蔵書を読み込むまで待つ。
+ * アプリの起動が終わり、指定した冊数の蔵書を読み込むまで待つ。
+ * 起動の最後に消える読み込み中の表示と、画面に出る蔵書の冊数で見分ける。
  * @param {import('@playwright/test').Page} page
  * @param {number} expectedBookCount - 読み込まれるはずの冊数。テスト用データなら FIXTURE_BOOK_COUNT
  */
 async function waitForBookshelf(page, expectedBookCount) {
-    await page.waitForFunction(
-        count => window.bookshelf?.seriesEditor !== undefined && window.bookshelf.books.length === count,
-        expectedBookCount
-    );
+    await page.waitForFunction(count => {
+        const isStarted = document.getElementById('loading').style.display === 'none';
+        const shownCount = Number(document.getElementById('total-books').textContent.replaceAll(',', ''));
+        return isStarted && shownCount === count;
+    }, expectedBookCount);
+}
+
+/**
+ * ブラウザに保存されている蔵書の本を読む。起動しただけでは保存されず、蔵書を変える操作をすると保存される。
+ * @param {import('@playwright/test').Page} page
+ * @returns {Promise<Object[]>}
+ */
+async function readStoredBooks(page) {
+    return page.evaluate(key => JSON.parse(localStorage.getItem(key)).books, STORAGE_KEYS.library);
+}
+
+/**
+ * ブラウザに保存されているユーザーデータ（本棚、メモ、並び順、シリーズ設定、設定）を読む。
+ * 起動しただけでは保存されず、ユーザーデータを変える操作をすると保存される。
+ * @param {import('@playwright/test').Page} page
+ * @returns {Promise<any>}
+ */
+async function readStoredUserData(page) {
+    return page.evaluate(key => JSON.parse(localStorage.getItem(key)), STORAGE_KEYS.userData);
+}
+
+/**
+ * 画面に出ている、蔵書の冊数を読む。
+ * @param {import('@playwright/test').Page} page
+ * @returns {Promise<number>}
+ */
+async function readShownBookCount(page) {
+    return Number((await page.locator('#total-books').textContent()).replaceAll(',', ''));
+}
+
+/**
+ * data/config.json の読み込みを、テスト用の設定の一部を変えたものに差し替えて、開き直す。
+ * 選択欄にない値（1 ページに 4 冊など）で表示させたいときに使う。serveFixtureData より後に呼ぶ。
+ * @param {import('@playwright/test').Page} page
+ * @param {Object} settings - 変える設定の名前と値
+ * @param {number} expectedBookCount - 開き直した後に読み込まれるはずの冊数
+ */
+async function reloadWithConfig(page, settings, expectedBookCount) {
+    const config = { ...JSON.parse(fs.readFileSync(FIXTURE_FILES['config.json'], 'utf8')), ...settings };
+    await page.route('**/data/config.json', route => route.fulfill({ json: config }));
+    await page.reload();
+    await waitForBookshelf(page, expectedBookCount);
 }
 
 /**
@@ -68,6 +115,36 @@ async function exportLibrary(page) {
 }
 
 /**
+ * アプリが今持っているデータを、「💾 データエクスポート」で書き出して読む。
+ * ブラウザに保存する前のデータや、保存に失敗した後のデータを確かめるときに使う。
+ * 書き出したことの通知は出さず、詳細画面などを開いたままでも呼べる。
+ * @param {import('@playwright/test').Page} page
+ * @returns {Promise<{books: Object<string, any>, bookshelves: any[], bookOrder: Object, seriesOverrides: Object, settings: Object,
+ *     notes: Object<string, {memo: string, rating: number}>}>} 蔵書ファイルの中身と、そこから取り出した、蔵書にある本のメモと星評価。
+ *     notes には、メモか星評価のある本だけが入る
+ */
+async function readAppData(page) {
+    await page.evaluate(() => {
+        window.alertBeforeExport = window.alert;
+        window.alert = () => {};
+    });
+    const downloadPromise = page.waitForEvent('download');
+    await page.locator('#export-unified').dispatchEvent('click');
+    const download = await downloadPromise;
+    await page.evaluate(() => {
+        window.alert = window.alertBeforeExport;
+    });
+    const data = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
+    const notes = {};
+    Object.entries(data.books).forEach(([bookId, { memo, rating }]) => {
+        if (memo !== '' || rating !== 0) {
+            notes[bookId] = { memo, rating };
+        }
+    });
+    return { ...data, notes };
+}
+
+/**
  * localStorage を空にして開き直し、data/library.json から蔵書を読み込ませる。
  * @param {import('@playwright/test').Page} page
  * @param {number} expectedBookCount - 読み込まれるはずの冊数
@@ -79,6 +156,7 @@ async function reloadFromLibraryJson(page, expectedBookCount) {
 }
 
 module.exports = {
-    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, waitForBookshelf,
-    serveLibraryJson, exportLibrary, reloadFromLibraryJson
+    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, STORAGE_KEYS, serveFixtureData, waitForBookshelf,
+    serveLibraryJson, exportLibrary, reloadFromLibraryJson, readStoredBooks, readStoredUserData, readShownBookCount,
+    reloadWithConfig, readAppData
 };

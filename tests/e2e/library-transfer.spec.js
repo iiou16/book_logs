@@ -3,8 +3,8 @@
 const fs = require('node:fs');
 const { test, expect } = require('@playwright/test');
 const {
-    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, waitForBookshelf,
-    serveLibraryJson, exportLibrary, reloadFromLibraryJson
+    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, waitForBookshelf, serveLibraryJson,
+    exportLibrary, reloadFromLibraryJson, STORAGE_KEYS, readAppData, readShownBookCount
 } = require('./fixture-data');
 
 const NOTED_BOOK_ID = 'B000000006';
@@ -36,10 +36,8 @@ function createLibraryWithUserData() {
  * @param {import('@playwright/test').Page} page
  */
 async function readUserData(page) {
-    return page.evaluate(() => {
-        const { notes, bookshelves, bookOrder, seriesOverrides } = window.bookshelf.userData;
-        return { notes, bookshelves, bookOrder, seriesOverrides };
-    });
+    const { notes, bookshelves, bookOrder, seriesOverrides } = await readAppData(page);
+    return { notes, bookshelves, bookOrder, seriesOverrides };
 }
 
 /**
@@ -162,7 +160,7 @@ test('books のない library.json は適用せず、理由を出して今の蔵
 
     expect(resultMessage).toContain('サーバーデータの適用に失敗しました');
     expect(resultMessage).toContain('books');
-    expect(await page.evaluate(() => window.bookshelf.books.length)).toBe(FIXTURE_BOOK_COUNT);
+    expect(await readShownBookCount(page)).toBe(FIXTURE_BOOK_COUNT);
     expect((await readUserData(page)).bookshelves).toEqual([]);
 });
 
@@ -178,7 +176,7 @@ test('本のデータが不正な library.json は適用せず、どの本かを
 
     expect(resultMessage).toContain('サーバーデータの適用に失敗しました');
     expect(resultMessage).toContain('B000000001');
-    expect(await page.evaluate(() => window.bookshelf.books.length)).toBe(FIXTURE_BOOK_COUNT);
+    expect(await readShownBookCount(page)).toBe(FIXTURE_BOOK_COUNT);
     expect((await readUserData(page)).bookshelves).toEqual([]);
     expect(await readStoredItems(page)).toEqual(storedBefore);
 });
@@ -201,13 +199,13 @@ test('ブラウザに保存した蔵書に ID のない本があれば、library
         books: [{ bookId: 'S000000001', title: '保存済みの本' }, { title: 'ID のない本' }],
         metadata: { totalBooks: 2, manuallyAdded: 2, importedFromKindle: 0, lastImportDate: null }
     });
-    await page.evaluate(library => localStorage.setItem(window.STORAGE_KEYS.library, library), storedLibrary);
+    await page.evaluate(([key, library]) => localStorage.setItem(key, library), [STORAGE_KEYS.library, storedLibrary]);
 
     await page.reload();
 
     await expect(page.locator('.error-message')).toContainText('ブラウザに保存されている蔵書');
     await expect(page.locator('.error-message')).toContainText('ID のない本');
-    expect(await page.evaluate(() => localStorage.getItem(window.STORAGE_KEYS.library))).toBe(storedLibrary);
+    expect(await page.evaluate(key => localStorage.getItem(key), STORAGE_KEYS.library)).toBe(storedLibrary);
 });
 
 test('サーバーデータの適用中にユーザーデータの保存に失敗したら、理由を出して、画面のデータも保存データも適用前のままにする', async ({ page }) => {
@@ -217,21 +215,21 @@ test('サーバーデータの適用中にユーザーデータの保存に失�
     const library = createLibraryWithUserData();
     delete library.books.B000000001;
     await serveLibraryJson(page, library);
-    await page.evaluate(() => {
+    await page.evaluate(userDataKey => {
         const setItem = Storage.prototype.setItem;
         Storage.prototype.setItem = function (key, value) {
-            if (key === window.STORAGE_KEYS.userData) {
+            if (key === userDataKey) {
                 throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
             }
             setItem.call(this, key, value);
         };
-    });
+    }, STORAGE_KEYS.userData);
 
     const resultMessage = await applyServerData(page);
 
     expect(resultMessage).toContain('サーバーデータの適用に失敗しました');
     expect(resultMessage).toContain('ユーザーデータをブラウザに保存できませんでした');
-    expect(await page.evaluate(() => window.bookshelf.session.books.length)).toBe(FIXTURE_BOOK_COUNT);
+    expect(await readShownBookCount(page)).toBe(FIXTURE_BOOK_COUNT);
     expect((await readUserData(page)).bookshelves).toEqual([]);
     expect(await readStoredItems(page)).toEqual(storedBefore);
 });
@@ -246,7 +244,7 @@ test('library.json がないときにサーバーデータを適用すると、�
 
     expect(resultMessage).toContain('サーバーデータの適用に失敗しました');
     expect(resultMessage).toContain('data/library.json がないか、中身が空です');
-    expect(await page.evaluate(() => window.bookshelf.books.length)).toBe(FIXTURE_BOOK_COUNT);
+    expect(await readShownBookCount(page)).toBe(FIXTURE_BOOK_COUNT);
     expect(await readStoredItems(page)).toEqual(storedBefore);
 });
 

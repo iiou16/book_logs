@@ -3,7 +3,8 @@
 const fs = require('node:fs');
 const { test, expect } = require('@playwright/test');
 const {
-    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf
+    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf,
+    readStoredUserData, reloadWithConfig
 } = require('./fixture-data');
 
 /**
@@ -45,8 +46,10 @@ test('検索欄に入れた文字をタイトルか著者に含む本だけを�
 });
 
 test('星評価のチェックを外すと、その星評価の本を表示しない', async ({ page }) => {
+    await serveModifiedLibrary(page, library => {
+        library.books.B000000006.rating = 4;
+    });
     await openUngroupedList(page);
-    await page.evaluate(() => window.bookshelf.session.setRating('B000000006', 4));
 
     await page.locator('#star-4').uncheck();
 
@@ -171,14 +174,15 @@ test('本を別の本の上へドラッグすると、その直前へ動かし�
     await expect(page.locator('#sort-order')).toHaveValue('custom');
     await expect(page.locator('#bookshelf .book-item').first()).toHaveAttribute('data-book-id', thirdBookId);
     expect((await readListedBookIds(page)).slice(0, 3)).toEqual([thirdBookId, firstBookId, secondBookId]);
-    const savedOrder = await page.evaluate(() => window.bookshelf.userData.bookOrder.all);
+    const savedOrder = (await readStoredUserData(page)).bookOrder.all;
     expect(savedOrder.slice(0, 3)).toEqual([thirdBookId, firstBookId, secondBookId]);
     await expect(page.locator('#bookshelf .book-item .drag-handle')).toHaveCount(FIXTURE_BOOK_COUNT);
 });
 
 test('ページ送りのボタンを押すと、そのページの本を出し、端のページでは「前へ」「次へ」を押せなくする', async ({ page }) => {
-    await openUngroupedList(page);
-    await page.evaluate(() => window.bookshelf.bookListView.setBooksPerPage('5'));
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+    await reloadWithConfig(page, { enableSeriesGrouping: false, booksPerPage: 5 }, FIXTURE_BOOK_COUNT);
     await expect(page.locator('#bookshelf .book-item')).toHaveCount(5);
     const firstPageBookIds = await readListedBookIds(page);
 
@@ -216,8 +220,9 @@ async function openSecondPage(page) {
     await serveModifiedLibrary(page, library => {
         library.bookshelves = [SIX_BOOK_SHELF];
     });
-    await openUngroupedList(page);
-    await page.evaluate(() => window.bookshelf.bookListView.setBooksPerPage('5'));
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+    await reloadWithConfig(page, { enableSeriesGrouping: false, booksPerPage: 5 }, FIXTURE_BOOK_COUNT);
     await page.locator('#pagination .next-page').click();
     await expect(page.locator('#pagination .current-page')).toHaveText('2');
 }
@@ -314,7 +319,7 @@ test('本棚を表示して本をドラッグすると、その本棚の並び�
 
     await expect(page.locator('#bookshelf .book-item').first()).toHaveAttribute('data-book-id', 'B000000008');
     expect(await readListedBookIds(page)).toEqual(['B000000008', 'B000000006', 'B000000007']);
-    const bookOrder = await page.evaluate(() => window.bookshelf.userData.bookOrder);
+    const { bookOrder } = await readStoredUserData(page);
     expect(bookOrder).toEqual({ all: ['B000000013'], shelf1: ['B000000008', 'B000000006', 'B000000007'] });
 });
 

@@ -1,7 +1,9 @@
 // @ts-check
 // 本を手で足す画面（商品コード、Google Play Books）を、画面から操作して確かめる E2E テスト
 const { test, expect } = require('@playwright/test');
-const { FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf } = require('./fixture-data');
+const {
+    FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf, readAppData, readShownBookCount
+} = require('./fixture-data');
 
 const NEW_ASIN = 'B0NEWBOOK1';
 const EXISTING_ASIN = 'B000000001';
@@ -45,13 +47,14 @@ async function serveGoogleBooksSearch(page, results) {
 }
 
 /**
- * 蔵書にある本を、動いているアプリから読む。
+ * アプリが今持っている本を返す。
  * @param {import('@playwright/test').Page} page
  * @param {string} bookId
- * @returns {Promise<Object|undefined>}
+ * @returns {Promise<Object|undefined>} 蔵書ファイルに書き出すときの形の本（表紙のない本の productImage は空文字）。
+ *     蔵書になければ undefined
  */
 async function readBook(page, bookId) {
-    return page.evaluate(id => window.bookshelf.session.books.find(book => book.bookId === id), bookId);
+    return (await readAppData(page)).books[bookId];
 }
 
 /**
@@ -160,7 +163,7 @@ test.describe('商品コードで足す', () => {
             await page.locator('#add-manually').click();
 
             await expect.poll(() => dialogMessages).toEqual([message]);
-            expect(await page.evaluate(() => window.bookshelf.session.books.length)).toBe(FIXTURE_BOOK_COUNT);
+            expect(await readShownBookCount(page)).toBe(FIXTURE_BOOK_COUNT);
         });
     }
 
@@ -233,7 +236,7 @@ test.describe('商品コードで足す', () => {
 
         await waitForBookshelf(page, FIXTURE_BOOK_COUNT + 1);
         expect(await readBook(page, NEW_ASIN)).toMatchObject({
-            bookId: NEW_ASIN, title: '足した本', authors: '著者Z', readStatus: 'UNKNOWN', source: 'manual_add',
+            title: '足した本', authors: '著者Z', readStatus: 'UNKNOWN', source: 'manual_add',
             productImage: `https://images-na.ssl-images-amazon.com/images/P/${NEW_ASIN}.01.L.jpg`
         });
     });
@@ -330,7 +333,7 @@ test.describe('Google Play Books の本を足す', () => {
 
         await waitForBookshelf(page, FIXTURE_BOOK_COUNT + 1);
         expect(await readBook(page, VOLUME_ID)).toMatchObject({
-            bookId: VOLUME_ID, title: '見つかった本', authors: '著者X, 著者Y', source: 'google_books',
+            title: '見つかった本', authors: '著者X, 著者Y', source: 'google_books',
             readStatus: 'UNKNOWN', productImage: 'https://books.example/large.jpg'
         });
     });
@@ -364,7 +367,7 @@ test.describe('Google Play Books の本を足す', () => {
         await page.locator('#add-from-google').click();
 
         await waitForBookshelf(page, FIXTURE_BOOK_COUNT + 1);
-        expect((await readBook(page, 'otherVolume1')).productImage).toBeNull();
+        expect((await readBook(page, 'otherVolume1')).productImage).toBe('');
     });
 
     test('蔵書にあるボリューム ID で足そうとすると、すでにあることを知らせて、入力欄を残す', async ({ page }) => {
@@ -432,7 +435,7 @@ test.describe('Google Play Books の本を足す', () => {
             await page.locator('#add-from-google').click();
 
             await expect.poll(() => dialogMessages).toEqual([message]);
-            expect(await page.evaluate(() => window.bookshelf.session.books.length)).toBe(FIXTURE_BOOK_COUNT);
+            expect(await readShownBookCount(page)).toBe(FIXTURE_BOOK_COUNT);
         });
     }
 });

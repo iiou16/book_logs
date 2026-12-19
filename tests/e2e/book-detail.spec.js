@@ -3,7 +3,8 @@
 const fs = require('node:fs');
 const { test, expect } = require('@playwright/test');
 const {
-    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf
+    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf,
+    readAppData
 } = require('./fixture-data');
 
 const BOOK_ID = 'B000000006';
@@ -65,12 +66,13 @@ async function openBookDetailForEdit(page, bookId) {
 }
 
 /**
- * 蔵書にある本を返す。
+ * アプリが今持っている本を返す。
  * @param {import('@playwright/test').Page} page
  * @param {string} bookId
+ * @returns {Promise<Object|undefined>} 蔵書ファイルに書き出すときの形の本。蔵書になければ undefined
  */
 async function readBook(page, bookId) {
-    return page.evaluate(id => window.bookshelf.books.find(book => book.bookId === id), bookId);
+    return (await readAppData(page)).books[bookId];
 }
 
 /**
@@ -429,7 +431,7 @@ test('詳細から本を本棚から外すと、押した本棚からだけ外�
     await detail.locator('.remove-from-bookshelf[data-bookshelf-id="shelf2"]').click();
 
     await expect(page.locator('#book-modal')).not.toHaveClass(/show/);
-    const bookshelves = await page.evaluate(() => window.bookshelf.userData.bookshelves.map(({ id, books }) => ({ id, books })));
+    const bookshelves = (await readAppData(page)).bookshelves.map(({ id, books }) => ({ id, books }));
     expect(bookshelves).toEqual([{ id: 'shelf1', books: [BOOK_ID] }, { id: 'shelf2', books: [] }]);
 });
 
@@ -443,7 +445,7 @@ test('本棚を選ばずに「追加」を押すと、本棚を選ぶように�
 
     await expect.poll(() => dialogMessages).toEqual(['📚 本棚を選択してください']);
     await expect(detail).toBeVisible();
-    expect(await page.evaluate(() => window.bookshelf.userData.bookshelves[0].books)).toEqual([]);
+    expect((await readAppData(page)).bookshelves[0].books).toEqual([]);
 });
 
 test('詳細から本を本棚に足すと、足したことを知らせて、本棚の選択を空に戻す', async ({ page }) => {
@@ -457,7 +459,7 @@ test('詳細から本を本棚に足すと、足したことを知らせて、�
 
     await expect.poll(() => dialogMessages).toEqual(['✅ 「棚 1」に追加しました！']);
     await expect(detail.locator('.bookshelf-select')).toHaveValue('');
-    expect(await page.evaluate(() => window.bookshelf.userData.bookshelves[0].books)).toEqual([BOOK_ID]);
+    expect((await readAppData(page)).bookshelves[0].books).toEqual([BOOK_ID]);
 });
 
 test('表紙画像のある本の詳細は、表紙の画像を出す', async ({ page }) => {

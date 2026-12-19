@@ -2,7 +2,9 @@
 // 共有ページを作る・開く操作と、エクスポート・サーバーデータの適用・蔵書のクリアを、画面から操作して確かめる E2E テスト
 const fs = require('node:fs');
 const { test, expect } = require('@playwright/test');
-const { FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf } = require('./fixture-data');
+const {
+    FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf, readShownBookCount
+} = require('./fixture-data');
 
 const USER_DATA_KEY = 'bookLog_userData';
 const PUBLIC_SHELF = {
@@ -393,7 +395,7 @@ test.describe('サーバーデータの適用と、蔵書のクリア', () => {
         await page.locator('#export-settings').click();
         await expect.poll(() => dialogMessages).toHaveLength(2);
         expect(libraryRequestCount).toBe(0);
-        expect(await page.evaluate(() => window.bookshelf.session.books.length)).toBe(FIXTURE_BOOK_COUNT);
+        expect(await readShownBookCount(page)).toBe(FIXTURE_BOOK_COUNT);
     });
 
     test('「サーバーデータを適用」が終わると、読み込んだ冊数を知らせる', async ({ page }) => {
@@ -414,7 +416,7 @@ test.describe('サーバーデータの適用と、蔵書のクリア', () => {
         // クリアは保存を待ってから一覧を描き直すので、別の操作を 1 つ終えてから、変わっていないことを確かめる
         await page.locator('#export-settings').click();
         await expect.poll(() => dialogMessages).toHaveLength(2);
-        expect(await page.evaluate(() => window.bookshelf.session.books.length)).toBe(FIXTURE_BOOK_COUNT);
+        expect(await readShownBookCount(page)).toBe(FIXTURE_BOOK_COUNT);
         await expect(page.locator('#bookshelf .book-item')).not.toHaveCount(0);
     });
 
@@ -429,7 +431,7 @@ test.describe('サーバーデータの適用と、蔵書のクリア', () => {
 
         await expect.poll(() => dialogMessages).toHaveLength(2);
         expect(dialogMessages[1]).toContain('保存できませんでした');
-        expect(await page.evaluate(() => window.bookshelf.session.books.length)).toBe(FIXTURE_BOOK_COUNT);
+        expect(await readShownBookCount(page)).toBe(FIXTURE_BOOK_COUNT);
     });
 
     test('「蔵書をクリア」が終わると、一覧を空にして、クリアしたことを知らせる', async ({ page }) => {

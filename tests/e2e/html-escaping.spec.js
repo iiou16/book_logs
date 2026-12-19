@@ -257,7 +257,14 @@ test('HTML に埋め込めない値で画面を表示できなかったら、そ
         return dialog.accept();
     });
 
-    await page.evaluate(() => { setTimeout(() => window.bookshelf.showError({ reason: '文字でない値' }), 0); });
+    // 詳細画面だけが表示する項目に、文字でない値を入れた本を開かせる
+    const [bookId] = Object.keys(HTML_LIBRARY.books);
+    await serveLibraryJson(page, {
+        ...HTML_LIBRARY, books: { ...HTML_LIBRARY.books, [bookId]: { ...HTML_LIBRARY.books[bookId], updatedBookId: true } }
+    });
+    await page.reload();
+    await waitForBookshelf(page, Object.keys(HTML_LIBRARY.books).length);
+    await page.locator(`.book-item[data-book-id="${bookId}"] .detail-link`).first().click();
 
     await expect.poll(() => messages).toHaveLength(1);
     expect(messages[0]).toContain('画面を表示できませんでした');

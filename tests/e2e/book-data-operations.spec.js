@@ -1,7 +1,9 @@
 // @ts-check
 // 本・本棚・メモ・星評価・設定を画面から変えたときに、保存されて、開き直しても残るかを確かめる E2E テスト
 const { test, expect } = require('@playwright/test');
-const { FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf } = require('./fixture-data');
+const {
+    FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf, reloadWithConfig
+} = require('./fixture-data');
 
 const LIBRARY_KEY = 'bookLog_library';
 const USER_DATA_KEY = 'bookLog_userData';
@@ -101,7 +103,7 @@ test('メモを書いて欄から離れると保存され、開き直しても�
     await expect.poll(async () => (await readStoredUserData(page)).notes[BOOK_ID]).toEqual({ memo: '読み終えた', rating: 0 });
     await page.reload();
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
-    expect(await page.evaluate(bookId => window.bookshelf.userData.notes[bookId].memo, BOOK_ID)).toBe('読み終えた');
+    expect((await readStoredUserData(page)).notes[BOOK_ID].memo).toBe('読み終えた');
 });
 
 test('星を付けると保存され、リセットすると未評価に戻る', async ({ page }) => {
@@ -327,7 +329,9 @@ test('操作を反映できなかったら、その理由を知らせる', async
         return dialog.accept();
     });
 
-    await page.evaluate(() => { window.bookshelf.bookListView.setCoverSize('huge'); });
+    // 選択欄にない大きさを選ばせて、設定として受け付けられない値を保存させる
+    await page.locator('#cover-size').evaluate(select => select.add(new Option('特大', 'huge')));
+    await page.locator('#cover-size').selectOption('huge');
 
     await expect.poll(() => messages).toHaveLength(1);
     expect(messages[0]).toContain('操作を反映できませんでした');
@@ -335,8 +339,7 @@ test('操作を反映できなかったら、その理由を知らせる', async
 });
 
 test('ページ送りのボタンを押すと、そのページの本を表示する', async ({ page }) => {
-    await page.evaluate(() => window.bookshelf.bookListView.setSeriesGroupingEnabled(false));
-    await page.evaluate(() => window.bookshelf.bookListView.setBooksPerPage(4));
+    await reloadWithConfig(page, { enableSeriesGrouping: false, booksPerPage: 4 }, FIXTURE_BOOK_COUNT);
     const firstPageBookIds = await page.locator('#bookshelf .book-item').evaluateAll(
         cards => cards.map(card => card.dataset.bookId)
     );
@@ -391,7 +394,7 @@ test('共有ページを作れなかったら理由を表示し、再試行を�
 
 test('シリーズをまとめているときは、まとめた後の数でページを数え、空のページを作らない', async ({ page }) => {
     // テスト用の蔵書 11 冊は、3 つのシリーズ（7 冊）とそれ以外の 4 冊で、まとめると 7 つになる
-    await page.evaluate(() => window.bookshelf.bookListView.setBooksPerPage(4));
+    await reloadWithConfig(page, { booksPerPage: 4 }, FIXTURE_BOOK_COUNT);
 
     await expect(page.locator('#bookshelf .book-item')).toHaveCount(4);
     await expect(page.locator('#pagination button[data-page]', { hasText: /^\d+$/ })).toHaveText(['1', '2']);
