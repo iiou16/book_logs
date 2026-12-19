@@ -28,4 +28,82 @@ class InvalidLibraryFileError extends Error {
     }
 }
 
-export { InvalidBookRecordError, InvalidLibraryFileError };
+/**
+ * 指定した ID の本が、蔵書にないことを表す。
+ */
+class BookNotFoundError extends Error {
+    /**
+     * @param {string} message - どの ID の本がないかを含むメッセージ
+     * @param {{cause?: unknown}} [options] - 別の例外から変換したときに、元の例外を cause に渡す
+     */
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'BookNotFoundError';
+    }
+}
+
+/**
+ * 同じ ID の本が、すでに蔵書にあることを表す。
+ */
+class DuplicateBookError extends Error {
+    /**
+     * @param {string} message - どの ID が重なったかを含むメッセージ
+     * @param {{cause?: unknown}} [options] - 別の例外から変換したときに、元の例外を cause に渡す
+     */
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'DuplicateBookError';
+    }
+}
+
+/**
+ * 指定した ID の本棚がないことを表す。
+ */
+class BookshelfNotFoundError extends Error {
+    /**
+     * @param {string} message - どの ID の本棚がないかを含むメッセージ
+     * @param {{cause?: unknown}} [options] - 別の例外から変換したときに、元の例外を cause に渡す
+     */
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'BookshelfNotFoundError';
+    }
+}
+
+/**
+ * ユーザーデータ（本棚・メモ・星評価・並び順）が、決められた形でないことを表す。
+ */
+class InvalidUserDataError extends Error {
+    /**
+     * @param {string} message - どの項目が、なぜ不正かを含むメッセージ
+     * @param {{cause?: unknown}} [options] - 別の例外から変換したときに、元の例外を cause に渡す
+     */
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'InvalidUserDataError';
+    }
+}
+
+/**
+ * 表示の設定の値が、取りうる値でないことを表す。
+ */
+class InvalidSettingsError extends Error {
+    /**
+     * @param {string} message - どの項目の、どの値が、なぜ不正かを含むメッセージ
+     * @param {{cause?: unknown}} [options] - 別の例外から変換したときに、元の例外を cause に渡す
+     */
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'InvalidSettingsError';
+    }
+}
+
+export {
+    InvalidBookRecordError,
+    InvalidLibraryFileError,
+    BookNotFoundError,
+    DuplicateBookError,
+    BookshelfNotFoundError,
+    InvalidUserDataError,
+    InvalidSettingsError
+};
