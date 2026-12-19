@@ -1308,6 +1308,15 @@ body {
     color: #495057;
 }
 
+.book-list-stats {
+    margin-bottom: 1rem;
+    padding: 0.5rem;
+    background: #f8f9fa;
+    border-radius: 4px;
+    font-size: 0.9rem;
+    color: #6c757d;
+}
+
 .book-selection-list {
     max-height: 300px;
     overflow-y: auto;

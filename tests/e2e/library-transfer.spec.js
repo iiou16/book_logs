@@ -231,7 +231,7 @@ test('サーバーデータの適用中にユーザーデータの保存に失�
 
     expect(resultMessage).toContain('サーバーデータの適用に失敗しました');
     expect(resultMessage).toContain('ユーザーデータをブラウザに保存できませんでした');
-    expect(await page.evaluate(() => window.bookshelf.bookManager.library.books.length)).toBe(FIXTURE_BOOK_COUNT);
+    expect(await page.evaluate(() => window.bookshelf.session.books.length)).toBe(FIXTURE_BOOK_COUNT);
     expect((await readUserData(page)).bookshelves).toEqual([]);
     expect(await readStoredItems(page)).toEqual(storedBefore);
 });

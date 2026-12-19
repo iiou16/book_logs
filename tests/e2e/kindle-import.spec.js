@@ -75,7 +75,7 @@ async function importFirstFileAndCloseModal(page) {
 
 /**
  * 呼ばれた回数を数えるメソッド。window.bookshelf から辿るパスで表す。
- * @typedef {'bookManager.importSelectedBooks' | 'cancelImport' | 'updateSelectedCount'} CountedMethodPath
+ * @typedef {'importView.importSelectedBooks' | 'importView.cancelImport' | 'importView.updateSelectedCount'} CountedMethodPath
  */
 
 /**
@@ -116,13 +116,13 @@ test.beforeEach(async ({ page }) => {
 test('再読み込みせずに選択画面を開き直しても、「選択した本をインポート」1 回で取り込みは 1 回だけ走る', async ({ page }) => {
     await openAndCloseBookSelection(page);
     await openBookSelection(page, SECOND_FILE_BOOKS);
-    await countCalls(page, 'bookManager.importSelectedBooks');
+    await countCalls(page, 'importView.importSelectedBooks');
 
     await page.locator('#select-all-books').click();
     await page.locator('#import-selected-books').click();
 
     await expect(page.locator('#book-selection')).toBeHidden();
-    expect(await readCallCount(page, 'bookManager.importSelectedBooks')).toBe(1);
+    expect(await readCallCount(page, 'importView.importSelectedBooks')).toBe(1);
 });
 
 test('再読み込みせずに選択画面を開き直してから取り込むと、2 回目に読んだファイルの本が取り込まれる', async ({ page }) => {
@@ -141,35 +141,35 @@ test('再読み込みせずに選択画面を開き直してから取り込む�
 test('再読み込みせずに選択画面を開き直しても、「全て選択」1 回で処理は 1 回だけ走る', async ({ page }) => {
     await openAndCloseBookSelection(page);
     await openBookSelection(page, SECOND_FILE_BOOKS);
-    await countCalls(page, 'updateSelectedCount');
+    await countCalls(page, 'importView.updateSelectedCount');
 
     await page.locator('#select-all-books').click();
 
     await expect(page.locator('#selected-count')).toHaveText('2');
-    expect(await readCallCount(page, 'updateSelectedCount')).toBe(1);
+    expect(await readCallCount(page, 'importView.updateSelectedCount')).toBe(1);
 });
 
 test('再読み込みせずに選択画面を開き直しても、「全て解除」1 回で処理は 1 回だけ走る', async ({ page }) => {
     await openAndCloseBookSelection(page);
     await openBookSelection(page, SECOND_FILE_BOOKS);
     await page.locator('#select-all-books').click();
-    await countCalls(page, 'updateSelectedCount');
+    await countCalls(page, 'importView.updateSelectedCount');
 
     await page.locator('#deselect-all-books').click();
 
     await expect(page.locator('#selected-count')).toHaveText('0');
-    expect(await readCallCount(page, 'updateSelectedCount')).toBe(1);
+    expect(await readCallCount(page, 'importView.updateSelectedCount')).toBe(1);
 });
 
 test('再読み込みせずに選択画面を開き直しても、「キャンセル」1 回でキャンセルは 1 回だけ走る', async ({ page }) => {
     await openAndCloseBookSelection(page);
     await openBookSelection(page, SECOND_FILE_BOOKS);
-    await countCalls(page, 'cancelImport');
+    await countCalls(page, 'importView.cancelImport');
 
     await page.locator('#cancel-import').click();
 
     await expect(page.locator('#book-selection')).toBeHidden();
-    expect(await readCallCount(page, 'cancelImport')).toBe(1);
+    expect(await readCallCount(page, 'importView.cancelImport')).toBe(1);
 });
 
 test('本を取り込んだ後に再読み込みせずに取り込み画面を開き直すと、ファイルを選ぶ欄から始まる',async ({ page }) => {
@@ -243,4 +243,105 @@ test('bookId の代わりに asin を持つ古い形式の本も、蔵書にあ�
     await page.locator('#hide-existing-books').uncheck();
 
     await expect(page.locator('#book-list input[type="checkbox"]')).toBeDisabled();
+});
+
+/**
+ * 通知の文面を集め始める。
+ * @param {import('@playwright/test').Page} page
+ * @returns {string[]} 出た通知の文面が、出た順に入っていく配列
+ */
+function collectDialogMessages(page) {
+    const messages = [];
+    page.on('dialog', async dialog => {
+        messages.push(dialog.message());
+        await dialog.accept();
+    });
+    return messages;
+}
+
+test('ファイルを選ばずに「ファイルをインポート」を押すと、ファイルを選ぶように知らせる', async ({ page }) => {
+    const messages = collectDialogMessages(page);
+    await page.locator('#import-kindle').click();
+
+    await page.locator('#import-from-file').click();
+
+    await expect.poll(() => messages).toEqual(['📁 ファイルを選択してください']);
+    await expect(page.locator('#book-selection')).toBeHidden();
+});
+
+test('JSON でないファイルを選ぶと、読み込みに失敗したことを知らせて、本を選ぶ画面を出さない', async ({ page }) => {
+    const messages = collectDialogMessages(page);
+    await page.locator('#import-kindle').click();
+    await page.locator('#kindle-file-input').setInputFiles({
+        name: 'kindle.json', mimeType: 'application/json', buffer: Buffer.from('これは JSON ではない')
+    });
+
+    await page.locator('#import-from-file').click();
+
+    await expect.poll(() => messages).toHaveLength(1);
+    expect(messages[0]).toContain('❌ ファイルの読み込みに失敗しました');
+    await expect(page.locator('#book-selection')).toBeHidden();
+});
+
+test('選んだ本を取り込むと、Kindle から取り込んだ本として蔵書に入り、結果に冊数を出す', async ({ page }) => {
+    await openBookSelection(page, SECOND_FILE_BOOKS);
+    await page.locator('#book-list input[type="checkbox"]').first().check();
+
+    await page.locator('#import-selected-books').click();
+
+    await expect(page.locator('#import-results .stat-value')).toHaveText(['1', '1', '0']);
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT + 1);
+    const importedBook = await page.evaluate(() =>
+        window.bookshelf.session.books.find(book => book.bookId === 'K000000002'));
+    expect(importedBook).toMatchObject({ title: '取り込み物語 2', authors: '著者K', source: 'kindle_import' });
+});
+
+for (const [name, content, reason] of [
+    ['本の配列でない', { books: [] }, '本の配列ではありません'],
+    ['ID のない本がある', [FIRST_FILE_BOOKS[0], { title: 'ID のない本' }], '2 件目を本として読めません']
+]) {
+    test(`${name}ファイルを選ぶと、読めない理由を知らせて、本を選ぶ画面を出さない`, async ({ page }) => {
+        const messages = collectDialogMessages(page);
+        await page.locator('#import-kindle').click();
+        await page.locator('#kindle-file-input').setInputFiles({
+            name: 'kindle.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(content))
+        });
+
+        await page.locator('#import-from-file').click();
+
+        await expect.poll(() => messages).toHaveLength(1);
+        expect(messages[0]).toContain(`❌ ファイルの読み込みに失敗しました: ${reason}`);
+        await expect(page.locator('#book-selection')).toBeHidden();
+    });
+}
+
+test('インポート済みの本を隠したまま、後ろにある新しい本を選んで取り込むと、選んだ本が蔵書に入る', async ({ page }) => {
+    const [newBook, existingBook] = NEW_AND_EXISTING_FILE_BOOKS;
+    await openBookSelection(page, [existingBook, newBook]);
+    await expect(page.locator('#book-list .book-selection-item')).toHaveCount(1);
+    await page.locator('#book-list input[type="checkbox"]').check();
+
+    await page.locator('#import-selected-books').click();
+
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT + 1);
+    const titles = await page.evaluate(() => window.bookshelf.session.books.map(book => book.title));
+    expect(titles).toContain(newBook.title);
+});
+
+test('取り込んだ本を保存できなかったら、保存できなかったことを知らせて、取り込んだとは出さない', async ({ page }) => {
+    const messages = collectDialogMessages(page);
+    await openBookSelection(page, FIRST_FILE_BOOKS);
+    await page.locator('#select-all-books').click();
+    await page.evaluate(() => {
+        Storage.prototype.setItem = () => {
+            throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+        };
+    });
+
+    await page.locator('#import-selected-books').click();
+
+    await expect.poll(() => messages).toHaveLength(1);
+    expect(messages[0]).toContain('保存できませんでした');
+    await expect(page.locator('#import-results')).toBeHidden();
+    await expect(page.locator('#import-selected-books')).toBeEnabled();
 });
