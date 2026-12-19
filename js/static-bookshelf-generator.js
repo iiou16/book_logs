@@ -1,3 +1,6 @@
+import { html } from './ui/html.js';
+import { renderMemoWithoutLineBreaks } from './ui/memo-html.js';
+
 /**
  * StaticBookshelfGenerator - 静的本棚ページ生成機能
  * 公開本棚を静的HTMLファイルとして書き出す。出力はアプリの CSS を相対パスで読むため、
@@ -37,7 +40,7 @@ class StaticBookshelfGenerator {
             const template = await this.loadTemplate();
 
             // テンプレートに値を埋め込み
-            const htmlContent = this.populateTemplate(template, bookshelf, books, options);
+            const htmlContent = this.populateTemplate(template, bookshelf, books);
 
             // 静的ファイルとして保存
             const filename = `${bookshelfId}.html`;
@@ -110,66 +113,65 @@ class StaticBookshelfGenerator {
     }
 
     /**
-     * テンプレートに値を埋め込み
+     * テンプレートの置き換え箇所に、本棚の値を埋め込む。
+     * @param {string} template - 共有ページのテンプレート。{{名前}} の形の置き換え箇所を持つ
+     * @param {Object} bookshelf - 共有する本棚
+     * @param {Object[]} books - 本棚の本。この順に並べる
+     * @returns {string} 共有ページの HTML。本棚と本の値は、エスケープして埋め込む
+     * @throws {Error} テンプレートに、知らない名前の置き換え箇所があるとき
      */
-    populateTemplate(template, bookshelf, books, options = {}) {
+    populateTemplate(template, bookshelf, books) {
         const now = new Date();
-        const booksHtml = this.generateBooksHtml(books);
-        const coverImage = this.generateBookshelfCoverImage(books);
-
-        // URL生成（本棚IDベースで固定）
-        const bookshelfUrl = `${this.baseUrl}static/${bookshelf.id}.html`;
-
         const replacements = {
-            '{{BOOKSHELF_NAME}}': this.escapeHtml(bookshelf.name),
-            '{{BOOKSHELF_DESCRIPTION}}': this.escapeHtml(bookshelf.description || `${bookshelf.name}の本棚です`),
-            '{{BOOKSHELF_EMOJI}}': bookshelf.emoji || '📚',
-            '{{BOOKSHELF_URL}}': bookshelfUrl,
-            '{{BOOKSHELF_COVER_IMAGE}}': coverImage,
-            '{{TOTAL_BOOKS}}': books.length,
-            '{{CREATED_DATE}}': this.formatDate(bookshelf.createdDate || now),
-            '{{BOOKS_HTML}}': booksHtml
+            BOOKSHELF_NAME: html`${bookshelf.name}`,
+            BOOKSHELF_DESCRIPTION: html`${bookshelf.description || `${bookshelf.name}の本棚です`}`,
+            BOOKSHELF_EMOJI: html`${bookshelf.emoji || '📚'}`,
+            BOOKSHELF_URL: html`${this.baseUrl}static/${bookshelf.id}.html`,
+            BOOKSHELF_COVER_IMAGE: html`${this.generateBookshelfCoverImage(books)}`,
+            TOTAL_BOOKS: html`${books.length}`,
+            CREATED_DATE: html`${this.formatDate(bookshelf.createdDate || now)}`,
+            BOOKS_HTML: this.generateBooksHtml(books)
         };
 
-        let populatedTemplate = template;
-        Object.entries(replacements).forEach(([placeholder, value]) => {
-            populatedTemplate = populatedTemplate.replace(new RegExp(placeholder, 'g'), value);
+        // 入れた値に {{名前}} や $ が含まれていても、もう一度置き換えないよう、テンプレートを 1 回だけ走査する
+        return template.replace(/\{\{([A-Z_]+)\}\}/g, (placeholder, name) => {
+            if (!Object.hasOwn(replacements, name)) {
+                throw new Error(`共有ページのテンプレートに、知らない置き換え箇所があります: ${placeholder}`);
+            }
+            return String(replacements[name]);
         });
-
-        return populatedTemplate;
     }
 
     /**
-     * 書籍一覧のHTMLを生成
+     * 本の一覧の HTML を作る。
+     * @param {Object[]} books - 並べる本
+     * @returns {import('./ui/html.js').SafeHtml}
      */
     generateBooksHtml(books) {
-        return books.map(book => {
+        return html`${books.map(book => {
             const userNote = this.userData.notes?.[book.bookId];
             const rating = userNote?.rating || 0;
             const memo = userNote?.memo || '';
             const bookUrlInfo = this.bookManager.getBookUrl(book, this.userData.settings.affiliateId);
             const bookUrl = bookUrlInfo?.url || '#';
 
-            // マークダウンリンクをHTMLに変換
-            const memoHtml = memo ? this.convertMarkdownLinksToHtml(memo) : '';
-
-            return `
+            return html`
                 <div class="static-book-item">
                     <a href="${bookUrl}" target="_blank" rel="noopener noreferrer">
                         <img class="static-book-cover"
-                             src="${this.escapeHtml(this.bookManager.getProductImageUrl(book))}"
-                             alt="${this.escapeHtml(book.title)}"
+                             src="${this.bookManager.getProductImageUrl(book)}"
+                             alt="${book.title}"
                              loading="lazy">
                     </a>
                     <div class="static-book-info">
-                        <div class="static-book-title">${this.escapeHtml(book.title)}</div>
-                        <div class="static-book-author">${this.escapeHtml(book.authors)}</div>
-                        ${rating > 0 ? `<div class="static-book-rating">${'⭐'.repeat(rating)}</div>` : ''}
-                        ${memoHtml ? `<div class="static-book-memo">${memoHtml}</div>` : ''}
+                        <div class="static-book-title">${book.title}</div>
+                        <div class="static-book-author">${book.authors}</div>
+                        ${rating > 0 ? html`<div class="static-book-rating">${'⭐'.repeat(rating)}</div>` : ''}
+                        ${memo ? html`<div class="static-book-memo">${renderMemoWithoutLineBreaks(memo)}</div>` : ''}
                     </div>
                 </div>
             `;
-        }).join('\n');
+        })}`;
     }
 
     /**
@@ -238,15 +240,6 @@ class StaticBookshelfGenerator {
     }
 
     /**
-     * HTMLエスケープ
-     */
-    escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML;
-    }
-
-    /**
      * 公開中の本棚一覧を取得
      */
     getPublicBookshelves() {
@@ -256,14 +249,6 @@ class StaticBookshelfGenerator {
                 ...bookshelf,
                 url: `${this.baseUrl}static/${bookshelf.id}.html`
             })) || [];
-    }
-
-    /**
-     * マークダウンリンクをHTMLに変換
-     */
-    convertMarkdownLinksToHtml(text) {
-        // マークダウンリンク記法 [text](url) をHTMLの <a> タグに変換
-        return text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
     }
 }
 

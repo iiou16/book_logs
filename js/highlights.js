@@ -1,3 +1,8 @@
+import { html, setHtml } from './ui/html.js';
+
+/** はじめから見せておくハイライトの数。残りは「全て表示」を押すまで隠す */
+const VISIBLE_HIGHLIGHT_COUNT = 3;
+
 // Highlights Management
 class HighlightsManager {
     constructor(bookshelf) {
@@ -127,50 +132,28 @@ class HighlightsManager {
             return;
         }
 
-        const highlightCount = highlights.length;
-        let highlightsHTML = `
-            <div class="highlights-header">
-                <span class="highlights-count">${highlightCount}個のハイライト</span>
-                <button class="btn btn-small toggle-highlights">全て表示</button>
+        const visibleHighlights = highlights.slice(0, VISIBLE_HIGHLIGHT_COUNT);
+        const hiddenHighlights = highlights.slice(VISIBLE_HIGHLIGHT_COUNT);
+        const renderItem = (highlight, index) => html`
+            <div class="highlight-item" data-index="${index}">
+                <div class="highlight-text">"${highlight.text}"</div>
+                ${highlight.note ? html`<div class="highlight-note">${highlight.note}</div>` : ''}
+                ${highlight.location ? html`<div class="highlight-location">${highlight.location}</div>` : ''}
             </div>
         `;
 
-        // Show first 3 highlights by default
-        const visibleHighlights = highlights.slice(0, 3);
-        const hiddenHighlights = highlights.slice(3);
-
-        highlightsHTML += '<div class="highlights-list visible">';
-        visibleHighlights.forEach((highlight, index) => {
-            highlightsHTML += `
-                <div class="highlight-item" data-index="${index}">
-                    <div class="highlight-text">"${this.escapeHtml(highlight.text)}"</div>
-                    ${highlight.note ? `<div class="highlight-note">${this.escapeHtml(highlight.note)}</div>` : ''}
-                    ${highlight.location ? `<div class="highlight-location">${this.escapeHtml(highlight.location)}</div>` : ''}
+        setHtml(container, html`
+            <div class="highlights-header">
+                <span class="highlights-count">${highlights.length}個のハイライト</span>
+                <button class="btn btn-small toggle-highlights">全て表示</button>
+            </div>
+            <div class="highlights-list visible">${visibleHighlights.map(renderItem)}</div>
+            ${hiddenHighlights.length > 0 ? html`
+                <div class="highlights-list hidden" style="display: none;">
+                    ${hiddenHighlights.map((highlight, index) => renderItem(highlight, index + VISIBLE_HIGHLIGHT_COUNT))}
                 </div>
-            `;
-        });
-        highlightsHTML += '</div>';
-
-        if (hiddenHighlights.length > 0) {
-            highlightsHTML += '<div class="highlights-list hidden" style="display: none;">';
-            hiddenHighlights.forEach((highlight, index) => {
-                highlightsHTML += `
-                    <div class="highlight-item" data-index="${index + 3}">
-                        <div class="highlight-text">"${this.escapeHtml(highlight.text)}"</div>
-                        ${highlight.note ? `<div class="highlight-note">${this.escapeHtml(highlight.note)}</div>` : ''}
-                        ${highlight.location ? `<div class="highlight-location">${this.escapeHtml(highlight.location)}</div>` : ''}
-                    </div>
-                `;
-            });
-            highlightsHTML += '</div>';
-        }
-
-        container.textContent = '';
-        const tempDiv = document.createElement('div');
-        tempDiv.innerHTML = highlightsHTML;
-        while (tempDiv.firstChild) {
-            container.appendChild(tempDiv.firstChild);
-        }
+            ` : ''}
+        `);
 
         // Setup toggle functionality
         const toggleBtn = container.querySelector('.toggle-highlights');
@@ -185,12 +168,6 @@ class HighlightsManager {
         } else if (toggleBtn) {
             toggleBtn.style.display = 'none';
         }
-    }
-
-    escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML;
     }
 
     async searchInHighlights(query) {

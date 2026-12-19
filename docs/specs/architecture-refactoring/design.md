@@ -83,8 +83,8 @@ js/
 | --- | --- | --- |
 | `domain/` | 本、メモ、本棚、並び順、シリーズ、蔵書ファイルの形の定義と検証、例外クラス | DOM、`localStorage`、`fetch`、`alert`、`Date.now()`（時刻は引数で受け取る） |
 | `usecases/` | 蔵書の状態を持ち、操作を受けて変え、保存を頼み、変わったことを知らせる。保存先や外部サービスは、インターフェース（JSDoc の `@typedef`）として定義する | 同上 |
-| `adapters/` | localStorage への保存、`data/` 以下の読み込み、`library.json` の変換、Google Books の問い合わせ、Kindle のファイルの解析、共有ページの生成、ファイルのダウンロード | DOM の描画 |
-| `ui/` | 画面ごとの描画とイベントの受け取り、確認と通知、HTML の組み立て | `localStorage` と `fetch` を直接呼ぶこと |
+| `adapters/` | localStorage への保存、`data/` 以下の読み込み、`library.json` の変換、Google Books の問い合わせ、Kindle のファイルの解析、ファイルのダウンロード | DOM の描画 |
+| `ui/` | 画面ごとの描画とイベントの受け取り、確認と通知、HTML の組み立て（共有ページの HTML を含む） | `localStorage` と `fetch` を直接呼ぶこと |
 
 ### 2.2 部品
 
@@ -107,10 +107,11 @@ js/
 | `adapters/errors.js` | アダプター | 保存先やファイルとのやり取りの失敗を表す例外（`CorruptStoredDataError` `StoredDataWriteError` `DataFileReadError`） | R-失敗-3 |
 | `adapters/google-books-client.js` | アダプター | Google Books の問い合わせ。通信の失敗を固有の例外に変える | R-失敗-3 |
 | `adapters/kindle-file-parser.js` | アダプター | Kindle のファイルを `BookRecord` の配列に変える | R-保持-1 |
-| `adapters/static-page-generator.js` | アダプター | 今の `static-bookshelf-generator.js` | R-保持-1 |
+| `ui/static-page-html.js` | 画面 | 今の `static-bookshelf-generator.js` のうち、共有ページの HTML の組み立て。`ui/html.js` でエスケープするため、画面の層に置く | R-保持-1、R-安全-1 |
 | `adapters/file-download.js` | アダプター | エクスポートしたデータや共有ページを、ファイルとしてダウンロードさせる | R-保持-1 |
 | `ui/html.js` | 画面 | エスケープ付きの HTML の組み立て（2.4） | R-安全-1 |
-| `ui/dialogs.js` | 画面 | `alert` `confirm` `prompt` の窓口 | R-構成-2 |
+| `ui/memo-html.js` | 画面 | メモの表示。`[文字](URL)` のリンクと改行を HTML にする | R-安全-3 |
+| `ui/dialogs.js` | 画面 | 通知（`alert`）と確認（`confirm`）の窓口。`prompt` は使っていないので、口を作らない | R-構成-2 |
 | `ui/*-view.js` | 画面 | 画面ごとに 1 ファイル。一覧、本の詳細、シリーズ詳細、シリーズの編集、本棚の管理、本棚の一覧、取り込み、本の追加、共有、データの出し入れ（エクスポート、サーバーデータの適用、蔵書のクリア）、ハイライト。複数の画面が使う本のカードは `ui/book-card.js` に置く | R-構成-4 |
 | `main.js` | 画面 | 部品を作ってつなぎ、起動時の失敗を画面に出す | R-失敗-1 |
 
@@ -218,13 +219,19 @@ setHtml(container, list);
 ```
 
 - `html` は「安全な HTML」を表すオブジェクトを返す。埋め込む値が文字列ならエスケープし、
-  `html` の結果（とその配列）ならそのまま入れる。エスケープせずに文字列を入れる手段は用意しない
-- 要素に入れるのは `setHtml(element, safeHtml)` だけにし、`ui/` で `innerHTML` に直接代入しない。
+  `html` の結果（とその配列）ならそのまま入れる。エスケープせずに文字列を入れる手段は用意しない。
+  数値は文字にし、`null` と `undefined` は何も出さない。それ以外（真偽値、オブジェクト）は `InvalidHtmlValueError` にし、`main.js` が利用者に知らせる
+- 値を置けるのは、要素の内容と、引用符で囲んだ属性値だけにする。属性ごと出し分けるとき（`style="..."` を付ける・付けない）は、
+  属性は地の文に書き、値だけを出し分ける
+- 要素に入れるのは `setHtml(element, safeHtml)` だけにし、`js/` のほかの場所で `innerHTML` に直接代入しない。
+  中身を空にするときは `replaceChildren()` を使う。
   直接の代入が残っていないことを、テストでソースを調べて確かめる
-- メモの Markdown のリンクは、エスケープした後に、決めた形のリンクだけを `html` で組み立てる
+- メモの Markdown のリンクは、`ui/memo-html.js` が、決めた形のリンクだけを `html` で組み立てる
+- 共有ページは HTML のファイルとして書き出す。これも `html` で組み立て、テンプレートに入れる値をすべてエスケープする
 - エスケープだけでは、リンク先の安全は守れない（`javascript:` で始まる URL は、エスケープしても動く）。
-  データ由来の URL を `href` や `src` に入れるときは、`safeUrl(value)` を通す（R-安全-3）。`safeUrl` は `URL` として解釈でき、
-  種類が `https:` か `http:` のものだけを通す。それ以外は、リンクにせず文字のまま表示する。
+  データ由来の URL を `href` や `src` に入れるときは、`safeUrlOrNull(value)` を通す（R-安全-3）。`safeUrlOrNull` は絶対 URL として解釈でき、
+  種類が `https:` か `http:` のものだけを通し、それ以外は `null` を返す。`null` のときは、リンクにせず文字のまま表示する。
+  表紙画像は、商品コードから作る URL か代わりの画像に切り替える。
   対象は、メモのリンク、表紙画像の URL、ストアへのリンク、共有ページの URL
 - `onclick="..."` の属性は使わず、`addEventListener` で受ける
 

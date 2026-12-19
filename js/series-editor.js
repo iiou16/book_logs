@@ -1,4 +1,6 @@
 import { SeriesManager, InvalidSeriesOverrideError } from './domain/series.js';
+import { confirmAction, showMessage } from './ui/dialogs.js';
+import { html, setHtml } from './ui/html.js';
 
 // Series Editor - 「シリーズにまとめる」画面
 // 自動判定でシリーズにまとまらない本をまとめたり、誤ってまとまった本を外したりする
@@ -102,7 +104,7 @@ class SeriesEditor {
     createOverlay(isEditingSeries) {
         const overlay = document.createElement('div');
         overlay.className = 'series-editor-overlay';
-        overlay.innerHTML = `
+        setHtml(overlay, html`
             <div class="series-modal series-editor">
                 <div class="series-modal-header">
                     <h2 class="series-modal-title"></h2>
@@ -129,7 +131,7 @@ class SeriesEditor {
                     <button class="btn btn-primary series-editor-save">保存</button>
                 </div>
             </div>
-        `;
+        `);
         overlay.querySelector('.series-modal-title').textContent =
             isEditingSeries ? '✏️ シリーズを編集' : '📚 シリーズにまとめる';
         overlay.querySelector('.series-editor-help').textContent = isEditingSeries
@@ -297,7 +299,7 @@ class SeriesEditor {
     createRow(book) {
         const row = document.createElement('div');
         row.className = 'series-editor-row';
-        row.innerHTML = `
+        setHtml(row, html`
             <label class="series-editor-row-main">
                 <input type="checkbox" class="series-editor-check">
                 <span class="series-editor-row-text">
@@ -309,7 +311,7 @@ class SeriesEditor {
                 <input type="text" inputmode="numeric" class="series-editor-volume">
                 <span>巻</span>
             </label>
-        `;
+        `);
         row.querySelector('.series-editor-row-title').textContent = book.title;
         row.querySelector('.series-editor-row-meta').textContent =
             `${book.authors} ／ ${this.describeCurrentSeries(book)}`;
@@ -332,7 +334,7 @@ class SeriesEditor {
         const checkedBooks = this.bookshelf.books.filter(book => this.isSelected(book.bookId));
         const removedBookIds = [...this.state.memberBookIds].filter(bookId => !this.isSelected(bookId));
         if (checkedBooks.length === 0 && removedBookIds.length === 0) {
-            alert('📚 シリーズに入れる本にチェックを入れてください');
+            showMessage('📚 シリーズに入れる本にチェックを入れてください');
             return;
         }
 
@@ -352,7 +354,7 @@ class SeriesEditor {
             if (!(error instanceof InvalidSeriesOverrideError)) {
                 throw error;
             }
-            alert(`📚 ${error.message}`);
+            showMessage(`📚 ${error.message}`);
             return;
         }
 
@@ -392,7 +394,7 @@ class SeriesEditor {
         if (keptBookIds.every(bookId => bookToSeriesMap.has(bookId))) {
             return true;
         }
-        return confirm('📚 同じシリーズの本が 1 冊だけなので、シリーズとしてまとめて表示されません。このまま保存しますか？');
+        return confirmAction('📚 同じシリーズの本が 1 冊だけなので、シリーズとしてまとめて表示されません。このまま保存しますか？');
     }
 }
 
