@@ -63,6 +63,7 @@ class BookDragReorder {
 
     handleDrop(event, bookElement) {
         event.stopPropagation();
+        // ファイルや、ほかの場所の文字を引いてきたときは、動かす本がないので並べ替えない
         if (this.draggedElement !== null && bookElement !== this.draggedElement) {
             this.onReorder(this.draggedElement.dataset.bookId, bookElement.dataset.bookId);
         }
