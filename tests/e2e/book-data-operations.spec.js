@@ -389,3 +389,14 @@ test('共有ページを作れなかったら理由を表示し、再試行を�
     await expect(page.locator('#share-generation-form')).toBeVisible();
     await expect(page.locator('#share-results')).toBeHidden();
 });
+
+test('シリーズをまとめているときは、まとめた後の数でページを数え、空のページを作らない', async ({ page }) => {
+    // テスト用の蔵書 11 冊は、3 つのシリーズ（7 冊）とそれ以外の 4 冊で、まとめると 7 つになる
+    await page.evaluate(() => window.bookshelf.setBooksPerPage(4));
+
+    await expect(page.locator('#bookshelf .book-item')).toHaveCount(4);
+    await expect(page.locator('#pagination button[data-page]', { hasText: /^\d+$/ })).toHaveText(['1', '2']);
+    await page.locator('#pagination button', { hasText: '次へ' }).click();
+    await expect(page.locator('#bookshelf .book-item')).toHaveCount(3);
+    await expect(page.locator('#pagination .next-page')).toBeDisabled();
+});
