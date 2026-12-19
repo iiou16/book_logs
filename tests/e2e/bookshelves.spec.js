@@ -353,6 +353,98 @@ test.describe('本棚が変わったときの、ほかの画面への反映', ()
         await expect(page.locator('#bookshelf-selector')).toHaveValue('all');
     });
 
+    test('表示している本棚がなくなる蔵書ファイルを適用すると、全ての本の一覧に戻し、共有ページのボタンを隠す', async ({ page }) => {
+        await openWith(page, { bookshelves: [PUBLIC_SHELF] });
+        const allBooksItemCount = await page.locator('#bookshelf .book-item').count();
+        await page.locator('#bookshelf-selector').selectOption(PUBLIC_SHELF.id);
+        await expect(page.locator('#view-static-page')).toBeVisible();
+        await serveLibraryJson(page, JSON.parse(fs.readFileSync(FIXTURE_LIBRARY_PATH, 'utf8')));
+
+        await page.locator('#sync-from-server').click();
+
+        await expect(page.locator('#bookshelf-selector')).toHaveValue('all');
+        await expect(page.locator('#bookshelf .book-item')).toHaveCount(allBooksItemCount);
+        await expect(page.locator('#view-static-page')).toBeHidden();
+    });
+
+    test('表示している本棚が残る蔵書ファイルを適用すると、その本棚を選んだままにする', async ({ page }) => {
+        await openWith(page, { bookshelves: [PUBLIC_SHELF, PRIVATE_SHELF] });
+        await page.locator('#bookshelf-selector').selectOption(PRIVATE_SHELF.id);
+
+        await page.locator('#sync-from-server').click();
+
+        await expect.poll(() => dialogMessages.length).toBe(2);
+        await expect(page.locator('#bookshelf-selector')).toHaveValue(PRIVATE_SHELF.id);
+        await expect(page.locator('#bookshelf .book-item')).toHaveCount(1);
+    });
+
+    test('公開の本棚を表示したまま蔵書をクリアすると、共有ページのボタンを隠す', async ({ page }) => {
+        await openWith(page, { bookshelves: [PUBLIC_SHELF] });
+        await page.locator('#bookshelf-selector').selectOption(PUBLIC_SHELF.id);
+        await expect(page.locator('#view-static-page')).toBeVisible();
+
+        await page.locator('#clear-library').click();
+
+        await expect(page.locator('#view-static-page')).toBeHidden();
+    });
+
+    test('表示していない本棚から本を外しても、一覧のページは変えない', async ({ page }) => {
+        const library = JSON.parse(fs.readFileSync(FIXTURE_LIBRARY_PATH, 'utf8'));
+        await openWith(page, { bookshelves: [{ ...PRIVATE_SHELF, books: Object.keys(library.books) }] });
+        await page.evaluate(() => window.bookshelf.bookListView.setBooksPerPage('5'));
+        await page.locator('#pagination [data-page="2"]').first().click();
+        await page.locator('#bookshelf .book-item:not(.series-item) .detail-link').first().click();
+        await page.locator('#book-modal .edit-mode-btn').click();
+
+        await page.locator('#book-modal .remove-from-bookshelf').click();
+
+        await expect(page.locator('#book-modal')).not.toHaveClass(/show/);
+        await expect(page.locator('#pagination .current-page')).toHaveText('2');
+    });
+
+    test('本棚の一覧を描き直した後でも、本棚を 1 回押すと、切り替えは 1 回だけ走る', async ({ page }) => {
+        await openWith(page, { bookshelves: [PUBLIC_SHELF] });
+        await page.locator('#toggle-bookshelf-display').click();
+        await expect(page.locator('#toggle-bookshelf-display')).toHaveText('📝 テキストのみ');
+        await page.evaluate(() => {
+            window.switchCount = 0;
+            const { bookListView } = window.bookshelf;
+            const showBookshelf = bookListView.showBookshelf.bind(bookListView);
+            bookListView.showBookshelf = bookshelfId => {
+                window.switchCount += 1;
+                showBookshelf(bookshelfId);
+            };
+        });
+
+        await page.locator('#bookshelves-grid .select-bookshelf').click();
+
+        await expect(page.locator('#bookshelf-selector')).toHaveValue(PUBLIC_SHELF.id);
+        expect(await page.evaluate(() => window.switchCount)).toBe(1);
+    });
+
+    test('本棚の一覧の、共有ページを開くボタンを押しても、本棚は切り替えない', async ({ page }) => {
+        await openWith(page, { bookshelves: [PUBLIC_SHELF] });
+        const popupPromise = page.waitForEvent('popup');
+
+        await page.locator('#bookshelves-grid .open-static-page').click();
+
+        await popupPromise;
+        await expect(page.locator('#bookshelf-selector')).toHaveValue('all');
+    });
+
+    test('表示している公開の本棚を非公開に変えると、共有ページのボタンを隠す', async ({ page }) => {
+        await openWith(page, { bookshelves: [PUBLIC_SHELF] });
+        await page.locator('#bookshelf-selector').selectOption(PUBLIC_SHELF.id);
+        await expect(page.locator('#view-static-page')).toBeVisible();
+        await page.locator('#manage-bookshelves').click();
+        await page.locator('.edit-bookshelf').click();
+
+        await page.locator('#bookshelf-is-public').uncheck();
+        await page.locator('#save-bookshelf-form').click();
+
+        await expect(page.locator('#view-static-page')).toBeHidden();
+    });
+
     test('表紙を出さない設定で起動すると、切り替えのボタンの文面も、その設定に合っている', async ({ page }) => {
         await page.route('**/data/config.json', route => route.fulfill({ json: { showImagesInOverview: false } }));
 
