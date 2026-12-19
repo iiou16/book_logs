@@ -85,8 +85,14 @@ class BookLogApp {
         if (error instanceof StorageKeyConflictError) {
             return error.message;
         }
+        // ブラウザの保存データは、利用者が開発者ツールで直すしかないため、直し方を添える
+        if (error instanceof CorruptStoredDataError) {
+            return `データの読み込みに失敗しました。${error.message}。`
+                + 'ブラウザの開発者ツールで、このキーの値を控えてからキーを削除し、ページを再読み込みしてください。'
+                + '削除したデータは、data/library.json があればそこから読み直します。';
+        }
         // データのどこが不正かが分からないと直せないため、理由を添える
-        const isDataError = [CorruptStoredDataError, DataFileReadError, InvalidLibraryFileError]
+        const isDataError = [DataFileReadError, InvalidLibraryFileError]
             .some(errorClass => error instanceof errorClass);
         if (isDataError) {
             return `データの読み込みに失敗しました。${error.message}`;

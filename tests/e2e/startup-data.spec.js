@@ -173,6 +173,7 @@ test('ブラウザに保存した蔵書が壊れていれば、library.json に�
 
     await expect(page.locator('.error-message')).toContainText('ブラウザに保存されている蔵書');
     await expect(page.locator('.error-message')).toContainText(LIBRARY_KEY);
+    await expect(page.locator('.error-message')).toContainText('キーを削除し、ページを再読み込みしてください');
     expect(await page.evaluate(key => localStorage.getItem(key), LIBRARY_KEY)).toBe(brokenLibrary);
 });
 
