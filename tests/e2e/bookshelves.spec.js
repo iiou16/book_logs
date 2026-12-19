@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const { test, expect } = require('@playwright/test');
 const {
     FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf,
-    readAppData, reloadWithConfig
+    readAppData, countEventListeners, reloadWithConfig
 } = require('./fixture-data');
 
 const PUBLIC_SHELF = {
@@ -404,6 +404,16 @@ test.describe('本棚が変わったときの、ほかの画面への反映', ()
 
         await expect(page.locator('#book-modal')).not.toHaveClass(/show/);
         await expect(page.locator('#pagination .current-page')).toHaveText('2');
+    });
+
+    test('本棚の一覧を描き直した後でも、一覧のクリックの処理は 1 つだけ登録されている', async ({ page }) => {
+        await openWith(page, { bookshelves: [PUBLIC_SHELF] });
+
+        await page.locator('#toggle-bookshelf-display').click();
+        await expect(page.locator('#toggle-bookshelf-display')).toHaveText('📝 テキストのみ');
+
+        expect(await countEventListeners(page, '#bookshelves-grid', 'click')).toBe(1);
+        expect(await countEventListeners(page, '#bookshelves-grid .select-bookshelf', 'click')).toBe(0);
     });
 
     test('本棚の一覧を描き直した後でも、本棚を押すと、その本棚の本に切り替える', async ({ page }) => {

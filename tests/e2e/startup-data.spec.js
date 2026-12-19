@@ -59,6 +59,8 @@ async function serveLibraryJsonResponse(page, response) {
  */
 async function readLoadedData(page) {
     const { books } = await readAppData(page);
+    // 今の値と同じ値を選ぶと保存されないので、違う値を選べることを先に確かめる
+    await expect(page.locator('#cover-size')).not.toHaveValue('large');
     await page.locator('#cover-size').selectOption('large');
     await expect.poll(async () => (await readStoredUserData(page))?.settings.coverSize).toBe('large');
     const { notes } = await readStoredUserData(page);

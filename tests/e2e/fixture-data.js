@@ -125,15 +125,21 @@ async function exportLibrary(page) {
  */
 async function readAppData(page) {
     await page.evaluate(() => {
-        window.alertBeforeExport = window.alert;
+        const alertBeforeExport = window.alert;
         window.alert = () => {};
+        window.restoreAlert = () => {
+            window.alert = alertBeforeExport;
+        };
     });
-    const downloadPromise = page.waitForEvent('download');
-    await page.locator('#export-unified').dispatchEvent('click');
-    const download = await downloadPromise;
-    await page.evaluate(() => {
-        window.alert = window.alertBeforeExport;
-    });
+    let download;
+    try {
+        const downloadPromise = page.waitForEvent('download');
+        await page.locator('#export-unified').dispatchEvent('click');
+        download = await downloadPromise;
+    } finally {
+        // 書き出しに失敗しても、後に続く確かめが通知を受け取れるように、必ず戻す
+        await page.evaluate(() => window.restoreAlert());
+    }
     const data = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
     const notes = {};
     Object.entries(data.books).forEach(([bookId, { memo, rating }]) => {
@@ -142,6 +148,24 @@ async function readAppData(page) {
         }
     });
     return { ...data, notes };
+}
+
+/**
+ * 要素に登録されている、指定した種類のイベントの処理の数を、ブラウザに尋ねて数える。
+ * 同じ処理を重ねて登録すると、1 回の操作で処理が何度も走る。結果が同じになる処理では画面から見分けられないため、登録の数で確かめる。
+ * @param {import('@playwright/test').Page} page
+ * @param {string} selector - 要素を 1 つ選ぶ CSS セレクター
+ * @param {string} eventType - イベントの種類（'click' など）
+ * @returns {Promise<number>}
+ */
+async function countEventListeners(page, selector, eventType) {
+    const devtools = await page.context().newCDPSession(page);
+    const { result } = await devtools.send('Runtime.evaluate', {
+        expression: `document.querySelector(${JSON.stringify(selector)})`
+    });
+    const { listeners } = await devtools.send('DOMDebugger.getEventListeners', { objectId: result.objectId });
+    await devtools.detach();
+    return listeners.filter(listener => listener.type === eventType).length;
 }
 
 /**
@@ -158,5 +182,5 @@ async function reloadFromLibraryJson(page, expectedBookCount) {
 module.exports = {
     FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, STORAGE_KEYS, serveFixtureData, waitForBookshelf,
     serveLibraryJson, exportLibrary, reloadFromLibraryJson, readStoredBooks, readStoredUserData, readShownBookCount,
-    reloadWithConfig, readAppData
+    reloadWithConfig, readAppData, countEventListeners
 };

@@ -68,6 +68,16 @@ describe('SeriesCatalog', () => {
         assert.equal(catalog.seriesGroups, seriesGroupsBefore);
     });
 
+    test('後から購読した処理は、知らせを受けた時点で、判定し直した後のシリーズを読める', async () => {
+        const { session, catalog } = createCatalog([VOLUME_1, VOLUME_2]);
+        const seriesSeenByLaterSubscriber = [];
+        session.subscribe(() => seriesSeenByLaterSubscriber.push(describeSeries(catalog)));
+
+        await session.addBooks([VOLUME_3], ADDED_AT);
+
+        assert.deepEqual(seriesSeenByLaterSubscriber, [['冒険譚: V1, V2, V3']]);
+    });
+
     test('findSeriesOrNull は、その ID のシリーズがあれば返し、なければ null を返す', () => {
         const { catalog } = createCatalog([VOLUME_1, VOLUME_2]);
         const [series] = catalog.seriesGroups;

@@ -2,7 +2,7 @@
 // Kindle のファイルから本を選んで取り込む画面を、ブラウザで実際に操作して確かめる E2E テスト
 const { test, expect } = require('@playwright/test');
 const {
-    FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf, readAppData
+    FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf, readAppData, countEventListeners
 } = require('./fixture-data');
 
 /*
@@ -101,6 +101,25 @@ test('再読み込みせずに選択画面を開き直してから取り込ん�
     await expect(page.locator('#import-results .stat-value')).toHaveText(['2', '2', '0']);
     expect(messages).toEqual([]);
 });
+
+/** 選択画面の、押すと処理が走る要素と、そのイベントの種類 */
+const BOOK_SELECTION_CONTROLS = [
+    { selector: '#select-all-books', eventType: 'click' },
+    { selector: '#deselect-all-books', eventType: 'click' },
+    { selector: '#import-selected-books', eventType: 'click' },
+    { selector: '#cancel-import', eventType: 'click' },
+    { selector: '#book-list', eventType: 'change' }
+];
+
+for (const { selector, eventType } of BOOK_SELECTION_CONTROLS) {
+    test(`再読み込みせずに選択画面を開き直しても、${selector} の ${eventType} の処理は 1 つだけ登録されている`, async ({ page }) => {
+        await openAndCloseBookSelection(page);
+
+        await openBookSelection(page, SECOND_FILE_BOOKS);
+
+        expect(await countEventListeners(page, selector, eventType)).toBe(1);
+    });
+}
 
 test('再読み込みせずに選択画面を開き直してから取り込むと、2 回目に読んだファイルの本が取り込まれる', async ({ page }) => {
     await openAndCloseBookSelection(page);
