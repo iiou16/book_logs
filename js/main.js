@@ -58,9 +58,9 @@ import { hideLoading, showStartupError } from './ui/startup-view.js';
 
 /**
  * 画面より先に要る部品と、画面どうしが共通に使う処理を作る。
- * @param {import('./usecases/library-session.js').LibrarySession} session
- * @param {LazyImageLoader} lazyImageLoader
- * @returns {AppParts}
+ * @param {import('./usecases/library-session.js').LibrarySession} session - 開き終えたセッション
+ * @param {LazyImageLoader} lazyImageLoader - 本の一覧の場所を見張り始めたもの
+ * @returns {AppParts} 画面はまだ入っていない
  */
 function createSharedParts(session, lazyImageLoader) {
     const seriesManager = new SeriesManager();
@@ -232,10 +232,13 @@ function bindControls(parts) {
 
 /**
  * 保存されているデータを読み、画面を作ってつなぎ、最初の表示を出す。
- * @param {LazyImageLoader} lazyImageLoader
  * @throws {Error} 保存されているデータやデータファイルを読めなかったとき、設定の値が不正なとき
  */
-async function startApp(lazyImageLoader) {
+async function startApp() {
+    const lazyImageLoader = new LazyImageLoader();
+    // 本のカードは後から足されるため、足されるたびに遅延読み込みの対象に加える
+    lazyImageLoader.watch(document.getElementById('bookshelf'));
+
     // セッションが蔵書とユーザーデータを localStorage から読むため、その前に移す
     migrateLegacyStorageKeys(localStorage);
     const session = await openLibrarySession({
@@ -258,16 +261,13 @@ window.addEventListener('error', event => notifyIfOperationFailed(event.error));
 window.addEventListener('unhandledrejection', event => notifyIfOperationFailed(event.reason));
 
 document.addEventListener('DOMContentLoaded', async () => {
-    const lazyImageLoader = new LazyImageLoader();
-    // 本のカードは後から足されるため、足されるたびに遅延読み込みの対象に加える
-    lazyImageLoader.watch(document.getElementById('bookshelf'));
-
     try {
-        await startApp(lazyImageLoader);
+        await startApp();
     } catch (error) {
         // 起動のどこで失敗しても、読み込み中の表示のまま止まらないように、ここで受けて画面に出す
         console.error('起動に失敗しました:', error);
         showStartupError(error);
+    } finally {
+        hideLoading();
     }
-    hideLoading();
 });
