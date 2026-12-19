@@ -23,9 +23,9 @@ const USER_DATA = Object.freeze({ notes: { B000000001: { memo: 'メモ', rating:
 /**
  * localStorage の代わりに使う保存先を作る。
  * @param {Object<string, string>} initialItems - 最初から入れておくキーと値
- * @param {number} failingWriteIndex - 何回目の書き込みを断るか（1 から数える）。断らないなら 0
+ * @param {number[]} failingWriteIndexes - 何回目の書き込みを断るか（1 から数える）
  */
-function createStorage(initialItems = {}, failingWriteIndex = 0) {
+function createStorage(initialItems = {}, failingWriteIndexes = []) {
     const items = new Map(Object.entries(initialItems));
     let writeCount = 0;
     return {
@@ -33,10 +33,13 @@ function createStorage(initialItems = {}, failingWriteIndex = 0) {
         getItem: key => (items.has(key) ? items.get(key) : null),
         setItem: (key, value) => {
             writeCount += 1;
-            if (writeCount === failingWriteIndex) {
+            if (failingWriteIndexes.includes(writeCount)) {
                 throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
             }
             items.set(key, value);
+        },
+        removeItem: key => {
+            items.delete(key);
         }
     };
 }
@@ -116,18 +119,47 @@ describe('LocalStorageLibraryRepository の保存', () => {
         assert.deepEqual([...storage.items.keys()], [STORAGE_KEYS.library, STORAGE_KEYS.userData]);
     });
 
-    test('saveAll の途中でユーザーデータの保存に失敗しても、蔵書は保存されていて、読み直すと本を失っていない', () => {
+    test('saveAll でユーザーデータの保存に失敗したら、蔵書を保存する前の内容に戻す', () => {
+        const oldLibrary = { books: [], metadata: {} };
         const oldUserData = { notes: {}, bookshelves: [] };
-        const storage = createStorage({ [STORAGE_KEYS.userData]: JSON.stringify(oldUserData) }, 2);
+        const storage = createStorage(
+            { [STORAGE_KEYS.library]: JSON.stringify(oldLibrary), [STORAGE_KEYS.userData]: JSON.stringify(oldUserData) }, [2]
+        );
         const repository = new LocalStorageLibraryRepository(storage);
 
         assert.throws(() => repository.saveAll(LIBRARY, USER_DATA), StoredDataWriteError);
 
-        assert.deepEqual(new LocalStorageLibraryRepository(storage).load(), { library: LIBRARY, userData: oldUserData });
+        assert.deepEqual(new LocalStorageLibraryRepository(storage).load(), { library: oldLibrary, userData: oldUserData });
+    });
+
+    test('saveAll でユーザーデータの保存に失敗したとき、蔵書を保存していなかったなら、蔵書を保存していない状態に戻す', () => {
+        const storage = createStorage({}, [2]);
+        const repository = new LocalStorageLibraryRepository(storage);
+
+        assert.throws(() => repository.saveAll(LIBRARY, USER_DATA), StoredDataWriteError);
+
+        assert.deepEqual(new LocalStorageLibraryRepository(storage).load(), { library: null, userData: null });
+    });
+
+    test('saveAll で蔵書を元に戻すこともできなければ、新しい蔵書と古いユーザーデータが残ったことを伝える', () => {
+        const storage = createStorage({ [STORAGE_KEYS.library]: JSON.stringify({ books: [], metadata: {} }) }, [2, 3]);
+        const repository = new LocalStorageLibraryRepository(storage);
+
+        assert.throws(() => repository.saveAll(LIBRARY, USER_DATA), error =>
+            error instanceof StoredDataWriteError && error.message.includes('新しい蔵書と古いユーザーデータ'));
+    });
+
+    test('saveAll で蔵書の保存に失敗したら、ユーザーデータを書かない', () => {
+        const storage = createStorage({}, [1]);
+        const repository = new LocalStorageLibraryRepository(storage);
+
+        assert.throws(() => repository.saveAll(LIBRARY, USER_DATA), StoredDataWriteError);
+
+        assert.equal(storage.items.size, 0);
     });
 
     test('保存先が書き込みを断ったら、どのキーかが分かる StoredDataWriteError を投げる', () => {
-        const repository = new LocalStorageLibraryRepository(createStorage({}, 1));
+        const repository = new LocalStorageLibraryRepository(createStorage({}, [1]));
 
         assert.throws(() => repository.saveUserData(USER_DATA), error =>
             error instanceof StoredDataWriteError && error.message.includes(STORAGE_KEYS.userData)

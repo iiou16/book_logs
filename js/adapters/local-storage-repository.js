@@ -67,16 +67,50 @@ class LocalStorageLibraryRepository {
     /**
      * 蔵書とユーザーデータを、続けて保存する。
      *
-     * 2 つをまとめて書く手段がないため、途中で失敗すると片方だけが新しくなる。
-     * 蔵書を先に書くので、そのとき残るのは「ユーザーデータが古い」状態で、本そのものは失わない。
+     * 2 つをまとめて書く手段がないため、蔵書、ユーザーデータの順に書く。
+     * ユーザーデータを書けなかったときは、蔵書を保存する前の内容に戻し、新しい蔵書と古いユーザーデータの組が残らないようにする。
      *
      * @param {StoredLibrary} library
      * @param {Object} userData
-     * @throws {StoredDataWriteError} 保存先が書き込みを受け付けなかったとき。蔵書だけが保存済みのことがある
+     * @throws {StoredDataWriteError} 保存先が書き込みを受け付けなかったとき。保存先は呼ぶ前の内容のままである。
+     *     蔵書を元に戻すこともできなかったときは、新しい蔵書と古いユーザーデータが残っていることをメッセージに含める
      */
     saveAll(library, userData) {
+        const previousLibraryText = this.storage.getItem(STORAGE_KEYS.library);
         this.saveLibrary(library);
-        this.saveUserData(userData);
+        try {
+            this.saveUserData(userData);
+        } catch (error) {
+            if (!(error instanceof StoredDataWriteError)) {
+                throw error;
+            }
+            this.restoreLibraryText(previousLibraryText, error);
+            throw error;
+        }
+    }
+
+    /**
+     * 蔵書を、保存する前の内容に戻す。
+     * @param {string|null} previousLibraryText - 保存する前に入っていた文字列。何も保存していなかったなら null
+     * @param {StoredDataWriteError} saveError - 元に戻すきっかけになった、保存の失敗
+     * @throws {StoredDataWriteError} 元に戻せなかったとき
+     */
+    restoreLibraryText(previousLibraryText, saveError) {
+        try {
+            if (previousLibraryText === null) {
+                this.storage.removeItem(STORAGE_KEYS.library);
+            } else {
+                this.storage.setItem(STORAGE_KEYS.library, previousLibraryText);
+            }
+        } catch (error) {
+            if (!(error instanceof DOMException)) {
+                throw error;
+            }
+            throw new StoredDataWriteError(
+                `${saveError.message}。蔵書を元に戻すこともできなかったため、ブラウザには新しい蔵書と古いユーザーデータが保存されています`,
+                { cause: saveError }
+            );
+        }
     }
 
     /**

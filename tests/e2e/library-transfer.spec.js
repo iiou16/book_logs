@@ -209,3 +209,43 @@ test('ブラウザに保存した蔵書に ID のない本があれば、library
     await expect(page.locator('.error-message')).toContainText('ID のない本');
     expect(await page.evaluate(() => localStorage.getItem(window.STORAGE_KEYS.library))).toBe(storedLibrary);
 });
+
+test('サーバーデータの適用中にユーザーデータの保存に失敗したら、理由を出して、画面のデータも保存データも適用前のままにする', async ({ page }) => {
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+    const storedBefore = await readStoredItems(page);
+    const library = createLibraryWithUserData();
+    delete library.books.B000000001;
+    await serveLibraryJson(page, library);
+    await page.evaluate(() => {
+        const setItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, value) {
+            if (key === window.STORAGE_KEYS.userData) {
+                throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+            }
+            setItem.call(this, key, value);
+        };
+    });
+
+    const resultMessage = await applyServerData(page);
+
+    expect(resultMessage).toContain('サーバーデータの適用に失敗しました');
+    expect(resultMessage).toContain('ユーザーデータをブラウザに保存できませんでした');
+    expect(await page.evaluate(() => window.bookshelf.bookManager.library.books.length)).toBe(FIXTURE_BOOK_COUNT);
+    expect((await readUserData(page)).bookshelves).toEqual([]);
+    expect(await readStoredItems(page)).toEqual(storedBefore);
+});
+
+test('library.json がないときにサーバーデータを適用すると、蔵書を空にせず、ファイルがないことを出す', async ({ page }) => {
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+    const storedBefore = await readStoredItems(page);
+    await page.route('**/data/library.json', route => route.fulfill({ status: 404, body: '' }));
+
+    const resultMessage = await applyServerData(page);
+
+    expect(resultMessage).toContain('サーバーデータの適用に失敗しました');
+    expect(resultMessage).toContain('data/library.json がないか、中身が空です');
+    expect(await page.evaluate(() => window.bookshelf.books.length)).toBe(FIXTURE_BOOK_COUNT);
+    expect(await readStoredItems(page)).toEqual(storedBefore);
+});
