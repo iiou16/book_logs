@@ -1,7 +1,9 @@
 // @ts-check
 // アプリ名が Virtual Bookshelf だったころのキーで保存されたデータを、起動時に引き継げるかを確かめる E2E テスト
 const { test, expect } = require('@playwright/test');
-const { FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf } = require('./fixture-data');
+const {
+    FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf, readAppData
+} = require('./fixture-data');
 
 const LEGACY_LIBRARY_KEY = 'virtualBookshelf_library';
 const LEGACY_USER_DATA_KEY = 'virtualBookshelf_userData';
@@ -66,12 +68,10 @@ test('旧いキーだけにデータがあれば、蔵書・メモ・シリー�
     });
     await waitForBookshelf(page, LEGACY_LIBRARY.books.length);
 
-    const loaded = await page.evaluate(() => ({
-        titles: window.bookshelf.books.map(book => book.title).sort(),
-        memo: window.bookshelf.userData.notes.L000000001.memo,
-        seriesOverrides: window.bookshelf.userData.seriesOverrides
-    }));
-    expect(loaded).toEqual({
+    const { books, notes, seriesOverrides } = await readAppData(page);
+    expect({
+        titles: Object.values(books).map(book => book.title).sort(), memo: notes.L000000001.memo, seriesOverrides
+    }).toEqual({
         titles: ['引き継ぎ物語 1', '引き継ぎ物語 外伝'],
         memo: '旧いキーで書いたメモ',
         seriesOverrides: LEGACY_USER_DATA.seriesOverrides
@@ -89,8 +89,7 @@ test('引き継いだあとに開き直しても、引き継いだデータで�
     await page.reload();
     await waitForBookshelf(page, LEGACY_LIBRARY.books.length);
 
-    const memo = await page.evaluate(() => window.bookshelf.userData.notes.L000000001.memo);
-    expect(memo).toBe('旧いキーで書いたメモ');
+    expect((await readAppData(page)).notes.L000000001.memo).toBe('旧いキーで書いたメモ');
     await expect(page.locator('.error-message')).toHaveCount(0);
 });
 
@@ -101,9 +100,8 @@ test('旧いキーと今のキーの両方にデータがあれば、蔵書を�
     });
     await expect(page.locator('.error-message')).toBeVisible();
 
-    const loadedBookCount = await page.evaluate(() => window.bookshelf.books.length);
-
-    expect(loadedBookCount).toBe(0);
+    await expect(page.locator('#bookshelf .book-item')).toHaveCount(0);
+    await expect(page.locator('#total-books')).toHaveText('-');
 });
 
 test('旧いキーと今のキーの両方にデータがあれば、直し方を画面に出し、どちらのデータも変えない', async ({ page }) => {

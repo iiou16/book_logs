@@ -3,7 +3,8 @@
 const fs = require('node:fs');
 const { test, expect } = require('@playwright/test');
 const {
-    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf
+    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf,
+    readAppData
 } = require('./fixture-data');
 
 const SERIES_NAME = '星座の本';
@@ -49,7 +50,7 @@ async function openSeriesDetail(page, modify) {
  * @returns {Promise<string[]>}
  */
 async function readShelfBookIds(page) {
-    return page.evaluate(() => window.bookshelf.userData.bookshelves[0].books);
+    return (await readAppData(page)).bookshelves[0].books;
 }
 
 test('シリーズ詳細は、シリーズ名と著者を出し、全巻を巻の順に並べる', async ({ page }) => {

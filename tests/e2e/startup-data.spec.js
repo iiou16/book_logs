@@ -3,7 +3,8 @@
 const fs = require('node:fs');
 const { test, expect } = require('@playwright/test');
 const {
-    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, waitForBookshelf, serveLibraryJson
+    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, waitForBookshelf, serveLibraryJson,
+    readAppData, readStoredUserData
 } = require('./fixture-data');
 
 const LIBRARY_KEY = 'bookLog_library';
@@ -53,13 +54,17 @@ async function serveLibraryJsonResponse(page, response) {
 
 /**
  * アプリが今持っている本のタイトルと、メモを返す。
+ * 蔵書にない本のメモは画面にもエクスポートにも出ないので、設定を変えて保存させ、保存されたメモを読む。
  * @param {import('@playwright/test').Page} page
  */
 async function readLoadedData(page) {
-    return page.evaluate(() => ({
-        titles: window.bookshelf.books.map(book => book.title).sort(),
-        notes: window.bookshelf.userData.notes
-    }));
+    const { books } = await readAppData(page);
+    // 今の値と同じ値を選ぶと保存されないので、違う値を選べることを先に確かめる
+    await expect(page.locator('#cover-size')).not.toHaveValue('large');
+    await page.locator('#cover-size').selectOption('large');
+    await expect.poll(async () => (await readStoredUserData(page))?.settings.coverSize).toBe('large');
+    const { notes } = await readStoredUserData(page);
+    return { titles: Object.values(books).map(book => book.title).sort(), notes };
 }
 
 /** メモを 1 つ持つ、テスト用の library.json の中身 */
@@ -233,7 +238,7 @@ test('ブラウザへの保存に失敗したら、保存できなかったこ�
     await expect.poll(() => messages).toHaveLength(1);
     expect(messages[0]).toContain('ユーザーデータをブラウザに保存できませんでした');
     expect(messages[0]).toContain('保存されていません');
-    expect(await page.evaluate(() => window.bookshelf.userData.settings.coverSize)).toBe('medium');
+    expect((await readAppData(page)).settings.coverSize).toBe('medium');
     await expect(page.locator('#bookshelf')).not.toHaveClass(/size-large/);
 });
 

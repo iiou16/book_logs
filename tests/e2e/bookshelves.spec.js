@@ -3,7 +3,8 @@
 const fs = require('node:fs');
 const { test, expect } = require('@playwright/test');
 const {
-    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf
+    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf,
+    readAppData, countEventListeners, reloadWithConfig
 } = require('./fixture-data');
 
 const PUBLIC_SHELF = {
@@ -41,12 +42,12 @@ async function openWith(page, overrides) {
 }
 
 /**
- * 今の本棚を、保存先ではなく、動いているアプリから読む。
+ * アプリが今持っている本棚を読む。
  * @param {import('@playwright/test').Page} page
  * @returns {Promise<Object[]>}
  */
 async function readBookshelves(page) {
-    return page.evaluate(() => window.bookshelf.userData.bookshelves);
+    return (await readAppData(page)).bookshelves;
 }
 
 test.describe('本棚の管理', () => {
@@ -209,10 +210,13 @@ test.describe('本棚の管理', () => {
     test('本棚に本が足された後に管理画面を開き直すと、冊数が変わっている', async ({ page }) => {
         await openWith(page, { bookshelves: [PRIVATE_SHELF] });
         await page.locator('#manage-bookshelves').click();
-
-        await page.evaluate(shelfId => window.bookshelf.session.addBooksToBookshelf(shelfId, ['B000000007']),
-            PRIVATE_SHELF.id);
         await page.locator('#bookshelf-modal-close').click();
+        await page.locator('.book-item[data-book-id="B000000007"] .detail-link').first().click();
+        await page.locator('#book-modal .edit-mode-btn').click();
+        await page.locator('#bookshelf-select-B000000007').selectOption(PRIVATE_SHELF.id);
+        await page.locator('#book-modal .add-to-bookshelf').click();
+        await page.locator('#modal-close').click();
+
         await page.locator('#manage-bookshelves').click();
 
         await expect(page.locator('#bookshelves-list .book-count')).toHaveText('2冊');
@@ -391,7 +395,7 @@ test.describe('本棚が変わったときの、ほかの画面への反映', ()
     test('表示していない本棚から本を外しても、一覧のページは変えない', async ({ page }) => {
         const library = JSON.parse(fs.readFileSync(FIXTURE_LIBRARY_PATH, 'utf8'));
         await openWith(page, { bookshelves: [{ ...PRIVATE_SHELF, books: Object.keys(library.books) }] });
-        await page.evaluate(() => window.bookshelf.bookListView.setBooksPerPage('5'));
+        await reloadWithConfig(page, { booksPerPage: 5 }, FIXTURE_BOOK_COUNT);
         await page.locator('#pagination [data-page="2"]').first().click();
         await page.locator('#bookshelf .book-item:not(.series-item) .detail-link').first().click();
         await page.locator('#book-modal .edit-mode-btn').click();
@@ -402,24 +406,26 @@ test.describe('本棚が変わったときの、ほかの画面への反映', ()
         await expect(page.locator('#pagination .current-page')).toHaveText('2');
     });
 
-    test('本棚の一覧を描き直した後でも、本棚を 1 回押すと、切り替えは 1 回だけ走る', async ({ page }) => {
+    test('本棚の一覧を描き直した後でも、一覧のクリックの処理は 1 つだけ登録されている', async ({ page }) => {
+        await openWith(page, { bookshelves: [PUBLIC_SHELF] });
+
+        await page.locator('#toggle-bookshelf-display').click();
+        await expect(page.locator('#toggle-bookshelf-display')).toHaveText('📝 テキストのみ');
+
+        expect(await countEventListeners(page, '#bookshelves-grid', 'click')).toBe(1);
+        expect(await countEventListeners(page, '#bookshelves-grid .select-bookshelf', 'click')).toBe(0);
+    });
+
+    test('本棚の一覧を描き直した後でも、本棚を押すと、その本棚の本に切り替える', async ({ page }) => {
         await openWith(page, { bookshelves: [PUBLIC_SHELF] });
         await page.locator('#toggle-bookshelf-display').click();
         await expect(page.locator('#toggle-bookshelf-display')).toHaveText('📝 テキストのみ');
-        await page.evaluate(() => {
-            window.switchCount = 0;
-            const { bookListView } = window.bookshelf;
-            const showBookshelf = bookListView.showBookshelf.bind(bookListView);
-            bookListView.showBookshelf = bookshelfId => {
-                window.switchCount += 1;
-                showBookshelf(bookshelfId);
-            };
-        });
 
         await page.locator('#bookshelves-grid .select-bookshelf').click();
 
         await expect(page.locator('#bookshelf-selector')).toHaveValue(PUBLIC_SHELF.id);
-        expect(await page.evaluate(() => window.switchCount)).toBe(1);
+        // 公開の棚の 2 冊は「冒険譚」の 1 つにまとまる
+        await expect(page.locator('#bookshelf .book-item .book-title')).toHaveText(['冒険譚']);
     });
 
     test('本棚の一覧の、共有ページを開くボタンを押しても、本棚は切り替えない', async ({ page }) => {

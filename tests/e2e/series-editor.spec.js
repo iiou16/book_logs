@@ -1,18 +1,34 @@
 // @ts-check
 // 「シリーズにまとめる」画面を、ブラウザで実際に操作して確かめる E2E テスト
 const { test, expect } = require('@playwright/test');
-const { FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf } = require('./fixture-data');
+const {
+    FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf, readAppData, readStoredUserData
+} = require('./fixture-data');
 
 /**
- * 今のシリーズを「シリーズ名: 巻数=タイトル / …」の形で返す。並び順はシリーズ名の順。
+ * 一覧の、指定した名前のシリーズのカード。
  * @param {import('@playwright/test').Page} page
+ * @param {string} seriesName
+ */
+function seriesCard(page, seriesName) {
+    return page.locator('#bookshelf .series-item')
+        .filter({ has: page.locator('.book-title').getByText(seriesName, { exact: true }) });
+}
+
+/**
+ * 一覧からシリーズの詳細を開いて、巻のタイトルを並び順に読み、詳細を閉じる。
+ * @param {import('@playwright/test').Page} page
+ * @param {string} seriesName
  * @returns {Promise<string[]>}
  */
-async function describeSeries(page) {
-    const lines = await page.evaluate(() => window.bookshelf.seriesGroups.map(series =>
-        `${series.seriesName}: ${series.volumes.map(({ volumeNumber, book }) => `${volumeNumber}=${book.title}`).join(' / ')}`
-    ));
-    return lines.sort();
+async function readSeriesVolumeTitles(page, seriesName) {
+    await seriesCard(page, seriesName).locator('.series-cover-link').click();
+    const overlay = page.locator('.series-modal-overlay');
+    await expect(overlay).toHaveClass(/active/);
+    const titles = await overlay.locator('.series-volumes-list .book-title').allTextContents();
+    await overlay.locator('.series-modal-close').click();
+    await expect(overlay).toHaveCount(0);
+    return titles;
 }
 
 /**
@@ -20,16 +36,15 @@ async function describeSeries(page) {
  * @param {import('@playwright/test').Page} page
  */
 async function readStoredSeriesOverrides(page) {
-    return page.evaluate(() =>
-        JSON.parse(localStorage.getItem(window.STORAGE_KEYS.userData)).seriesOverrides);
+    return (await readStoredUserData(page)).seriesOverrides;
 }
 
 /**
- * 本棚が今使っている（保存前を含む）手動のシリーズ設定を返す。
+ * アプリが今使っている（保存前を含む）手動のシリーズ設定を返す。
  * @param {import('@playwright/test').Page} page
  */
 async function readCurrentSeriesOverrides(page) {
-    return page.evaluate(() => window.bookshelf.userData.seriesOverrides);
+    return (await readAppData(page)).seriesOverrides;
 }
 
 /**
@@ -111,7 +126,7 @@ test('サイドバーから開き、検索した本に巻数を付けて既存�
     await checkBookWithVolume(page, '冒険譚 完結編', '３');
     await saveSeriesEditor(page);
 
-    expect(await describeSeries(page)).toContain('冒険譚: 1=冒険譚 1 / 2=冒険譚 2 / 3=冒険譚 完結編');
+    expect(await readSeriesVolumeTitles(page, '冒険譚')).toEqual(['冒険譚 1', '冒険譚 2', '冒険譚 完結編']);
 });
 
 test('サイドバーから開くと、すでにシリーズに入っている本はチェックされていない', async ({ page }) => {
@@ -158,7 +173,7 @@ test('シリーズ詳細から開いてチェックを外した本は、再読�
     await page.reload();
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
 
-    expect(await describeSeries(page)).toContain('星座の本: 1=星座の本 1 / 3=星座の本 3');
+    expect(await readSeriesVolumeTitles(page, '星座の本')).toEqual(['星座の本 1', '星座の本 3']);
     expect((await readStoredSeriesOverrides(page)).B000000012).toEqual({ excluded: true });
 });
 
@@ -172,7 +187,7 @@ test('新しいシリーズを作ると、再読み込みしても残る', async
     await page.reload();
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
 
-    expect(await describeSeries(page)).toContain('天体物語: 1=星の物語 / 2=月の物語');
+    expect(await readSeriesVolumeTitles(page, '天体物語')).toEqual(['星の物語', '月の物語']);
 });
 
 test('シリーズ詳細から開いてシリーズ名を変えられる', async ({ page }) => {
@@ -180,9 +195,8 @@ test('シリーズ詳細から開いてシリーズ名を変えられる', async
     await page.locator('.series-editor-name').fill('季節の物語');
     await saveSeriesEditor(page);
 
-    const series = await describeSeries(page);
-    expect(series).toContain('季節の物語: 1=春の章 / 2=夏の章');
-    expect(series).not.toContainEqual(expect.stringContaining('四季物語'));
+    await expect(seriesCard(page, '季節の物語').locator('.series-badge')).toHaveText('全2巻');
+    await expect(seriesCard(page, '四季物語')).toHaveCount(0);
 });
 
 test('1 冊だけのシリーズを保存するときは確認を出す', async ({ page }) => {
@@ -217,7 +231,7 @@ test('別のシリーズへ移した本の元のシリーズが 1 冊だけ残�
 
     expect(dialogMessages).toHaveLength(1);
     expect(dialogMessages[0]).toContain('1 冊だけ');
-    expect(await describeSeries(page)).not.toContainEqual(expect.stringContaining('四季物語'));
+    await expect(seriesCard(page, '四季物語')).toHaveCount(0);
 });
 
 test('キャンセルボタンで閉じると、チェックや巻数を保存しない', async ({ page }) => {
@@ -229,7 +243,7 @@ test('キャンセルボタンで閉じると、チェックや巻数を保存�
     await page.locator('.series-editor-cancel').click();
 
     await expect(page.locator('.series-editor-overlay')).toHaveCount(0);
-    expect(await describeSeries(page)).not.toContainEqual(expect.stringContaining('天体物語'));
+    await expect(seriesCard(page, '天体物語')).toHaveCount(0);
 });
 
 test('シリーズから本を外して保存すると、すぐに一覧にその本のカードが単独で出る', async ({ page }) => {
