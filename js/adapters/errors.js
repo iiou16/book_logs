@@ -42,4 +42,34 @@ class DataFileReadError extends Error {
     }
 }
 
-export { CorruptStoredDataError, StoredDataWriteError, DataFileReadError };
+/**
+ * 取り込もうとしたファイルが、Kindle の本の一覧として読めないことを表す。
+ */
+class KindleFileFormatError extends Error {
+    /**
+     * @param {string} message - どこがなぜ読めないかを含むメッセージ
+     * @param {{cause?: unknown}} [options] - 別の例外から変換したときに、元の例外を cause に渡す
+     */
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'KindleFileFormatError';
+    }
+}
+
+/**
+ * Google Books への問い合わせに失敗したことを表す。通信できない、サーバーが失敗を返した、答えの形が違う、のいずれか。
+ */
+class GoogleBooksRequestError extends Error {
+    /**
+     * @param {string} message - 何を問い合わせて、なぜ失敗したかを含むメッセージ
+     * @param {{cause?: unknown}} [options] - 別の例外から変換したときに、元の例外を cause に渡す
+     */
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'GoogleBooksRequestError';
+    }
+}
+
+export {
+    CorruptStoredDataError, StoredDataWriteError, DataFileReadError, KindleFileFormatError, GoogleBooksRequestError
+};

@@ -79,4 +79,84 @@ function buildAmazonCoverImageUrl(bookId) {
     return `https://images-na.ssl-images-amazon.com/images/P/${bookId}.01.L.jpg`;
 }
 
-export { BOOK_FIELDS, createBookRecord, buildAmazonCoverImageUrl };
+/** Amazon の商品コード（ASIN か ISBN-10）の形 */
+const AMAZON_PRODUCT_CODE_PATTERN = /^[A-Z0-9]{10}$/;
+/** Google Books のボリューム ID の形。多くは 12 文字だが、長さに幅があるため、5〜20 文字を認める */
+const GOOGLE_VOLUME_ID_PATTERN = /^[A-Za-z0-9_-]{5,20}$/;
+const UNSET_AUTHORS = '著者未設定';
+
+/**
+ * Amazon の商品コード（ASIN か ISBN-10）の形かを返す。
+ * @param {unknown} value
+ * @returns {boolean} 英大文字と数字の 10 文字なら true
+ */
+function isAmazonProductCode(value) {
+    return typeof value === 'string' && AMAZON_PRODUCT_CODE_PATTERN.test(value);
+}
+
+/**
+ * Google Books のボリューム ID の形かを返す。
+ * @param {unknown} value
+ * @returns {boolean} 英数字・ハイフン・アンダースコアの 5〜20 文字なら true。URL や空白を含む文字列は false
+ */
+function isGoogleVolumeId(value) {
+    return typeof value === 'string' && GOOGLE_VOLUME_ID_PATTERN.test(value);
+}
+
+/**
+ * 利用者が手で足す本の、足した時点の項目を作る。
+ * @param {{bookId: string, title: string, authors: string}} fields - 利用者が入れた値。authors は空文字でもよい
+ * @param {number} addedAt - 足した日時（1970 年からのミリ秒）。購入日にも使う
+ * @returns {{authors: string, acquiredTime: number, readStatus: string, addedDate: number}} authors は、空なら「著者未設定」
+ */
+function describeAddedBook(fields, addedAt) {
+    return { authors: fields.authors || UNSET_AUTHORS, acquiredTime: addedAt, readStatus: 'UNKNOWN', addedDate: addedAt };
+}
+
+/**
+ * 商品コードを入れて手で足す本を作る。
+ * @param {{bookId: string, title: string, authors: string}} fields - 利用者が入れた値。authors は空文字でもよい
+ * @param {number} addedAt - 足した日時（1970 年からのミリ秒）
+ * @returns {BookRecord} 表紙は、商品コードが Amazon の形なら Amazon の画像の URL、そうでなければなし（null）
+ */
+function createManualBookRecord(fields, addedAt) {
+    return {
+        bookId: fields.bookId,
+        title: fields.title,
+        ...describeAddedBook(fields, addedAt),
+        productImage: isAmazonProductCode(fields.bookId) ? buildAmazonCoverImageUrl(fields.bookId) : null,
+        source: 'manual_add'
+    };
+}
+
+/**
+ * Google Play Books の本として足す本を作る。
+ * @param {{bookId: string, title: string, authors: string, coverImageUrl: string|null}} fields - bookId はボリューム ID。
+ *     coverImageUrl は、Google Books から取得できた表紙の URL。取得していなければ null
+ * @param {number} addedAt - 足した日時（1970 年からのミリ秒）
+ * @returns {BookRecord}
+ */
+function createGoogleBookRecord(fields, addedAt) {
+    return {
+        bookId: fields.bookId,
+        title: fields.title,
+        ...describeAddedBook(fields, addedAt),
+        productImage: fields.coverImageUrl,
+        source: 'google_books'
+    };
+}
+
+/**
+ * Kindle のファイルから取り込む本を作る。
+ * @param {BookRecord} book - ファイルから読んだ本
+ * @param {number} importedAt - 取り込んだ日時（1970 年からのミリ秒）
+ * @returns {BookRecord}
+ */
+function createKindleImportRecord(book, importedAt) {
+    return { ...book, source: 'kindle_import', addedDate: importedAt };
+}
+
+export {
+    BOOK_FIELDS, createBookRecord, buildAmazonCoverImageUrl, isAmazonProductCode, isGoogleVolumeId,
+    createManualBookRecord, createGoogleBookRecord, createKindleImportRecord
+};
