@@ -106,7 +106,7 @@ test.describe('商品コードで足す', () => {
         await page.locator('#fetch-book-info').click();
 
         await expect(page.locator('#asin-status')).toHaveClass(/error/);
-        await expect(page.locator('#asin-status')).toContainText('手動で入力してください');
+        await expect(page.locator('#asin-status')).toHaveText('❌ 取得に失敗しました。手動で入力してください。');
         await expect(page.locator('#fetch-book-info')).toBeEnabled();
     });
 
@@ -245,6 +245,53 @@ test.describe('Google Play Books の本を足す', () => {
             bookId: VOLUME_ID, title: '見つかった本', authors: '著者X, 著者Y', source: 'google_books',
             readStatus: 'UNKNOWN', productImage: 'https://books.example/large.jpg'
         });
+    });
+
+    test('蔵書にあるボリューム ID で自動取得を押すと、すでにあることを欄の下に出して、問い合わせない', async ({ page }) => {
+        let requestCount = 0;
+        await page.route('https://www.googleapis.com/**', route => {
+            requestCount += 1;
+            return route.fulfill({ json: GOOGLE_VOLUME });
+        });
+        await page.locator('#google-volume-id').fill(VOLUME_ID);
+        await page.locator('#google-title').fill('Google の本');
+        await page.locator('#add-from-google').click();
+        await waitForBookshelf(page, FIXTURE_BOOK_COUNT + 1);
+        await page.locator('#google-volume-id').fill(VOLUME_ID);
+
+        await page.locator('#fetch-google-book-info').click();
+
+        await expect(page.locator('#google-status')).toHaveText('この本は既に蔵書に追加されています');
+        expect(requestCount).toBe(0);
+    });
+
+    test('自動取得した後にボリューム ID を変えて足すと、前の本の表紙は使わない', async ({ page }) => {
+        await page.route(`https://www.googleapis.com/books/v1/volumes/${VOLUME_ID}`, route =>
+            route.fulfill({ json: GOOGLE_VOLUME }));
+        await page.locator('#google-volume-id').fill(VOLUME_ID);
+        await page.locator('#fetch-google-book-info').click();
+        await expect(page.locator('#google-title')).toHaveValue('見つかった本');
+
+        await page.locator('#google-volume-id').fill('otherVolume1');
+        await page.locator('#add-from-google').click();
+
+        await waitForBookshelf(page, FIXTURE_BOOK_COUNT + 1);
+        expect((await readBook(page, 'otherVolume1')).productImage).toBeNull();
+    });
+
+    test('蔵書にあるボリューム ID で足そうとすると、すでにあることを知らせて、入力欄を残す', async ({ page }) => {
+        await page.locator('#google-volume-id').fill(VOLUME_ID);
+        await page.locator('#google-title').fill('Google の本');
+        await page.locator('#add-from-google').click();
+        await waitForBookshelf(page, FIXTURE_BOOK_COUNT + 1);
+        await page.locator('#google-volume-id').fill(VOLUME_ID);
+        await page.locator('#google-title').fill('同じ ID の本');
+
+        await page.locator('#add-from-google').click();
+
+        await expect.poll(() => dialogMessages).toHaveLength(1);
+        expect(dialogMessages[0]).toContain('この本は既に蔵書に追加されています');
+        await expect(page.locator('#google-title')).toHaveValue('同じ ID の本');
     });
 
     test('足すと、結果を出して、入力欄を空に戻す', async ({ page }) => {
