@@ -1,5 +1,7 @@
 import { STORAGE_KEYS, StorageKeyConflictError, migrateLegacyStorageKeys } from './adapters/storage-keys.js';
 import { BookManager } from './book-manager.js';
+import { parseLibraryFile, serializeLibraryFile } from './domain/library-file.js';
+import { InvalidBookRecordError, InvalidLibraryFileError } from './domain/errors.js';
 import { HighlightsManager } from './highlights.js';
 import { SeriesManager } from './domain/series.js';
 import { SeriesEditor } from './series-editor.js';
@@ -65,10 +67,26 @@ class BookLogApp {
             this.hideLoading();
         } catch (error) {
             console.error('初期化エラー:', error);
-            // キーの衝突は利用者が自分で直すしかないため、直し方を含むメッセージをそのまま見せる
-            this.showError(error instanceof StorageKeyConflictError ? error.message : 'データの読み込みに失敗しました。');
+            this.showError(this.describeStartupError(error));
             this.hideLoading();
         }
+    }
+
+    /**
+     * 起動に失敗した理由を、画面に出す文にする。
+     * @param {Error} error - 起動の途中で投げられた例外
+     * @returns {string} 利用者に見せる文
+     */
+    describeStartupError(error) {
+        // キーの衝突は利用者が自分で直すしかないため、直し方を含むメッセージをそのまま見せる
+        if (error instanceof StorageKeyConflictError) {
+            return error.message;
+        }
+        // データのどこが不正かが分からないと直せないため、理由を添える
+        if (error instanceof InvalidBookRecordError || error instanceof InvalidLibraryFileError) {
+            return `データの読み込みに失敗しました。${error.message}`;
+        }
+        return 'データの読み込みに失敗しました。';
     }
 
     async loadData() {
@@ -107,32 +125,16 @@ class BookLogApp {
                     console.log('Empty library.json detected, using defaults');
                     this.userData = this.createDefaultUserData();
                 } else {
-                    const libraryData = JSON.parse(text);
-                    // 新しい統合データから必要な部分を抽出
-                    this.userData = {
-                        exportDate: libraryData.exportDate || new Date().toISOString(),
-                        bookshelves: libraryData.bookshelves || [],
-                        notes: {},
-                        settings: libraryData.settings || this.getDefaultSettings(),
-                        bookOrder: libraryData.bookOrder || {},
-                        seriesOverrides: this.readSeriesOverrides(libraryData),
-                        stats: libraryData.stats || { totalBooks: 0, notesCount: 0 },
-                        version: libraryData.version || '2.0'
-                    };
-                    // 書籍データからnotesを再構築
-                    if (libraryData.books) {
-                        Object.keys(libraryData.books).forEach(asin => {
-                            const book = libraryData.books[asin];
-                            if (book.memo || book.rating) {
-                                this.userData.notes[asin] = {
-                                    memo: book.memo || '',
-                                    rating: book.rating || 0
-                                };
-                            }
-                        });
-                    }
+                    const libraryFile = parseLibraryFile(JSON.parse(text));
+                    this.userData = this.createUserDataFromLibraryFile(
+                        libraryFile, libraryFile.settings || this.getDefaultSettings()
+                    );
                 }
             } catch (error) {
+                // 形が不正なファイルを既定のデータに置き換えると、本棚やメモを持つファイルの誤りに気づけないため、止めて知らせる
+                if (error instanceof InvalidLibraryFileError) {
+                    throw error;
+                }
                 console.error('Failed to load library.json:', error);
                 console.log('Using default user data');
                 this.userData = this.createDefaultUserData();
@@ -190,16 +192,36 @@ class BookLogApp {
     }
 
     /**
-     * 読み込んだデータ（localStorage の userData・library.json）から手動のシリーズ設定を取り出す。
+     * localStorage から読んだユーザーデータから、手動のシリーズ設定を取り出す。
      *
      * キーが無いデータは、手動のシリーズ設定が無いものとして空の設定を返す。
      * キーがあれば値をそのまま返し、null などの不正な値は SeriesManager の検証で落とす。
      *
-     * @param {Object} data - 読み込んだデータ
+     * @param {Object} data - localStorage から読んだユーザーデータ
      * @returns {*} bookId をキーにした手動のシリーズ設定。正しい形かはまだ確かめていない
      */
     readSeriesOverrides(data) {
         return Object.hasOwn(data, 'seriesOverrides') ? data.seriesOverrides : {};
+    }
+
+    /**
+     * 読み込んだ蔵書ファイルから、ユーザーデータ（本棚・メモ・星評価・並び順・シリーズ設定・表示設定）を作る。
+     *
+     * @param {import('./domain/library-file.js').ParsedLibraryFile} libraryFile - 読み込んだ蔵書ファイル
+     * @param {Object} settings - ユーザーデータに持たせる表示設定
+     * @returns {Object} localStorage に保存する形のユーザーデータ。シリーズ設定が正しい形かはまだ確かめていない
+     */
+    createUserDataFromLibraryFile(libraryFile, settings) {
+        return {
+            exportDate: libraryFile.exportDate || new Date().toISOString(),
+            bookshelves: libraryFile.bookshelves,
+            notes: libraryFile.notes,
+            settings,
+            bookOrder: libraryFile.bookOrder,
+            seriesOverrides: libraryFile.seriesOverrides,
+            stats: libraryFile.stats || { totalBooks: 0, notesCount: 0 },
+            version: libraryFile.version || '2.0'
+        };
     }
 
     /**
@@ -1674,58 +1696,6 @@ class BookLogApp {
         localStorage.setItem(STORAGE_KEYS.userData, JSON.stringify(this.userData));
     }
 
-    // exportUserData function removed - replaced with exportUnifiedData
-
-    autoSaveUserDataFile() {
-        // BookManagerから書籍データを取得
-        const bookManager = window.bookManager;
-        const books = {};
-        
-        // 書籍データを統合形式に変換
-        if (bookManager && bookManager.library && bookManager.library.books) {
-            bookManager.library.books.forEach(book => {
-                const asin = book.bookId;
-                books[asin] = {
-                    title: book.title,
-                    authors: book.authors,
-                    acquiredTime: book.acquiredTime,
-                    readStatus: book.readStatus,
-                    productImage: book.productImage,
-                    source: book.source,
-                    addedDate: book.addedDate,
-                    memo: this.userData.notes[asin]?.memo || '',
-                    rating: this.userData.notes[asin]?.rating || 0
-                };
-            });
-        }
-
-        const backupData = {
-            exportDate: new Date().toISOString(),
-            books: books,
-            bookshelves: this.userData.bookshelves,
-            settings: this.userData.settings,
-            bookOrder: this.userData.bookOrder,
-            stats: {
-                totalBooks: Object.keys(books).length,
-                notesCount: Object.keys(this.userData.notes).length
-            },
-            version: '2.0'
-        };
-        
-        const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'library.json';
-        a.style.display = 'none';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        
-        console.log('📁 library.jsonファイルを自動生成しました');
-    }
-
     updateBookshelfSelector() {
         const selector = document.getElementById('bookshelf-selector');
         if (!selector) return;
@@ -2978,54 +2948,15 @@ class BookLogApp {
      * 蔵書データをエクスポート
      */
     exportUnifiedData() {
-        console.log('📦 エクスポート開始...');
-        
-        // 既存のlibrary.jsonを読み込み、現在のデータと統合
-        const exportData = {
-            exportDate: new Date().toISOString(),
-            books: {}, // 後で設定
+        const exportData = serializeLibraryFile({
+            books: this.books,
+            notes: this.userData.notes || {},
             bookshelves: this.userData.bookshelves || [],
-            settings: (() => {
-                const { affiliateId, ...settingsWithoutAffiliateId } = this.userData.settings;
-                return settingsWithoutAffiliateId;
-            })(),
             bookOrder: this.userData.bookOrder || {},
             seriesOverrides: this.userData.seriesOverrides,
-            stats: {
-                totalBooks: 0,
-                notesCount: Object.keys(this.userData.notes || {}).length
-            },
-            version: '2.0'
-        };
-        
-        // 現在表示されている書籍データをbooks形式に変換
-        const books = {};
-        if (this.books && this.books.length > 0) {
-            console.log(`📚 ${this.books.length}冊の書籍データを処理中...`);
-            this.books.forEach(book => {
-                const asin = book.bookId;
-                if (asin) {
-                    books[asin] = {
-                        title: book.title || '',
-                        authors: book.authors || '',
-                        acquiredTime: book.acquiredTime || Date.now(),
-                        readStatus: book.readStatus || 'UNREAD',
-                        productImage: book.productImage || '',
-                        source: book.source || 'unknown',
-                        addedDate: book.addedDate || Date.now(),
-                        memo: this.userData.notes?.[asin]?.memo || '',
-                        rating: this.userData.notes?.[asin]?.rating || 0,
-                        ...(book.updatedBookId && { updatedBookId: book.updatedBookId })
-                    };
-                }
-            });
-        }
-        
-        exportData.books = books;
-        exportData.stats.totalBooks = Object.keys(books).length;
-        
-        console.log(`📊 エクスポートデータ: ${exportData.stats.totalBooks}冊, ${exportData.stats.notesCount}メモ`);
-        
+            settings: this.userData.settings
+        }, new Date());
+
         const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -3146,65 +3077,25 @@ class BookLogApp {
                 throw new Error('library.json が空です');
             }
 
-            const libraryData = JSON.parse(text);
-            console.log('📥 library.json を読み込みました:', libraryData);
+            const libraryFile = parseLibraryFile(JSON.parse(text));
 
             // 不正な設定を localStorage に保存すると、以後の起動がすべて失敗するため、保存より前に確かめる
-            const seriesOverrides = this.readSeriesOverrides(libraryData);
-            this.seriesManager.assertValidSeriesOverrides(seriesOverrides);
+            this.seriesManager.assertValidSeriesOverrides(libraryFile.seriesOverrides);
 
-            // BookManager のデータを更新
-            if (libraryData.books) {
-                this.bookManager.library = {
-                    books: Object.entries(libraryData.books).map(([key, book]) => ({
-                        bookId: book.bookId || book.asin || key,  // 後方互換性対応
-                        title: book.title,
-                        authors: book.authors,
-                        acquiredTime: book.acquiredTime,
-                        readStatus: book.readStatus,
-                        productImage: book.productImage,
-                        source: book.source,
-                        addedDate: book.addedDate,
-                        ...(book.memo && { memo: book.memo }),
-                        ...(book.rating && { rating: book.rating }),
-                        ...(book.updatedBookId && { updatedBookId: book.updatedBookId }),
-                        ...(book.updatedAsin && { updatedBookId: book.updatedAsin })  // 旧形式対応
-                    })),
-                    metadata: {
-                        totalBooks: libraryData.stats?.totalBooks || Object.keys(libraryData.books).length,
-                        manuallyAdded: 0,
-                        importedFromKindle: Object.keys(libraryData.books).length,
-                        lastImportDate: libraryData.exportDate
-                    }
-                };
-                // BookManager の localStorage を更新
-                await this.bookManager.saveLibrary();
-            }
-
-            // userData を更新
-            this.userData = {
-                exportDate: libraryData.exportDate || new Date().toISOString(),
-                bookshelves: libraryData.bookshelves || [],
-                notes: {},
-                settings: { ...this.userData.settings, ...(libraryData.settings || {}) },
-                bookOrder: libraryData.bookOrder || {},
-                seriesOverrides,
-                stats: libraryData.stats || { totalBooks: 0, notesCount: 0 },
-                version: libraryData.version || '2.0'
+            this.bookManager.library = {
+                books: libraryFile.books,
+                metadata: {
+                    totalBooks: libraryFile.stats?.totalBooks || libraryFile.books.length,
+                    manuallyAdded: 0,
+                    importedFromKindle: libraryFile.books.length,
+                    lastImportDate: libraryFile.exportDate
+                }
             };
+            await this.bookManager.saveLibrary();
 
-            // 書籍データから notes を再構築
-            if (libraryData.books) {
-                Object.keys(libraryData.books).forEach(asin => {
-                    const book = libraryData.books[asin];
-                    if (book.memo || book.rating) {
-                        this.userData.notes[asin] = {
-                            memo: book.memo || '',
-                            rating: book.rating || 0
-                        };
-                    }
-                });
-            }
+            this.userData = this.createUserDataFromLibraryFile(
+                libraryFile, { ...this.userData.settings, ...libraryFile.settings }
+            );
 
             // userData の localStorage を更新
             this.saveUserData();
@@ -3417,7 +3308,7 @@ class BookLogApp {
 
     showError(message) {
         const bookshelf = document.getElementById('bookshelf');
-        bookshelf.innerHTML = `<div class="error-message">❌ ${message}</div>`;
+        bookshelf.innerHTML = `<div class="error-message">❌ ${this.escapeHtml(message)}</div>`;
     }
     
     generateStarRating(rating) {

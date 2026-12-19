@@ -70,6 +70,15 @@ js/
 
 依存の向きは `ui → adapters → usecases → domain` の一方向（R-構成-1、R-構成-2）。
 
+層の分け方は、開発ガイドライン（`.claude/rules/dev-guidelines/02-architecture.md`）の層構成に従う。フォルダ名との対応は次のとおり。
+
+| フォルダ | ガイドラインの層 |
+| --- | --- |
+| `domain/` | Entities（ドメイン層） |
+| `usecases/` | Use Cases（アプリケーション層） |
+| `adapters/` | Interface Adapters（インターフェース適合層） |
+| `ui/` と `main.js` | Frameworks & Drivers（最外層）。`main.js` がエントリーポイント |
+
 | 層 | 置くもの | 触れてはいけないもの |
 | --- | --- | --- |
 | `domain/` | 本、メモ、本棚、並び順、シリーズ、蔵書ファイルの形の定義と検証、例外クラス | DOM、`localStorage`、`fetch`、`alert`、`Date.now()`（時刻は引数で受け取る） |
@@ -82,11 +91,12 @@ js/
 | 部品 | 層 | 役割 | 満たす要件 |
 | --- | --- | --- | --- |
 | `domain/book.js` | ドメイン | 本の型（`BookRecord`）、商品コードの形式の判定、リンクと表紙に使う ID の決め方 | R-データ-1 |
-| `domain/user-data.js` | ドメイン | メモ、本棚、並び順、設定の型と既定値。本の ID を変える・消すときに、付随データをどう直すか | R-データ-5 |
+| `domain/user-data.js` | ドメイン | メモ、本棚、並び順の型。本の ID を変える・消すときに、付随データをどう直すか | R-データ-5 |
+| `domain/settings.js` | ドメイン | 表示の設定のスキーマ（項目、型、取りうる値、既定値）と、読み込み直後の検証（2.6） | R-構成-2 |
 | `domain/series.js` | ドメイン | 今の `series-manager.js`（判定と検証） | R-保持-1 |
 | `domain/library-file.js` | ドメイン | エクスポート形式（`library.json`）と内部の形の相互変換、古い形式の読み替え、検証 | R-データ-1、R-データ-2、R-保持-3 |
 | `domain/book-list.js` | ドメイン | 検索、絞り込み、並び替え、シリーズでのまとめ、ページの切り出しを行う純粋な関数 | R-テスト-1 |
-| `domain/errors.js` | ドメイン | `InvalidLibraryFileError` `BookNotFoundError` `DuplicateBookError` など | R-失敗-3 |
+| `domain/errors.js` | ドメイン | `InvalidBookRecordError` `InvalidLibraryFileError` `BookNotFoundError` `DuplicateBookError` など | R-失敗-3 |
 | `usecases/library-session.js` | ユースケース | 蔵書とユーザーデータを 1 つの状態として持つ。操作（本の追加・編集・削除、メモ、星評価、本棚、並び順、シリーズ設定）を受け、保存し、購読者に知らせる | R-データ-3、R-データ-5、R-構成-5 |
 | `usecases/import-books.js` | ユースケース | 取り込む本と今の蔵書を比べ、新規と更新を決める | R-保持-1 |
 | `usecases/transfer-library.js` | ユースケース | エクスポート、サーバーデータの適用、蔵書のクリア | R-データ-5 |
@@ -134,7 +144,8 @@ js/
 
 - メモと星評価は `notes` だけに持つ。本の中の `memo` と `rating` は、`library.json` の形式としてだけ現れ、
   `domain/library-file.js` が読み込むときに `notes` へ移し、書き出すときに本の中へ戻す
-- 項目の一覧は `domain/book.js` と `domain/library-file.js` にだけ書く。項目を足すときに直す場所は、この 2 つとテストになる
+- 本の項目の一覧は `domain/book.js` の `BOOK_FIELDS` にだけ書く。読み込みも書き出しも、この一覧を使って項目を写す。
+  項目を足すときに直す場所は、`BOOK_FIELDS` と型の定義とテストになる
 - 全項目を入れたスナップショットを書き出して読み込むと元に戻ることを、ユニットテストで確かめる（R-データ-2）。
   項目を足して変換を忘れると、このテストが落ちる
 
@@ -204,6 +215,19 @@ setHtml(container, list);
 | 保存に失敗した（容量の上限など） | 例外が上まで届かないことがある | 例外を画面の層で受け、保存できなかったことを出す |
 
 「今」の列は、コードを移す前に E2E テストで確かめ直す。振る舞いを変える点は、PR の本文に書く（R-保持-5）。
+
+### 2.6 設定の既定値
+
+今は、表示の設定の既定値が 3 か所に分かれている。`getDefaultSettings()`、`data/config.json`、
+使う場所ごとの `|| 'medium'` や `|| 50` である。ガイドライン（`05-configuration.md`）は、既定値をコードの中に散らさず、
+設定スキーマで定義し、読み込み直後に検証することを求めている。
+
+- 設定の項目、型、取りうる値、既定値を、`domain/settings.js` のスキーマ 1 か所に定義する
+- 設定を読み込んだ直後に、スキーマで検証して既定値を補う。不正な値は、どの項目がなぜ不正かを含む例外にする
+- 使う側は、補い終えた設定を受け取る。使う場所で `|| 既定値` と書かない
+- `data/config.json` は、利用者が既定値を上書きするためのファイルとして残す
+
+これはタスク 4 で行う。
 
 ## 3. 決めたこと
 

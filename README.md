@@ -145,6 +145,9 @@ virtual-bookshelf/
 │   ├── main.js            # 起動（ES モジュールの入口。index.html はこれだけを読み込む）
 │   ├── package.json       # js/ 以下を ES モジュールとして扱う指定（Node.js でのテスト用）
 │   ├── domain/            # ドメイン層（DOM・保存先・通信に触れない）
+│   │   ├── book.js        # 本 1 冊のデータの形
+│   │   ├── library-file.js # 蔵書ファイル（library.json）の読み込みと書き出し
+│   │   ├── errors.js      # ドメインの例外
 │   │   └── series.js      # 漫画シリーズ検出・グループ化
 │   ├── adapters/          # アダプター層（保存先や外部とのやり取り）
 │   │   └── storage-keys.js # ブラウザ（localStorage）に保存するときのキー名と、旧いキー名からの引き継ぎ
