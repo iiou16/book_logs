@@ -14,13 +14,12 @@ const SETTINGS_EXCLUDED_FROM_FILE = Object.freeze(['affiliateId']);
 /**
  * @typedef {Object} BookNote
  * @property {string} memo - 個人メモ。なければ空文字
- * @property {number} rating - 星評価（1〜5）。未評価なら 0
  */
 
 /**
  * @typedef {Object} ParsedLibraryFile
  * @property {import('./book.js').BookRecord[]} books - 蔵書。ファイルに書かれた順
- * @property {Object<string, BookNote>} notes - bookId をキーにしたメモと星評価。どちらもない本はキーを持たない
+ * @property {Object<string, BookNote>} notes - bookId をキーにしたメモ。メモのない本はキーを持たない
  * @property {Object[]} bookshelves - 本棚。ファイルになければ空
  * @property {Object<string, string[]>} bookOrder - 本棚ごとの並び順。ファイルになければ空
  * @property {*} seriesOverrides - 手動のシリーズ設定。ファイルになければ空。正しい形かは確かめていない
@@ -33,7 +32,7 @@ const SETTINGS_EXCLUDED_FROM_FILE = Object.freeze(['affiliateId']);
 /**
  * @typedef {Object} LibraryFileContent
  * @property {import('./book.js').BookRecord[]} books
- * @property {Object<string, BookNote>} notes - bookId をキーにしたメモと星評価。蔵書にない本のメモと星評価は書き出さないが、
+ * @property {Object<string, BookNote>} notes - bookId をキーにしたメモ。蔵書にない本のメモは書き出さないが、
  *     stats.notesCount には notes のキーの数をそのまま書く
  * @property {Object[]} bookshelves
  * @property {Object<string, string[]>} bookOrder
@@ -51,7 +50,7 @@ function isPlainObject(value) {
 }
 
 /**
- * 蔵書ファイルの本 1 冊を、本のデータとメモ・星評価に分ける。
+ * 蔵書ファイルの本 1 冊を、本のデータとメモに分ける。
  * @param {string} bookKey - ファイルの books でのキー
  * @param {*} fileBook - ファイルの本のデータ
  * @returns {{book: import('./book.js').BookRecord, noteOrNull: BookNote|null}}
@@ -68,8 +67,7 @@ function parseFileBook(bookKey, fileBook) {
         throw new InvalidLibraryFileError(`books["${bookKey}"] が不正です: ${error.message}`, { cause: error });
     }
 
-    const hasNote = Boolean(fileBook.memo) || Boolean(fileBook.rating);
-    const noteOrNull = hasNote ? { memo: fileBook.memo || '', rating: fileBook.rating || 0 } : null;
+    const noteOrNull = fileBook.memo ? { memo: fileBook.memo } : null;
     return { book, noteOrNull };
 }
 
@@ -96,7 +94,7 @@ function readOptionalField(fileData, name, isValid, expectedShape) {
 /**
  * 蔵書ファイルの中身を、アプリの中で使う形に変える。
  *
- * 本の中に書かれた memo と rating は、本のデータから外して notes にまとめる。
+ * 本の中に書かれた memo は、本のデータから外して notes にまとめる。
  * books 以外の項目は省略でき、省略された項目は ParsedLibraryFile の説明のとおりに返す。
  *
  * @param {*} fileData - JSON として読んだ蔵書ファイルの中身
@@ -137,7 +135,7 @@ function parseLibraryFile(fileData) {
 /**
  * 本 1 冊を、蔵書ファイルの books に書く形に変える。
  * @param {import('./book.js').BookRecord} book
- * @param {BookNote|undefined} note - その本のメモと星評価。なければ undefined
+ * @param {BookNote|undefined} note - その本のメモ。なければ undefined
  * @returns {Object}
  */
 function serializeFileBook(book, note) {
@@ -148,7 +146,6 @@ function serializeFileBook(book, note) {
     // 表紙のない本を null で持つ経路があるため、ファイルでは空文字にそろえる
     fileBook.productImage = book.productImage || '';
     fileBook.memo = note?.memo || '';
-    fileBook.rating = note?.rating || 0;
     if (book.updatedBookId) {
         fileBook.updatedBookId = book.updatedBookId;
     }

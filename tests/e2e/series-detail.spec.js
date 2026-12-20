@@ -159,17 +159,18 @@ for (const buttonId of ['add-series-to-bookshelf', 'remove-series-from-bookshelf
     });
 }
 
-test('シリーズ詳細から開いた巻に星評価を付けると、一覧のシリーズを開き直したときに、その巻のカードに出る', async ({ page }) => {
+test('シリーズ詳細から開いた巻にメモを書くと、一覧のシリーズを開き直したときに、その巻のカードに出る', async ({ page }) => {
     const overlay = await openSeriesDetail(page);
     await overlay.locator(`.book-item[data-book-id="${SERIES_BOOK_IDS[1]}"] .detail-link`).click();
     await page.locator('#book-modal .edit-mode-btn').click();
 
-    await page.locator('#book-modal .star-rating .star[data-rating="3"]').click();
+    await page.locator('#book-modal .note-textarea').fill('読み終えた');
+    await page.locator('#book-modal .note-textarea').blur();
     await page.locator('#modal-close').click();
     await page.locator('#bookshelf .series-item', { hasText: SERIES_NAME }).locator('.series-cover-link').click();
 
     const volumeCard = page.locator(`.series-modal-overlay.active .book-item[data-book-id="${SERIES_BOOK_IDS[1]}"]`);
-    await expect(volumeCard.locator('.book-rating .stars')).toHaveText('⭐⭐⭐');
+    await expect(volumeCard.locator('.book-memo')).toContainText('読み終えた');
 });
 
 test('表示している本棚からシリーズの全巻を外すと、確認を取ってから外し、裏の一覧からも消す', async ({ page }) => {

@@ -17,9 +17,7 @@ import { ALL_BOOKS_PER_PAGE } from './settings.js';
  * 一覧を絞り込む条件。
  * @typedef {Object} BookFilter
  * @property {string[]|null} bookshelfBookIds - 表示する本棚に入っている本の ID。本棚で絞り込まないなら null
- * @property {number[]} ratings - 表示する星評価（0〜5。0 は未評価）。ここにない星評価の本は出さない
  * @property {string} searchQuery - タイトルか著者に含まれる文字。大文字と小文字は区別しない。空文字なら絞り込まない
- * @property {Object<string, {rating?: number}>} notes - 本の ID ごとのメモと星評価。ない本は未評価として扱う
  */
 
 /**
@@ -28,14 +26,11 @@ import { ALL_BOOKS_PER_PAGE } from './settings.js';
  * @param {BookFilter} filter
  * @returns {BookRecord[]} 元の順のまま
  */
-function filterBooks(books, { bookshelfBookIds, ratings, searchQuery, notes }) {
+function filterBooks(books, { bookshelfBookIds, searchQuery }) {
     const shelfBookIds = bookshelfBookIds === null ? null : new Set(bookshelfBookIds);
     const lowerQuery = searchQuery.toLowerCase();
     return books.filter(book => {
         if (shelfBookIds !== null && !shelfBookIds.has(book.bookId)) {
-            return false;
-        }
-        if (!ratings.includes(notes[book.bookId]?.rating || 0)) {
             return false;
         }
         return `${book.title} ${book.authors}`.toLowerCase().includes(lowerQuery);

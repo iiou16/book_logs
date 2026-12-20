@@ -1,4 +1,4 @@
-// ユーザーデータ（本棚・メモ・星評価・並び順・シリーズ設定・表示の設定）の形と、それを変える操作。
+// ユーザーデータ（本棚・メモ・並び順・シリーズ設定・表示の設定）の形と、それを変える操作。
 // どの操作も元のユーザーデータを書き換えず、新しいユーザーデータを返す
 import { BookshelfNotFoundError, InvalidUserDataError } from './errors.js';
 
@@ -21,7 +21,7 @@ const USER_DATA_VERSION = '2.0';
 /**
  * @typedef {Object} UserData
  * @property {Bookshelf[]} bookshelves - 本棚。画面に出す順
- * @property {Object<string, import('./library-file.js').BookNote>} notes - bookId をキーにしたメモと星評価
+ * @property {Object<string, import('./library-file.js').BookNote>} notes - bookId をキーにしたメモ
  * @property {Object<string, string[]>} bookOrder - 本棚の ID（全ての本は 'all'）をキーにした、手で並べた本の順
  * @property {Object<string, Object>} seriesOverrides - bookId をキーにした手動のシリーズ設定
  * @property {import('./settings.js').Settings} settings
@@ -135,18 +135,6 @@ function readStoredUserData(stored) {
 }
 
 /**
- * 本 1 冊のメモと星評価の一部を書き換える。
- * @param {UserData} userData
- * @param {string} bookId
- * @param {Partial<import('./library-file.js').BookNote>} change - 書き換える項目
- * @returns {UserData}
- */
-function changeNote(userData, bookId, change) {
-    const current = Object.hasOwn(userData.notes, bookId) ? userData.notes[bookId] : { memo: '', rating: 0 };
-    return { ...userData, notes: { ...userData.notes, [bookId]: { ...current, ...change } } };
-}
-
-/**
  * 本のメモを書き換える。
  * @param {UserData} userData
  * @param {string} bookId
@@ -154,18 +142,7 @@ function changeNote(userData, bookId, change) {
  * @returns {UserData}
  */
 function setMemo(userData, bookId, memo) {
-    return changeNote(userData, bookId, { memo });
-}
-
-/**
- * 本の星評価を書き換える。
- * @param {UserData} userData
- * @param {string} bookId
- * @param {number} rating - 星評価（1〜5）。未評価に戻すなら 0
- * @returns {UserData}
- */
-function setRating(userData, bookId, rating) {
-    return changeNote(userData, bookId, { rating });
+    return { ...userData, notes: { ...userData.notes, [bookId]: { memo } } };
 }
 
 /**
@@ -323,7 +300,7 @@ function convertBookIdLists(userData, convert) {
 
 /**
  * 蔵書から消した本を、ユーザーデータからも消す。
- * メモと星評価、シリーズ設定、本棚の中身、並び順、隠す本から、その本を取り除く。
+ * メモ、シリーズ設定、本棚の中身、並び順、隠す本から、その本を取り除く。
  * @param {UserData} userData
  * @param {string} bookId - 消した本
  * @returns {UserData}
@@ -355,7 +332,7 @@ function renameKey(object, oldKey, newKey) {
 
 /**
  * 本の ID を変えたときに、ユーザーデータを新しい ID に付け替える。
- * メモと星評価、シリーズ設定、本棚の中身、並び順、隠す本が、新しい ID を指すようにする。
+ * メモ、シリーズ設定、本棚の中身、並び順、隠す本が、新しい ID を指すようにする。
  * @param {UserData} userData
  * @param {string} oldBookId
  * @param {string} newBookId
@@ -395,7 +372,6 @@ export {
     createUserDataFromLibraryFile,
     readStoredUserData,
     setMemo,
-    setRating,
     getBookshelf,
     addBookshelf,
     updateBookshelf,

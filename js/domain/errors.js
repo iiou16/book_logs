@@ -71,7 +71,7 @@ class BookshelfNotFoundError extends Error {
 }
 
 /**
- * ユーザーデータ（本棚・メモ・星評価・並び順）が、決められた形でないことを表す。
+ * ユーザーデータ（本棚・メモ・並び順）が、決められた形でないことを表す。
  */
 class InvalidUserDataError extends Error {
     /**

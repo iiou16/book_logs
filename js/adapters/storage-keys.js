@@ -3,7 +3,7 @@
 /**
  * localStorage に保存するデータのキー名。
  * - library: 蔵書
- * - userData: 本棚・メモ・星評価・並び順・手動のシリーズ設定・表示設定
+ * - userData: 本棚・メモ・並び順・手動のシリーズ設定・表示設定
  */
 const STORAGE_KEYS = Object.freeze({
     library: 'bookLog_library',

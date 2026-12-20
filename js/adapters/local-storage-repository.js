@@ -8,7 +8,7 @@ import { STORAGE_KEYS } from './storage-keys.js';
 /**
  * @typedef {Object} StoredData
  * @property {import('../domain/library.js').Library|null} library - 保存されている蔵書。まだ保存していなければ null
- * @property {Object|null} userData - 保存されているユーザーデータ（本棚・メモ・星評価・並び順・シリーズ設定・表示設定）。
+ * @property {Object|null} userData - 保存されているユーザーデータ（本棚・メモ・並び順・シリーズ設定・表示設定）。
  *     まだ保存していなければ null。項目の形は確かめていない
  */
 

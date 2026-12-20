@@ -23,7 +23,7 @@ const STORED_LIBRARY = {
 const STORED_USER_DATA = {
     exportDate: '2026-11-01T00:00:00.000Z',
     bookshelves: [],
-    notes: { S000000001: { memo: '保存済みのメモ', rating: 3 } },
+    notes: { S000000001: { memo: '保存済みのメモ' } },
     settings: {},
     bookOrder: {},
     seriesOverrides: {},
@@ -103,7 +103,7 @@ test('ブラウザに何も保存されていなければ、蔵書もメモも l
     await page.reload();
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
 
-    expect((await readLoadedData(page)).notes).toEqual({ B000000006: { memo: 'ファイルのメモ', rating: 0 } });
+    expect((await readLoadedData(page)).notes).toEqual({ B000000006: { memo: 'ファイルのメモ' } });
 });
 
 test('ブラウザに蔵書だけが保存されていれば、蔵書は保存データから、メモは library.json から読む', async ({ page }) => {
@@ -115,7 +115,7 @@ test('ブラウザに蔵書だけが保存されていれば、蔵書は保存�
 
     expect(await readLoadedData(page)).toEqual({
         titles: ['みかんの本', 'りんごの本'],
-        notes: { B000000006: { memo: 'ファイルのメモ', rating: 0 } }
+        notes: { B000000006: { memo: 'ファイルのメモ' } }
     });
 });
 
@@ -156,7 +156,7 @@ test('メモや本棚が蔵書にない本を指していても、起動して�
         [LIBRARY_KEY]: JSON.stringify(STORED_LIBRARY),
         [USER_DATA_KEY]: JSON.stringify({
             ...STORED_USER_DATA,
-            notes: { GONE000001: { memo: 'もうない本のメモ', rating: 5 } },
+            notes: { GONE000001: { memo: 'もうない本のメモ' } },
             bookshelves: [{ id: 'bookshelf_1', name: '棚', emoji: '📚', description: '', isPublic: false, books: ['GONE000001', 'S000000001'], createdAt: '2026-01-01T00:00:00.000Z' }],
             bookOrder: { all: ['GONE000001', 'S000000002', 'S000000001'] },
             seriesOverrides: { GONE000001: { excluded: true } }
@@ -167,7 +167,7 @@ test('メモや本棚が蔵書にない本を指していても、起動して�
     await waitForBookshelf(page, STORED_LIBRARY.books.length);
 
     await expect(page.locator('.book-item')).toHaveCount(STORED_LIBRARY.books.length);
-    expect((await readLoadedData(page)).notes).toEqual({ GONE000001: { memo: 'もうない本のメモ', rating: 5 } });
+    expect((await readLoadedData(page)).notes).toEqual({ GONE000001: { memo: 'もうない本のメモ' } });
 });
 
 test('ブラウザに保存した蔵書が壊れていれば、library.json に置き換えずに、理由を画面に出して保存データを保つ', async ({ page }) => {

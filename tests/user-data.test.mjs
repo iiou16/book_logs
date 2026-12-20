@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
     addBooksToBookshelf, addBookshelf, clearBookData, createDefaultUserData, createUserDataFromLibraryFile,
     getBookshelf, moveBookInOrder, moveBookshelf, readStoredUserData, removeBookReferences, removeBooksFromBookshelf,
-    removeBookshelf, renameBookReferences, setBookOrder, setMemo, setRating, updateBookshelf
+    removeBookshelf, renameBookReferences, setBookOrder, setMemo, updateBookshelf
 } from '../js/domain/user-data.js';
 import { BookshelfNotFoundError, InvalidUserDataError } from '../js/domain/errors.js';
 import { parseLibraryFile } from '../js/domain/library-file.js';
@@ -31,7 +31,7 @@ function createUserData() {
             { id: 'shelf2', name: '棚 2', books: ['B', 'C'] },
             { id: 'shelf3', name: '棚 3', books: [] }
         ],
-        notes: { A: { memo: 'A のメモ', rating: 3 }, B: { memo: '', rating: 5 } },
+        notes: { A: { memo: 'A のメモ' }, B: { memo: 'B のメモ' } },
         settings: { coverSize: 'large' },
         bookOrder: { all: ['C', 'A', 'B'], shelf1: ['B', 'A'] },
         seriesOverrides: { A: { seriesName: '物語', volumeNumber: 1 }, B: { excluded: true } },
@@ -58,7 +58,7 @@ describe('ユーザーデータを作る', () => {
     test('createUserDataFromLibraryFile は、蔵書ファイルの本棚・メモ・並び順・シリーズ設定・設定を写す', () => {
         const libraryFile = parseLibraryFile({
             exportDate: '2026-11-01T00:00:00.000Z',
-            books: { A: { title: '本', memo: 'メモ', rating: 2 } },
+            books: { A: { title: '本', memo: 'メモ' } },
             bookshelves: [{ id: 'shelf1', books: ['A'] }],
             bookOrder: { all: ['A'] },
             seriesOverrides: { A: { excluded: true } },
@@ -70,7 +70,7 @@ describe('ユーザーデータを作る', () => {
         assert.deepEqual(createUserDataFromLibraryFile(libraryFile, CREATED_AT), {
             exportDate: '2026-11-01T00:00:00.000Z',
             bookshelves: [{ id: 'shelf1', books: ['A'] }],
-            notes: { A: { memo: 'メモ', rating: 2 } },
+            notes: { A: { memo: 'メモ' } },
             settings: { coverSize: 'small' },
             bookOrder: { all: ['A'] },
             seriesOverrides: { A: { excluded: true } },
@@ -144,20 +144,15 @@ describe('readStoredUserData', () => {
     });
 });
 
-describe('メモと星評価', () => {
-    test('setMemo は、星評価を残してメモだけを書き換える', () => {
-        assert.deepEqual(setMemo(createUserData(), 'A', '新しいメモ').notes.A, { memo: '新しいメモ', rating: 3 });
+describe('メモ', () => {
+    test('setMemo は、その本のメモだけを書き換える', () => {
+        const userData = setMemo(createUserData(), 'A', '新しいメモ');
+
+        assert.deepEqual(userData.notes, { ...createUserData().notes, A: { memo: '新しいメモ' } });
     });
 
-    test('setRating は、メモを残して星評価だけを書き換える', () => {
-        assert.deepEqual(setRating(createUserData(), 'A', 5).notes.A, { memo: 'A のメモ', rating: 5 });
-    });
-
-    test('メモも星評価もない本に書くと、もう片方は空のメモ・未評価になる', () => {
-        const userData = createUserData();
-
-        assert.deepEqual(setMemo(userData, 'C', 'メモ').notes.C, { memo: 'メモ', rating: 0 });
-        assert.deepEqual(setRating(userData, 'C', 4).notes.C, { memo: '', rating: 4 });
+    test('メモのない本に書くと、その本のメモが増える', () => {
+        assert.deepEqual(setMemo(createUserData(), 'C', 'メモ').notes.C, { memo: 'メモ' });
     });
 });
 
@@ -257,7 +252,7 @@ describe('本を消す・ID を変える・すべて消す', () => {
                 { id: 'shelf2', name: '棚 2', books: ['B', 'C'] },
                 { id: 'shelf3', name: '棚 3', books: [] }
             ],
-            notes: { B: { memo: '', rating: 5 } },
+            notes: { B: { memo: 'B のメモ' } },
             bookOrder: { all: ['C', 'B'], shelf1: ['B'] },
             seriesOverrides: { B: { excluded: true } },
             hiddenBooks: []
@@ -274,7 +269,7 @@ describe('本を消す・ID を変える・すべて消す', () => {
                 { id: 'shelf2', name: '棚 2', books: ['B', 'C'] },
                 { id: 'shelf3', name: '棚 3', books: [] }
             ],
-            notes: { A2: { memo: 'A のメモ', rating: 3 }, B: { memo: '', rating: 5 } },
+            notes: { A2: { memo: 'A のメモ' }, B: { memo: 'B のメモ' } },
             bookOrder: { all: ['C', 'A2', 'B'], shelf1: ['B', 'A2'] },
             seriesOverrides: { A2: { seriesName: '物語', volumeNumber: 1 }, B: { excluded: true } },
             hiddenBooks: ['A2']

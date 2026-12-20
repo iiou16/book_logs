@@ -45,21 +45,6 @@ test('検索欄に入れた文字をタイトルか著者に含む本だけを�
     await expect(page.locator('#bookshelf .book-item')).toHaveCount(FIXTURE_BOOK_COUNT);
 });
 
-test('星評価のチェックを外すと、その星評価の本を表示しない', async ({ page }) => {
-    await serveModifiedLibrary(page, library => {
-        library.books.B000000006.rating = 4;
-    });
-    await openUngroupedList(page);
-
-    await page.locator('#star-4').uncheck();
-
-    expect(await readListedBookIds(page)).not.toContain('B000000006');
-    await expect(page.locator('#bookshelf .book-item')).toHaveCount(FIXTURE_BOOK_COUNT - 1);
-    await page.locator('#star-4').check();
-    await page.locator('#star-0').uncheck();
-    expect(await readListedBookIds(page)).toEqual(['B000000006']);
-});
-
 test('並び順を選ぶとその順に並べ、昇順と降順のボタンで逆にする', async ({ page }) => {
     await openUngroupedList(page);
 
@@ -135,10 +120,9 @@ test('昇順と降順のボタンは、並び順に合わせた文字を出し�
     await expect(button).toHaveText('↑ 昇順（A→Z）');
 });
 
-test('カードのメモは、長すぎる分を「...」にして出し、リンクと星評価も出す', async ({ page }) => {
+test('カードのメモは、長すぎる分を「...」にして出し、リンクも出す', async ({ page }) => {
     const library = JSON.parse(fs.readFileSync(FIXTURE_LIBRARY_PATH, 'utf8'));
     library.books.B000000006.memo = `[公式](https://example.com/) ${'あ'.repeat(400)}`;
-    library.books.B000000006.rating = 2;
     await serveLibraryJson(page, library);
     await openUngroupedList(page);
     const card = page.locator('.book-item[data-book-id="B000000006"]');
@@ -148,7 +132,6 @@ test('カードのメモは、長すぎる分を「...」にして出し、リ�
     expect(memoText.endsWith('...')).toBe(true);
     expect(memoText.length).toBeLessThan(320);
     await expect(card.locator('.book-memo a')).toHaveAttribute('href', 'https://example.com/');
-    await expect(card.locator('.book-rating .stars')).toHaveText('⭐⭐');
 });
 
 test('シリーズのカードは、絞り込みに残った巻の数を出し、押すとシリーズ詳細を開く', async ({ page }) => {
