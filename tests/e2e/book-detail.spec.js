@@ -366,6 +366,19 @@ test('本を消せなかったら、保存できなかったことを知らせ�
     expect(await readBook(page, BOOK_ID)).toBeDefined();
 });
 
+test('メモを保存できなかったら、保存できなかったことを知らせて、メモを残さない', async ({ page }) => {
+    await openLibrary(page);
+    const detail = await openBookDetailForEdit(page, BOOK_ID);
+    await failStorageWrites(page);
+
+    await detail.locator('.note-textarea').fill('読み終えた');
+    await detail.locator('.note-textarea').blur();
+
+    await expect.poll(() => dialogMessages.length).toBe(1);
+    expect(dialogMessages[0]).toContain('保存できませんでした');
+    expect((await readAppData(page)).notes).toEqual({});
+});
+
 test('シリーズ詳細の中のカードから詳細を開くと、シリーズ詳細を閉じて、その巻の詳細を出す', async ({ page }) => {
     await openLibrary(page);
     await page.locator('.series-item', { hasText: '星座の本' }).locator('.series-cover-link').click();

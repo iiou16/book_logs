@@ -79,7 +79,10 @@ class BookDetailView {
 
     bindMemo(book, isEditMode) {
         const textarea = this.modalBody.querySelector('.note-textarea');
-        textarea.addEventListener('blur', () => this.session.setMemo(book.bookId, textarea.value));
+        textarea.addEventListener('blur', async () => {
+            // 保存の失敗は、誰も待っていない Promise では知らせの仕組みに届かないため、ここで待つ
+            await this.session.setMemo(book.bookId, textarea.value);
+        });
         if (isEditMode) {
             textarea.addEventListener('input', () => this.updateMemoPreview(textarea.value.trim()));
         }
