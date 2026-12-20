@@ -1,5 +1,5 @@
 /**
- * 本の詳細画面。本の情報とハイライトを出し、編集モードでは、本の情報・メモ・星評価の書き換えと、本の削除を受ける。
+ * 本の詳細画面。本の情報とハイライトを出し、編集モードでは、本の情報・メモの書き換えと、本の削除を受ける。
  */
 import { renderBookDetail } from './book-detail-html.js';
 import { buildBookUpdates, findBookEditProblemOrNull, readBookEditForm } from './book-edit-form.js';
@@ -8,50 +8,23 @@ import { showHighlights } from './highlights-view.js';
 import { setHtml } from './html.js';
 import { renderMemo } from './memo-html.js';
 
-const ACTIVE_STAR_COLOR = '#ffa500';
-const INACTIVE_STAR_COLOR = '#ddd';
-/** メモも星評価も付けていない本の、メモと星評価 */
-const EMPTY_NOTE = Object.freeze({ memo: '', rating: 0 });
+/** メモを付けていない本のメモ */
+const EMPTY_NOTE = Object.freeze({ memo: '' });
 
 /**
  * 詳細画面が、ほかの部品から受け取るもの。
  * @typedef {Object} BookDetailViewDependencies
- * @property {import('../usecases/library-session.js').LibrarySession} session - 本、メモ、星評価、本棚を読み、書き換える
+ * @property {import('../usecases/library-session.js').LibrarySession} session - 本、メモ、本棚を読み、書き換える
  * @property {function(Object): {coverImageUrl: string|null, storeLink: {url: string, label: string, icon: string}, readerUrl: string|null}} describeBookLinks -
  *     本の表紙画像と、ストアと Kindle for Web へのリンクを返す
  * @property {function(string): boolean} isValidBookId - 商品コードの形（10 桁の英数字）を確かめる
  * @property {function(string): Promise<import('../domain/highlights.js').Highlight[]>} loadHighlights - 本の ID から、ハイライトを読み込む
  * @property {function(): void} onBookEdited - 本の情報を書き換えた後に呼ぶ処理
  * @property {function(): void} onBookDeleted - 本を消した後に呼ぶ処理
- * @property {function(): void} onRatingChanged - 星評価を変えた後に呼ぶ処理
  * @property {function(string): void} onAddToBookshelf - 「本棚に追加」を押したときに、本の ID を渡して呼ぶ処理
  * @property {function(string, string): void} onRemoveFromBookshelf - 本棚から外すボタンを押したときに、
  *     本の ID と本棚の ID を渡して呼ぶ処理
  */
-
-/**
- * 星の色を、指定した数までを付いている色に、残りを付いていない色にする。
- * @param {HTMLElement} starRating - 星を並べた要素
- * @param {number} rating - 色を付ける星の数（0〜5）
- */
-function paintStars(starRating, rating) {
-    starRating.querySelectorAll('.star').forEach(star => {
-        star.style.color = Number(star.dataset.rating) <= rating ? ACTIVE_STAR_COLOR : INACTIVE_STAR_COLOR;
-    });
-}
-
-/**
- * 星評価の欄を、指定した星評価が付いた見た目にする。
- * @param {HTMLElement} starRating - 星を並べた要素
- * @param {number} rating - 星評価（0〜5）。0 は未評価
- */
-function showCurrentRating(starRating, rating) {
-    starRating.dataset.currentRating = String(rating);
-    starRating.querySelectorAll('.star').forEach(star => {
-        star.classList.toggle('active', Number(star.dataset.rating) <= rating);
-    });
-    paintStars(starRating, rating);
-}
 
 class BookDetailView {
     /**
@@ -78,7 +51,6 @@ class BookDetailView {
         this.bindModeButtons(book);
         this.bindEditActions(book);
         this.bindMemo(book, isEditMode);
-        this.bindRating(book, note.rating);
         // ハイライトは詳細を開いた後で読み込む。読み込みを待たずに、本の情報を先に見せる
         showHighlights(this.modalBody.querySelector('.book-highlights-section'), () => this.loadHighlights(book.bookId));
         this.modal.classList.add('show');
@@ -123,34 +95,6 @@ class BookDetailView {
         preview.style.display = 'block';
     }
 
-    bindRating(book, rating) {
-        const starRating = this.modalBody.querySelector('.star-rating');
-        showCurrentRating(starRating, rating);
-        starRating.addEventListener('mouseover', event => {
-            if (event.target.classList.contains('star')) {
-                paintStars(starRating, Number(event.target.dataset.rating));
-            }
-        });
-        starRating.addEventListener('mouseleave', () => paintStars(starRating, Number(starRating.dataset.currentRating)));
-        starRating.addEventListener('click', event => {
-            if (event.target.classList.contains('star')) {
-                this.setRating(book.bookId, Number(event.target.dataset.rating));
-            }
-        });
-        this.modalBody.querySelector('.rating-reset').addEventListener('click', () => this.setRating(book.bookId, 0));
-    }
-
-    /**
-     * 星評価を保存して、詳細画面の星に反映する。
-     * @param {string} bookId
-     * @param {number} rating - 星評価（0〜5）。0 は未評価
-     */
-    async setRating(bookId, rating) {
-        await this.session.setRating(bookId, rating);
-        showCurrentRating(this.modalBody.querySelector('.star-rating'), rating);
-        this.onRatingChanged();
-    }
-
     /**
      * 編集欄の値で、本の情報を書き換える。保存できない値のときは、理由を知らせて、編集を続けさせる。
      * @param {import('../domain/book.js').BookRecord} currentBook - 書き換える前の本
@@ -181,7 +125,7 @@ class BookDetailView {
     }
 
     /**
-     * 確認を取ってから、本を蔵書から消す。メモ・星評価・本棚・並び順・シリーズ設定からも消える。
+     * 確認を取ってから、本を蔵書から消す。メモ・本棚・並び順・シリーズ設定からも消える。
      * @param {import('../domain/book.js').BookRecord} book
      */
     async deleteBook(book) {

@@ -17,7 +17,7 @@ function createSeries(seriesId, books) {
 }
 
 const ids = books => books.map(book => book.bookId);
-const NO_FILTER = { bookshelfBookIds: null, ratings: [0, 1, 2, 3, 4, 5], searchQuery: '', notes: {} };
+const NO_FILTER = { bookshelfBookIds: null, searchQuery: '' };
 const BOOKS = Object.freeze([
     createBook('A', { title: 'Zebra の本', authors: '山田', acquiredTime: 3000 }),
     createBook('B', { title: 'apple の本', authors: '佐藤', acquiredTime: 1000 }),
@@ -37,17 +37,6 @@ describe('filterBooks', () => {
         assert.deepEqual(ids(filterBooks(BOOKS, { ...NO_FILTER, searchQuery: '田' })), ['A', 'C']);
     });
 
-    test('選んだ星評価の本だけを返す。メモのない本と星のない本は、未評価（0）として扱う', () => {
-        const notes = { A: { rating: 5 }, B: { memo: '星なし' } };
-
-        assert.deepEqual(ids(filterBooks(BOOKS, { ...NO_FILTER, ratings: [5], notes })), ['A']);
-        assert.deepEqual(ids(filterBooks(BOOKS, { ...NO_FILTER, ratings: [0], notes })), ['B', 'C']);
-    });
-
-    test('星評価を 1 つも選ばなければ、何も返さない', () => {
-        assert.deepEqual(filterBooks(BOOKS, { ...NO_FILTER, ratings: [] }), []);
-    });
-
     test('本棚の本だけを返す。順は蔵書の順のまま', () => {
         assert.deepEqual(ids(filterBooks(BOOKS, { ...NO_FILTER, bookshelfBookIds: ['C', 'A', 'なくなった本'] })), ['A', 'C']);
     });
@@ -57,7 +46,7 @@ describe('filterBooks', () => {
     });
 
     test('条件を重ねると、すべてに合う本だけを返す', () => {
-        const filter = { bookshelfBookIds: ['A', 'B'], ratings: [0], searchQuery: 'の本', notes: { A: { rating: 3 } } };
+        const filter = { bookshelfBookIds: ['A', 'B'], searchQuery: 'apple' };
 
         assert.deepEqual(ids(filterBooks(BOOKS, filter)), ['B']);
     });

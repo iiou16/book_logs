@@ -7,8 +7,6 @@ import { createBookCardElement, createSeriesCardElement } from './book-card.js';
 import { BookDragReorder } from './book-drag-reorder.js';
 import { renderPagination } from './pagination-view.js';
 
-/** 絞り込みに使える星評価。0 は未評価。画面には、それぞれに star-0 〜 star-5 のチェック欄がある */
-const STAR_RATINGS = [0, 1, 2, 3, 4, 5];
 /** 本棚を選んでいないこと（全ての本）を表す、本棚の選択欄の値 */
 const ALL_BOOKS_BOOKSHELF_ID = 'all';
 const COVER_SIZE_CLASSES = ['size-small', 'size-medium', 'size-large'];
@@ -78,9 +76,6 @@ class BookListView {
         document.getElementById('view-covers').addEventListener('click', () => this.setView('covers'));
         document.getElementById('view-list').addEventListener('click', () => this.setView('list'));
         document.getElementById('search-input').addEventListener('input', event => this.search(event.target.value));
-        STAR_RATINGS.forEach(rating => {
-            document.getElementById(`star-${rating}`).addEventListener('change', () => this.applyFilters());
-        });
         document.getElementById('series-grouping').addEventListener('change', event => {
             this.setSeriesGroupingEnabled(event.target.checked);
         });
@@ -125,9 +120,7 @@ class BookListView {
             : userData.bookshelves.find(candidate => candidate.id === this.currentBookshelfId);
         this.filteredBooks = filterBooks(this.getLibraryView().books, {
             bookshelfBookIds: bookshelf ? bookshelf.books : null,
-            ratings: STAR_RATINGS.filter(rating => document.getElementById(`star-${rating}`).checked),
-            searchQuery: this.searchQuery,
-            notes: userData.notes
+            searchQuery: this.searchQuery
         });
         this.applySorting();
     }

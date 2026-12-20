@@ -28,7 +28,7 @@ function createBook(bookId, overrides = {}) {
 function createFullContent() {
     return {
         books: [createBook('B000000001', { updatedBookId: 'B000000009' }), createBook('-DFzEAAAQBAJ', { source: 'google_books' })],
-        notes: { B000000001: { memo: 'よかった', rating: 5 } },
+        notes: { B000000001: { memo: 'よかった' } },
         bookshelves: [{ id: 'bookshelf_1', name: '技術書', emoji: '💻', description: '', isPublic: true, books: ['B000000001'], createdAt: '2026-01-01T00:00:00.000Z' }],
         bookOrder: { all: ['-DFzEAAAQBAJ', 'B000000001'], bookshelf_1: ['B000000001'] },
         seriesOverrides: { B000000001: { seriesName: 'シリーズ', volumeNumber: 1 }, '-DFzEAAAQBAJ': { excluded: true } },
@@ -54,7 +54,6 @@ describe('serializeLibraryFile', () => {
                     source: 'kindle_import',
                     addedDate: 1700000001000,
                     memo: 'よかった',
-                    rating: 5,
                     updatedBookId: 'B000000009'
                 },
                 '-DFzEAAAQBAJ': {
@@ -65,8 +64,7 @@ describe('serializeLibraryFile', () => {
                     productImage: 'https://example.com/-DFzEAAAQBAJ.jpg',
                     source: 'google_books',
                     addedDate: 1700000001000,
-                    memo: '',
-                    rating: 0
+                    memo: ''
                 }
             },
             bookshelves: content.bookshelves,
@@ -130,22 +128,15 @@ describe('parseLibraryFile', () => {
         assert.equal(parsed.version, '2.0');
     });
 
-    test('本の中の memo と rating は notes に移し、本には残さない', () => {
-        const parsed = parseLibraryFile({ books: { b1: { title: '本', memo: 'メモ', rating: 3 } } });
+    test('本の中の memo は notes に移し、本には残さない', () => {
+        const parsed = parseLibraryFile({ books: { b1: { title: '本', memo: 'メモ' } } });
 
-        assert.deepEqual(parsed.notes, { b1: { memo: 'メモ', rating: 3 } });
+        assert.deepEqual(parsed.notes, { b1: { memo: 'メモ' } });
         assert.equal(Object.hasOwn(parsed.books[0], 'memo'), false);
-        assert.equal(Object.hasOwn(parsed.books[0], 'rating'), false);
     });
 
-    test('メモだけ・星評価だけの本も notes に入る', () => {
-        const parsed = parseLibraryFile({ books: { b1: { memo: 'メモ', rating: 0 }, b2: { memo: '', rating: 4 } } });
-
-        assert.deepEqual(parsed.notes, { b1: { memo: 'メモ', rating: 0 }, b2: { memo: '', rating: 4 } });
-    });
-
-    test('メモも星評価もない本は notes に入らない', () => {
-        const parsed = parseLibraryFile({ books: { b1: { memo: '', rating: 0 }, b2: {} } });
+    test('メモのない本は notes に入らない', () => {
+        const parsed = parseLibraryFile({ books: { b1: { memo: '' }, b2: {} } });
 
         assert.deepEqual(parsed.notes, {});
     });
@@ -161,7 +152,7 @@ describe('parseLibraryFile', () => {
 
         assert.equal(parsed.books[0].bookId, 'B000000002');
         assert.equal(parsed.books[0].updatedBookId, 'B000000008');
-        assert.deepEqual(parsed.notes, { B000000002: { memo: 'メモ', rating: 0 } });
+        assert.deepEqual(parsed.notes, { B000000002: { memo: 'メモ' } });
     });
 
     test('books のほかの項目がないファイルは、空の本棚・並び順・シリーズ設定として読む', () => {
@@ -206,7 +197,7 @@ describe('parseLibraryFile', () => {
 
 describe('serializeLibraryFile: 蔵書にない本のメモ', () => {
     test('蔵書にない本のメモは本の中に書き出さないが、notesCount には数える', () => {
-        const content = { ...createFullContent(), notes: { B000000001: { memo: 'ある本', rating: 0 }, GONE000001: { memo: 'ない本', rating: 2 } } };
+        const content = { ...createFullContent(), notes: { B000000001: { memo: 'ある本' }, GONE000001: { memo: 'ない本' } } };
 
         const fileData = serializeLibraryFile(content, EXPORTED_AT);
 
@@ -221,6 +212,6 @@ describe('serializeLibraryFile: 項目の足りない本', () => {
 
         const fileBook = serializeLibraryFile(content, EXPORTED_AT).books.B000000001;
 
-        assert.deepEqual(JSON.parse(JSON.stringify(fileBook)), { title: '題だけの本', productImage: '', memo: '', rating: 0 });
+        assert.deepEqual(JSON.parse(JSON.stringify(fileBook)), { title: '題だけの本', productImage: '', memo: '' });
     });
 });

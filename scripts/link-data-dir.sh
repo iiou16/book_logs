@@ -9,7 +9,7 @@
 # 保存先の優先順位: 引数 → 環境変数 BOOKSHELF_DATA_DIR → .env の BOOKSHELF_DATA_DIR
 #
 # 対象:
-#   data/library.json       蔵書・評価・メモ（データエクスポートしたファイル）
+#   data/library.json       蔵書・メモ（データエクスポートしたファイル）
 #   data/KindleHighlights/  ハイライトの Markdown（元データ）
 # HighlightsASCII/ と highlights-index.json は generate-highlights-index.sh で再生成できるため対象外。
 

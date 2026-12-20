@@ -23,7 +23,7 @@ const MIN_TRUNCATED_LINE_LENGTH = 10;
  * 本のカードに出すもの。
  * @typedef {Object} BookCardContent
  * @property {import('../domain/book.js').BookRecord} book
- * @property {{memo?: string, rating?: number}|undefined} note - 本のメモと星評価。なければ undefined
+ * @property {{memo?: string}|undefined} note - 本のメモ。なければ undefined
  * @property {BookLinkTargets} linkTargets
  * @property {string|null} coverImageUrl - 表紙画像の URL。画像のない本は null
  */
@@ -71,11 +71,6 @@ function renderPrimaryLink(linkTargets) {
     return html`<a href="${linkTargets.storeUrl}" target="_blank" rel="noopener noreferrer" class="book-link store-link">${linkTargets.storeLabel}</a>`;
 }
 
-function renderRating(rating) {
-    if (!rating) return html``;
-    return html`<div class="book-rating"><span class="stars">${'⭐'.repeat(rating)}</span></div>`;
-}
-
 /**
  * 本のカードを作る。
  *
@@ -106,7 +101,6 @@ function createBookCardElement({ book, note, linkTargets, coverImageUrl }, displ
                 <a href="#" class="book-link detail-link">詳細</a>
             </div>
             ${note?.memo ? html`<div class="book-memo">📝 ${renderTruncatedMemo(note.memo, memoMaxLength)}</div>` : ''}
-            ${renderRating(note?.rating)}
         </div>
     `);
 

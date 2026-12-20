@@ -7,7 +7,7 @@ import * as userDataOperations from '../domain/user-data.js';
 /**
  * @typedef {Object} LibrarySnapshot
  * @property {import('../domain/library.js').Library} library - 蔵書
- * @property {import('../domain/user-data.js').UserData} userData - 本棚・メモ・星評価・並び順・シリーズ設定・表示の設定
+ * @property {import('../domain/user-data.js').UserData} userData - 本棚・メモ・並び順・シリーズ設定・表示の設定
  */
 
 /**
@@ -158,16 +158,6 @@ class LibrarySession {
     }
 
     /**
-     * 本の星評価を書き換える。
-     * @param {string} bookId
-     * @param {number} rating - 星評価（1〜5）。未評価に戻すなら 0
-     * @returns {Promise<void>}
-     */
-    setRating(bookId, rating) {
-        return this.changeUserData(userData => userDataOperations.setRating(userData, bookId, rating));
-    }
-
-    /**
      * 本棚を足す。
      * @param {import('../domain/user-data.js').Bookshelf} bookshelf
      * @returns {Promise<void>}
@@ -294,7 +284,7 @@ class LibrarySession {
     }
 
     /**
-     * 本を消す。メモ・星評価・本棚・並び順・シリーズ設定からも消す。
+     * 本を消す。メモ・本棚・並び順・シリーズ設定からも消す。
      * @param {string} bookId
      * @returns {Promise<void>} 本がなければ BookNotFoundError で拒否する
      */

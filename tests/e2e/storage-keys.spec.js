@@ -23,7 +23,7 @@ const LEGACY_LIBRARY = {
 const LEGACY_USER_DATA = {
     exportDate: '2026-11-01T00:00:00.000Z',
     bookshelves: [],
-    notes: { L000000001: { memo: '旧いキーで書いたメモ', rating: 4 } },
+    notes: { L000000001: { memo: '旧いキーで書いたメモ' } },
     settings: {},
     bookOrder: {},
     seriesOverrides: {

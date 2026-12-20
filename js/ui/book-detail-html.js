@@ -6,7 +6,6 @@ import { formatBookshelfLabel } from './bookshelf-label.js';
 import { html } from './html.js';
 import { renderMemo } from './memo-html.js';
 
-const STAR_RATINGS = [1, 2, 3, 4, 5];
 const INFO_LINE_STYLE = 'margin: 0 0 0.5rem 0; color: #7f8c8d;';
 const HIDDEN_STYLE = 'display: none;';
 /** メモの入力欄が空のときに出す案内。改行を含む */
@@ -16,12 +15,12 @@ const MEMO_PLACEHOLDER = 'この本についてのメモやおすすめポイン
  * 本の詳細画面に出すもの。
  * @typedef {Object} BookDetailContent
  * @property {import('../domain/book.js').BookRecord} book
- * @property {{memo: string, rating: number}} note - 本のメモと星評価。付けていなければ、空のメモと 0
+ * @property {{memo: string}} note - 本のメモ。付けていなければ、空のメモ
  * @property {readonly {id: string, name: string, emoji?: string, books: readonly string[]}[]} bookshelves - すべての本棚
  * @property {string|null} coverImageUrl - 表紙画像の URL。画像のない本は null
  * @property {{url: string, label: string, icon: string}} storeLink - ストアのページへのリンク
  * @property {string|null} readerUrl - Kindle for Web の URL。Kindle の本以外では null
- * @property {boolean} isEditMode - 編集モードで出すか。編集欄、メモの入力欄、星評価、本棚、削除は、編集モードにだけ出す
+ * @property {boolean} isEditMode - 編集モードで出すか。編集欄、メモの入力欄、本棚、削除は、編集モードにだけ出す
  */
 
 function renderInfo(book, isEditMode) {
@@ -135,13 +134,6 @@ function renderNotes({ note, isEditMode }) {
                 <div class="note-preview-content">${isEditMode && hasMemo ? renderMemo(note.memo) : ''}</div>
             </div>
             <p class="note-help" style="${isEditMode ? '' : HIDDEN_STYLE}">💡 メモを記入すると自動的に公開されます • 改行は表示に反映されます</p>
-            <div class="rating-section" style="${isEditMode ? '' : HIDDEN_STYLE}">
-                <h4>⭐ 星評価</h4>
-                <div class="star-rating">
-                    ${STAR_RATINGS.map(rating => html`<span class="star" data-rating="${rating}">⭐</span>`)}
-                </div>
-                <button class="btn btn-small rating-reset">評価をリセット</button>
-            </div>
         </div>
     `;
 }

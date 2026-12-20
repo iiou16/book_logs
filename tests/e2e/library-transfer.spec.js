@@ -19,13 +19,12 @@ const SHELF = {
 };
 
 /**
- * テスト用の library.json に、メモ・星評価・本棚・並び順を足したデータを返す。
+ * テスト用の library.json に、メモ・本棚・並び順を足したデータを返す。
  * @returns {any}
  */
 function createLibraryWithUserData() {
     const library = JSON.parse(fs.readFileSync(FIXTURE_LIBRARY_PATH, 'utf8'));
     library.books[NOTED_BOOK_ID].memo = '読み返したい';
-    library.books[NOTED_BOOK_ID].rating = 4;
     library.bookshelves = [SHELF];
     library.bookOrder = { [SHELF.id]: ['B000000001', 'B000000006'] };
     return library;
@@ -74,7 +73,7 @@ test.beforeEach(async ({ page }) => {
     await serveFixtureData(page);
 });
 
-test('library.json のメモ・星評価・本棚・並び順・シリーズ設定を、起動時に読み込む', async ({ page }) => {
+test('library.json のメモ・本棚・並び順・シリーズ設定を、起動時に読み込む', async ({ page }) => {
     const library = createLibraryWithUserData();
     await serveLibraryJson(page, library);
 
@@ -82,14 +81,14 @@ test('library.json のメモ・星評価・本棚・並び順・シリーズ設�
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
 
     expect(await readUserData(page)).toEqual({
-        notes: { [NOTED_BOOK_ID]: { memo: '読み返したい', rating: 4 } },
+        notes: { [NOTED_BOOK_ID]: { memo: '読み返したい' } },
         bookshelves: [SHELF],
         bookOrder: library.bookOrder,
         seriesOverrides: library.seriesOverrides
     });
 });
 
-test('エクスポートした library.json から復元すると、メモ・星評価・本棚・並び順・シリーズ設定が元に戻る', async ({ page }) => {
+test('エクスポートした library.json から復元すると、メモ・本棚・並び順・シリーズ設定が元に戻る', async ({ page }) => {
     await serveLibraryJson(page, createLibraryWithUserData());
     await page.goto('/');
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
@@ -120,15 +119,14 @@ test('エクスポートした library.json は、本のデータを README の�
         productImage: '',
         source: 'manual_add',
         addedDate: 1700000000000,
-        memo: '読み返したい',
-        rating: 4
+        memo: '読み返したい'
     });
     expect(exported.stats).toEqual({ totalBooks: FIXTURE_BOOK_COUNT, notesCount: 1 });
     expect(exported.version).toBe('2.0');
     expect(exported.settings).not.toHaveProperty('affiliateId');
 });
 
-test('「サーバーデータを適用」で、蔵書とメモ・星評価・本棚が library.json の内容に置き換わり、開き直しても残る', async ({ page }) => {
+test('「サーバーデータを適用」で、蔵書とメモ・本棚が library.json の内容に置き換わり、開き直しても残る', async ({ page }) => {
     await page.goto('/');
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
     const library = createLibraryWithUserData();
@@ -140,7 +138,7 @@ test('「サーバーデータを適用」で、蔵書とメモ・星評価・�
     expect(resultMessage).toContain('サーバーデータを適用しました');
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT - 1);
     const expected = {
-        notes: { [NOTED_BOOK_ID]: { memo: '読み返したい', rating: 4 } },
+        notes: { [NOTED_BOOK_ID]: { memo: '読み返したい' } },
         bookshelves: [SHELF],
         bookOrder: library.bookOrder,
         seriesOverrides: library.seriesOverrides

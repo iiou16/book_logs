@@ -131,10 +131,6 @@ function createBookViews(parts) {
         loadHighlights: bookId => highlightsLoader.loadHighlights(bookId),
         onBookEdited: refreshBookList,
         onBookDeleted: refreshBookList,
-        onRatingChanged: () => {
-            parts.bookListView.render();
-            showBookCount(seriesCatalog.books.length);
-        },
         onAddToBookshelf: bookId => parts.bookshelfMembership.addBookToSelectedBookshelf(bookId),
         onRemoveFromBookshelf: (bookId, bookshelfId) =>
             parts.bookshelfMembership.removeBookFromBookshelf(bookId, bookshelfId)

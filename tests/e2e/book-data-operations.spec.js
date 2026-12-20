@@ -1,5 +1,5 @@
 // @ts-check
-// 本・本棚・メモ・星評価・設定を画面から変えたときに、保存されて、開き直しても残るかを確かめる E2E テスト
+// 本・本棚・メモ・設定を画面から変えたときに、保存されて、開き直しても残るかを確かめる E2E テスト
 const { test, expect } = require('@playwright/test');
 const {
     FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf, reloadWithConfig
@@ -29,7 +29,7 @@ async function readStoredBookIds(page) {
 }
 
 /**
- * 本の詳細画面を、編集モードで開く。メモ、星評価、本棚、削除の操作は、編集モードにだけ出る。
+ * 本の詳細画面を、編集モードで開く。メモ、本棚、削除の操作は、編集モードにだけ出る。
  * @param {import('@playwright/test').Page} page
  * @param {string} bookId
  */
@@ -37,7 +37,7 @@ async function openBookDetailForEdit(page, bookId) {
     await page.locator(`.book-item[data-book-id="${bookId}"] .detail-link`).first().click();
     await expect(page.locator('#book-modal .book-detail')).toBeVisible();
     await page.locator('#book-modal .edit-mode-btn').click();
-    await expect(page.locator('#book-modal .rating-section')).toBeVisible();
+    await expect(page.locator('#book-modal .note-textarea')).toBeVisible();
 }
 
 /**
@@ -100,24 +100,10 @@ test('メモを書いて欄から離れると保存され、開き直しても�
     await page.locator('#book-modal .note-textarea').fill('読み終えた');
     await page.locator('#book-modal .note-textarea').blur();
 
-    await expect.poll(async () => (await readStoredUserData(page)).notes[BOOK_ID]).toEqual({ memo: '読み終えた', rating: 0 });
+    await expect.poll(async () => (await readStoredUserData(page)).notes[BOOK_ID]).toEqual({ memo: '読み終えた' });
     await page.reload();
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
     expect((await readStoredUserData(page)).notes[BOOK_ID].memo).toBe('読み終えた');
-});
-
-test('星を付けると保存され、リセットすると未評価に戻る', async ({ page }) => {
-    await openBookDetailForEdit(page, BOOK_ID);
-
-    const cardStars = page.locator(`.book-item[data-book-id="${BOOK_ID}"] .book-rating .stars`);
-
-    await page.locator('#book-modal .star-rating .star[data-rating="4"]').click();
-    await expect.poll(async () => (await readStoredUserData(page)).notes[BOOK_ID].rating).toBe(4);
-    await expect(cardStars).toHaveText('⭐⭐⭐⭐');
-    await page.locator('#book-modal .rating-reset').click();
-
-    await expect.poll(async () => (await readStoredUserData(page)).notes[BOOK_ID].rating).toBe(0);
-    await expect(cardStars).toHaveCount(0);
 });
 
 test('本棚を作り、名前を変え、消せる', async ({ page }) => {
@@ -152,7 +138,7 @@ test('本を消すと、蔵書・メモ・本棚・並び順・シリーズ設�
     const bookshelfId = await createBookshelf(page, '積読');
     await addBookToBookshelf(page, BOOK_ID, bookshelfId);
     await reloadWithStoredUserData(page, {
-        notes: { [BOOK_ID]: { memo: 'メモ', rating: 3 } },
+        notes: { [BOOK_ID]: { memo: 'メモ' } },
         bookOrder: { all: [OTHER_BOOK_ID, BOOK_ID] },
         seriesOverrides: { [BOOK_ID]: { excluded: true } }
     });
@@ -173,7 +159,7 @@ test('オリジナル商品コードを変えると、メモ・本棚・並び�
     const bookshelfId = await createBookshelf(page, '積読');
     await addBookToBookshelf(page, BOOK_ID, bookshelfId);
     await reloadWithStoredUserData(page, {
-        notes: { [BOOK_ID]: { memo: 'メモ', rating: 3 } },
+        notes: { [BOOK_ID]: { memo: 'メモ' } },
         bookOrder: { all: [OTHER_BOOK_ID, BOOK_ID] },
         seriesOverrides: { [BOOK_ID]: { excluded: true } }
     });
@@ -186,7 +172,7 @@ test('オリジナル商品コードを変えると、メモ・本棚・並び�
     expect(await readStoredBookIds(page)).toContain(RENAMED_BOOK_ID);
     expect(await readStoredBookIds(page)).not.toContain(BOOK_ID);
     const userData = await readStoredUserData(page);
-    expect(userData.notes).toEqual({ [RENAMED_BOOK_ID]: { memo: 'メモ', rating: 3 } });
+    expect(userData.notes).toEqual({ [RENAMED_BOOK_ID]: { memo: 'メモ' } });
     expect(userData.bookshelves[0].books).toEqual([RENAMED_BOOK_ID]);
     expect(userData.bookOrder).toEqual({ all: [OTHER_BOOK_ID, RENAMED_BOOK_ID] });
     expect(userData.seriesOverrides).toEqual({ [RENAMED_BOOK_ID]: { excluded: true } });
@@ -280,7 +266,8 @@ test('蔵書をクリアすると、本・本棚・メモは消え、表示の�
     await createBookshelf(page, '積読');
     await page.locator('#cover-size').selectOption('large');
     await openBookDetailForEdit(page, BOOK_ID);
-    await page.locator('#book-modal .star-rating .star[data-rating="4"]').click();
+    await page.locator('#book-modal .note-textarea').fill('読み終えた');
+    await page.locator('#book-modal .note-textarea').blur();
     await page.locator('#modal-close').click();
 
     await page.locator('#clear-library').click();

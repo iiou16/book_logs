@@ -18,7 +18,7 @@ const LIBRARY = Object.freeze({
     books: [BOOK],
     metadata: { totalBooks: 1, manuallyAdded: 1, importedFromKindle: 0, lastImportDate: null }
 });
-const USER_DATA = Object.freeze({ notes: { B000000001: { memo: 'メモ', rating: 3 } }, bookshelves: [] });
+const USER_DATA = Object.freeze({ notes: { B000000001: { memo: 'メモ' } }, bookshelves: [] });
 const OLD_LIBRARY = Object.freeze({
     books: [],
     metadata: { totalBooks: 0, manuallyAdded: 0, importedFromKindle: 0, lastImportDate: null }

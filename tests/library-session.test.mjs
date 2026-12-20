@@ -30,7 +30,7 @@ function createSnapshot() {
         userData: {
             exportDate: '2026-11-01T00:00:00.000Z',
             bookshelves: [{ id: 'shelf1', name: '棚', books: ['A'] }],
-            notes: { A: { memo: 'メモ', rating: 3 } },
+            notes: { A: { memo: 'メモ' } },
             settings: { ...SETTINGS },
             bookOrder: { all: ['B', 'A'] },
             seriesOverrides: { A: { excluded: true } },
@@ -79,7 +79,7 @@ describe('LibrarySession: 状態の持ち方', () => {
 
         await session.setMemo('B', '読んだ');
 
-        assert.deepEqual(session.userData.notes.B, { memo: '読んだ', rating: 0 });
+        assert.deepEqual(session.userData.notes.B, { memo: '読んだ' });
         assert.equal(repository.saved.length, 1);
         assert.equal(repository.saved[0], session.snapshot);
     });
@@ -101,20 +101,22 @@ describe('LibrarySession: 状態の持ち方', () => {
         repository.failNextSave = true;
         const failed = session.setMemo('A', '失敗する');
 
-        const succeeded = session.setRating('A', 5);
+        const succeeded = session.setMemo('B', '成功する');
 
         await assert.rejects(failed);
         await succeeded;
-        assert.deepEqual(session.userData.notes.A, { memo: 'メモ', rating: 5 });
+        assert.deepEqual(session.userData.notes, { A: { memo: 'メモ' }, B: { memo: '成功する' } });
     });
 
     test('続けて操作すると、前の操作の結果の上に、呼んだ順に重ねて保存する', async () => {
         const { session, repository } = createSession();
 
-        await Promise.all([session.setMemo('A', '1 回目'), session.setRating('A', 1), session.setMemo('A', '2 回目')]);
+        await Promise.all([session.setMemo('A', '1 回目'), session.setMemo('B', 'B のメモ'), session.setMemo('A', '2 回目')]);
 
-        assert.deepEqual(repository.saved.map(snapshot => snapshot.userData.notes.A), [
-            { memo: '1 回目', rating: 3 }, { memo: '1 回目', rating: 1 }, { memo: '2 回目', rating: 1 }
+        assert.deepEqual(repository.saved.map(snapshot => snapshot.userData.notes), [
+            { A: { memo: '1 回目' } },
+            { A: { memo: '1 回目' }, B: { memo: 'B のメモ' } },
+            { A: { memo: '2 回目' }, B: { memo: 'B のメモ' } }
         ]);
     });
 
@@ -124,12 +126,12 @@ describe('LibrarySession: 状態の持ち方', () => {
         const calls = [];
         const unsubscribe = session.subscribe((snapshot, previous) => calls.push([snapshot, previous]));
 
-        await session.setRating('A', 4);
+        await session.setMemo('A', '1 回目');
         unsubscribe();
-        await session.setRating('A', 2);
+        await session.setMemo('A', '2 回目');
 
         assert.equal(calls.length, 1);
-        assert.equal(calls[0][0].userData.notes.A.rating, 4);
+        assert.equal(calls[0][0].userData.notes.A.memo, '1 回目');
         assert.equal(calls[0][1], before);
     });
 
@@ -201,7 +203,7 @@ describe('LibrarySession: 本の操作', () => {
         assert.deepEqual(session.books[0], { ...BOOK_A, bookId: 'A2', title: '新しい題' });
         const { notes, bookshelves, bookOrder, seriesOverrides } = session.userData;
         assert.deepEqual({ notes, books: bookshelves[0].books, bookOrder, seriesOverrides }, {
-            notes: { A2: { memo: 'メモ', rating: 3 } },
+            notes: { A2: { memo: 'メモ' } },
             books: ['A2'],
             bookOrder: { all: ['B', 'A2'] },
             seriesOverrides: { A2: { excluded: true } }
@@ -291,7 +293,7 @@ describe('LibrarySession: ユーザーデータの操作', () => {
 
 describe('openLibrarySession', () => {
     const STORED_LIBRARY = createLibrary([BOOK_A], null);
-    const STORED_USER_DATA = Object.freeze({ notes: { A: { memo: '保存済み', rating: 1 } }, settings: { coverSize: 'large' } });
+    const STORED_USER_DATA = Object.freeze({ notes: { A: { memo: '保存済み' } }, settings: { coverSize: 'large' } });
     const LIBRARY_FILE = parseLibraryFile({
         books: { F: { title: 'ファイルの本', memo: 'ファイルのメモ' } },
         settings: { coverSize: 'small' }
@@ -332,7 +334,7 @@ describe('openLibrarySession', () => {
         const session = await openLibrarySession(sources, OPENED_AT);
 
         assert.deepEqual(session.books.map(book => book.bookId), ['F']);
-        assert.deepEqual(session.userData.notes, { F: { memo: 'ファイルのメモ', rating: 0 } });
+        assert.deepEqual(session.userData.notes, { F: { memo: 'ファイルのメモ' } });
         assert.equal(sources.fetchCount, 1);
     });
 
@@ -342,7 +344,7 @@ describe('openLibrarySession', () => {
         const session = await openLibrarySession(sources, OPENED_AT);
 
         assert.deepEqual(session.books, [BOOK_A]);
-        assert.deepEqual(session.userData.notes, { F: { memo: 'ファイルのメモ', rating: 0 } });
+        assert.deepEqual(session.userData.notes, { F: { memo: 'ファイルのメモ' } });
     });
 
     test('ユーザーデータだけが保存されていれば、蔵書だけを蔵書ファイルから作る', async () => {

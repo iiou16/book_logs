@@ -28,7 +28,7 @@ describe('fetchLibraryFileOrNull', () => {
         const libraryFile = await fetchLibraryFileOrNull({ useCache: true });
 
         assert.equal(libraryFile.books[0].bookId, 'B000000001');
-        assert.deepEqual(libraryFile.notes, { B000000001: { memo: 'メモ', rating: 0 } });
+        assert.deepEqual(libraryFile.notes, { B000000001: { memo: 'メモ' } });
     });
 
     test('ファイルが置かれていなければ null を返す', async t => {

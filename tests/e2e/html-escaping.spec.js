@@ -29,19 +29,19 @@ const HTML_LIBRARY = {
         [BOOK_ID]: {
             title: TITLE, authors: AUTHORS, acquiredTime: 1700000000000, readStatus: 'READ',
             productImage: `javascript:window.__injected=['image']`, source: 'manual_add', addedDate: 1700000000000,
-            memo: MEMO, rating: 3
+            memo: MEMO
         },
         [HTML_BOOK_ID]: {
             title: '商品コードに HTML がある本', authors: '著者', acquiredTime: 1700000000001, readStatus: 'READ',
-            productImage: '', source: 'manual_add', addedDate: 1700000000001, memo: '', rating: 0
+            productImage: '', source: 'manual_add', addedDate: 1700000000001, memo: ''
         },
         B0HTML0003: {
             title: '春の章', authors: AUTHORS, acquiredTime: 1700000000002, readStatus: 'READ',
-            productImage: '', source: 'manual_add', addedDate: 1700000000002, memo: '', rating: 0
+            productImage: '', source: 'manual_add', addedDate: 1700000000002, memo: ''
         },
         B0HTML0004: {
             title: '夏の章', authors: AUTHORS, acquiredTime: 1700000000003, readStatus: 'READ',
-            productImage: '', source: 'manual_add', addedDate: 1700000000003, memo: '', rating: 0
+            productImage: '', source: 'manual_add', addedDate: 1700000000003, memo: ''
         }
     },
     bookshelves: [{

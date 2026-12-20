@@ -22,7 +22,7 @@ class InvalidSharedPageTemplateError extends Error {
  * 共有ページに載せる本。
  * @typedef {Object} SharedPageBook
  * @property {import('../domain/book.js').BookRecord} book
- * @property {import('../domain/library-file.js').BookNote|undefined} note - 本のメモと星評価。付けていなければ undefined
+ * @property {import('../domain/library-file.js').BookNote|undefined} note - 本のメモ。付けていなければ undefined
  * @property {string} linkUrl - 表紙を押したときに開く、ストアの URL。URL を作れない本では、移動しないリンク（'#'）
  * @property {string} coverImageUrl - 表紙の画像の URL
  */
@@ -53,8 +53,7 @@ function formatDate(date) {
  */
 function renderBooks(books) {
     return html`${books.map(({ book, note, linkUrl, coverImageUrl }) => {
-        // 星評価とメモは、付けていない本にはない
-        const rating = note?.rating ?? 0;
+        // メモは、付けていない本にはない
         const memo = note?.memo ?? '';
         return html`
             <div class="static-book-item">
@@ -67,7 +66,6 @@ function renderBooks(books) {
                 <div class="static-book-info">
                     <div class="static-book-title">${book.title}</div>
                     <div class="static-book-author">${book.authors}</div>
-                    ${rating > 0 ? html`<div class="static-book-rating">${'⭐'.repeat(rating)}</div>` : ''}
                     ${memo === '' ? '' : html`<div class="static-book-memo">${renderMemoWithoutLineBreaks(memo)}</div>`}
                 </div>
             </div>

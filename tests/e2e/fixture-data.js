@@ -120,8 +120,8 @@ async function exportLibrary(page) {
  * 書き出したことの通知は出さず、詳細画面などを開いたままでも呼べる。
  * @param {import('@playwright/test').Page} page
  * @returns {Promise<{books: Object<string, any>, bookshelves: any[], bookOrder: Object, seriesOverrides: Object, settings: Object,
- *     notes: Object<string, {memo: string, rating: number}>}>} 蔵書ファイルの中身と、そこから取り出した、蔵書にある本のメモと星評価。
- *     notes には、メモか星評価のある本だけが入る
+ *     notes: Object<string, {memo: string}>}>} 蔵書ファイルの中身と、そこから取り出した、蔵書にある本のメモ。
+ *     notes には、メモのある本だけが入る
  */
 async function readAppData(page) {
     await page.evaluate(() => {
@@ -142,9 +142,9 @@ async function readAppData(page) {
     }
     const data = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
     const notes = {};
-    Object.entries(data.books).forEach(([bookId, { memo, rating }]) => {
-        if (memo !== '' || rating !== 0) {
-            notes[bookId] = { memo, rating };
+    Object.entries(data.books).forEach(([bookId, { memo }]) => {
+        if (memo !== '') {
+            notes[bookId] = { memo };
         }
     });
     return { ...data, notes };

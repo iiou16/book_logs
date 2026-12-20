@@ -1,5 +1,5 @@
 // @ts-check
-// 本の詳細画面（表示、編集、メモ、星評価、ハイライト）を、画面から操作して確かめる E2E テスト
+// 本の詳細画面（表示、編集、メモ、ハイライト）を、画面から操作して確かめる E2E テスト
 const fs = require('node:fs');
 const { test, expect } = require('@playwright/test');
 const {
@@ -133,7 +133,6 @@ test('メモのある本の詳細は、編集しなくてもメモを出し、�
     await expect(detail.locator('.note-display')).toContainText('1 行目');
     await expect(detail.locator('.note-display a')).toHaveAttribute('href', 'https://example.com/');
     await expect(detail.locator('.note-textarea')).toBeHidden();
-    await expect(detail.locator('.rating-section')).toBeHidden();
 });
 
 test('タイトル・著者・購入日を書き換えて保存すると、詳細と一覧に反映して、表示に戻る', async ({ page }) => {
@@ -214,21 +213,6 @@ test('メモを書いている間、リンクと改行を反映したプレビ�
     await expect(detail.locator('.note-preview-content br')).toHaveCount(1);
     await detail.locator('.note-textarea').fill('');
     await expect(detail.locator('.note-preview')).toBeHidden();
-});
-
-test('星を押すと、押した数までの星に色を付け、開き直しても同じ数だけ付いている', async ({ page }) => {
-    await openLibrary(page);
-    const detail = await openBookDetailForEdit(page, BOOK_ID);
-
-    await detail.locator('.star-rating .star[data-rating="3"]').click();
-
-    await expect(detail.locator('.star-rating .star.active')).toHaveCount(3);
-    await expect(detail.locator('.star-rating')).toHaveAttribute('data-current-rating', '3');
-    await page.locator('#modal-close').click();
-    const reopened = await openBookDetailForEdit(page, BOOK_ID);
-    await expect(reopened.locator('.star-rating .star.active')).toHaveCount(3);
-    await reopened.locator('.rating-reset').click();
-    await expect(reopened.locator('.star-rating .star.active')).toHaveCount(0);
 });
 
 test('本を消すと、確認を取ってから消し、詳細を閉じて、消したことを知らせる', async ({ page }) => {
@@ -319,19 +303,6 @@ test('一覧表にあるハイライトのファイルがないときは、ハ�
     await expect(detail.locator('.highlights-error')).toContainText('data/HighlightsASCII/missing.md');
 });
 
-test('星評価をリセットすると、星の色も付いていない色に戻す', async ({ page }) => {
-    await openLibrary(page, library => {
-        library.books[BOOK_ID].rating = 4;
-    });
-    const detail = await openBookDetailForEdit(page, BOOK_ID);
-    await expect(detail.locator('.star-rating .star').first()).toHaveCSS('color', 'rgb(255, 165, 0)');
-
-    await detail.locator('.rating-reset').click();
-
-    await expect(detail.locator('.star-rating .star.active')).toHaveCount(0);
-    await expect(detail.locator('.star-rating .star').first()).toHaveCSS('color', 'rgb(221, 221, 221)');
-});
-
 test('購入日に触らずに保存すると、購入日時を書き換えない', async ({ page }) => {
     await openLibrary(page);
     const { acquiredTime } = await readBook(page, BOOK_ID);
@@ -393,18 +364,6 @@ test('本を消せなかったら、保存できなかったことを知らせ�
     expect(dialogMessages[1]).toContain('保存できませんでした');
     await expect(page.locator(`.book-item[data-book-id="${BOOK_ID}"]`)).toHaveCount(1);
     expect(await readBook(page, BOOK_ID)).toBeDefined();
-});
-
-test('星評価を保存できなかったら、保存できなかったことを知らせて、星を付けない', async ({ page }) => {
-    await openLibrary(page);
-    const detail = await openBookDetailForEdit(page, BOOK_ID);
-    await failStorageWrites(page);
-
-    await detail.locator('.star-rating .star[data-rating="3"]').click();
-
-    await expect.poll(() => dialogMessages.length).toBe(1);
-    expect(dialogMessages[0]).toContain('保存できませんでした');
-    await expect(detail.locator('.star-rating .star.active')).toHaveCount(0);
 });
 
 test('シリーズ詳細の中のカードから詳細を開くと、シリーズ詳細を閉じて、その巻の詳細を出す', async ({ page }) => {

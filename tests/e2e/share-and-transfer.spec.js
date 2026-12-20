@@ -124,24 +124,23 @@ test.describe('共有ページを作る', () => {
         await expect(sharedTab.locator('.static-book-title')).toHaveText(['冒険譚 完結編', '冒険譚 1', '冒険譚 2']);
     });
 
-    test('本の星評価とメモを載せる', async ({ page, context }) => {
+    test('本のメモを載せる', async ({ page, context }) => {
         await reloadWithStoredUserData(page, {
-            bookshelves: [PUBLIC_SHELF], notes: { B000000001: { memo: '共有するメモ', rating: 3 } }
+            bookshelves: [PUBLIC_SHELF], notes: { B000000001: { memo: '共有するメモ' } }
         });
 
         const sharedTab = await openSharedPage(context, await generateSharedPage(page));
 
         const firstBook = sharedTab.locator('.static-book-item').first();
-        await expect(firstBook.locator('.static-book-rating')).toHaveText('⭐⭐⭐');
         await expect(firstBook.locator('.static-book-memo')).toHaveText('共有するメモ');
     });
 
-    test('星評価もメモもない本には、星とメモの欄を作らない', async ({ page, context }) => {
+    test('メモのない本には、メモの欄を作らない', async ({ page, context }) => {
         await reloadWithStoredUserData(page, { bookshelves: [PUBLIC_SHELF] });
 
         const sharedTab = await openSharedPage(context, await generateSharedPage(page));
 
-        await expect(sharedTab.locator('.static-book-rating, .static-book-memo')).toHaveCount(0);
+        await expect(sharedTab.locator('.static-book-memo')).toHaveCount(0);
     });
 
     test('本棚の絵文字・名前・冊数を載せ、説明のない本棚には、名前から作った説明を載せる', async ({ page, context }) => {

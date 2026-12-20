@@ -93,18 +93,17 @@ describe('buildSharedPageHtml', () => {
         assert.match(page, /<div class="static-book-author">著者 A<\/div>/);
     });
 
-    test('星評価とメモのある本には、星とメモを載せる', () => {
+    test('メモのある本には、メモを載せる', () => {
         const [sharedBook] = createContent().books;
-        const content = createContent({ books: [{ ...sharedBook, note: { rating: 2, memo: 'メモ' } }] });
+        const content = createContent({ books: [{ ...sharedBook, note: { memo: 'メモ' } }] });
 
         const page = buildSharedPageHtml('{{BOOKS_HTML}}', content);
 
-        assert.match(page, /<div class="static-book-rating">⭐⭐<\/div>/);
         assert.match(page, /<div class="static-book-memo">メモ<\/div>/);
     });
 
-    test('星評価もメモもない本には、星とメモの欄を作らない', () => {
-        assert.doesNotMatch(buildSharedPageHtml('{{BOOKS_HTML}}', createContent()), /static-book-rating|static-book-memo/);
+    test('メモのない本には、メモの欄を作らない', () => {
+        assert.doesNotMatch(buildSharedPageHtml('{{BOOKS_HTML}}', createContent()), /static-book-memo/);
     });
 
     test('本棚と本の値は、エスケープして入れる', () => {

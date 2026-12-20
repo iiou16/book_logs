@@ -29,8 +29,8 @@ describe('createBookRecord', () => {
         BOOK_FIELDS.forEach(field => assert.equal(record[field], `${field} の値`));
     });
 
-    test('本の項目でないもの（メモ、星評価など）は写さない', () => {
-        const record = createBookRecord({ ...FULL_SOURCE, memo: 'メモ', rating: 5, extra: 'x' }, null);
+    test('本の項目でないもの（メモなど）は写さない', () => {
+        const record = createBookRecord({ ...FULL_SOURCE, memo: 'メモ', extra: 'x' }, null);
 
         assert.deepEqual(record, { ...FULL_SOURCE });
     });
