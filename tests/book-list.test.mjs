@@ -46,9 +46,9 @@ describe('filterBooks', () => {
     });
 
     test('条件を重ねると、すべてに合う本だけを返す', () => {
-        const filter = { bookshelfBookIds: ['A', 'B'], searchQuery: 'apple' };
+        const filter = { bookshelfBookIds: ['A', 'B'], searchQuery: '田' };
 
-        assert.deepEqual(ids(filterBooks(BOOKS, filter)), ['B']);
+        assert.deepEqual(ids(filterBooks(BOOKS, filter)), ['A']);
     });
 });
 
