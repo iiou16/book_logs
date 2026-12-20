@@ -80,7 +80,8 @@ class BookDetailView {
     bindMemo(book, isEditMode) {
         const textarea = this.modalBody.querySelector('.note-textarea');
         textarea.addEventListener('blur', async () => {
-            // 保存の失敗は、誰も待っていない Promise では知らせの仕組みに届かないため、ここで待つ
+            // セッションが返す Promise は、セッションの中で失敗を受けてあるので、捨てると失敗がどこにも届かない。
+            // ここで待って、保存の失敗を、受けられなかった失敗を知らせる仕組みに届ける
             await this.session.setMemo(book.bookId, textarea.value);
         });
         if (isEditMode) {
