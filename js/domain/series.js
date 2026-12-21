@@ -1,5 +1,5 @@
 // Series Manager - 漫画シリーズ検出・グループ化
-// book_log の漫画シリーズをまとめて表示するためのロジック
+// book_logs の漫画シリーズをまとめて表示するためのロジック
 
 /**
  * @typedef {Object} SeriesInfo
