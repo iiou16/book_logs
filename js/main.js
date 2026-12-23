@@ -1,6 +1,7 @@
 // アプリの起動。部品を作ってつなぐだけにして、処理は各モジュールに置く
 import {
-    fetchConfig, fetchHighlightFile, fetchHighlightIndexOrNull, fetchLibraryFileOrNull
+    fetchConfig, fetchHighlightFile, fetchHighlightIndexOrNull, fetchKindleBooksOrNull, fetchKindleFetchStatusOrNull,
+    fetchLibraryFileOrNull
 } from './adapters/data-file-source.js';
 import { GoogleBooksClient } from './adapters/google-books-client.js';
 import { LocalStorageLibraryRepository } from './adapters/local-storage-repository.js';
@@ -23,6 +24,7 @@ import { BookshelfOverviewView } from './ui/bookshelf-overview-view.js';
 import { BookshelfSelectorView } from './ui/bookshelf-selector-view.js';
 import { DataTransferView } from './ui/data-transfer-view.js';
 import { ImportView } from './ui/import-view.js';
+import { KindleAutoImportView } from './ui/kindle-auto-import-view.js';
 import { LazyImageLoader } from './ui/lazy-image-loader.js';
 import { notifyIfOperationFailed } from './ui/operation-failure-notice.js';
 import { SeriesDetailView } from './ui/series-detail-view.js';
@@ -53,6 +55,7 @@ import { hideLoading, showStartupError } from './ui/startup-view.js';
  * @property {ShareView} [shareView]
  * @property {DataTransferView} [dataTransferView]
  * @property {ImportView} [importView]
+ * @property {KindleAutoImportView} [kindleAutoImportView]
  * @property {AddBookView} [addBookView]
  */
 
@@ -180,7 +183,7 @@ function createBookshelfViews(parts) {
 }
 
 /**
- * 共有ページ、データの出し入れ、Kindle の取り込み、本を手で足す画面を作る。
+ * 共有ページ、データの出し入れ、Kindle の取り込み（手で選ぶ画面と、起動時の自動の取り込み）、本を手で足す画面を作る。
  * 前提: createBookViews を呼び終えていること。
  * @param {AppParts} parts
  */
@@ -201,6 +204,9 @@ function createTransferViews(parts) {
         onLibraryCleared: refreshBookList
     });
     parts.importView = new ImportView({ session, getNow, onImported: refreshBookList });
+    parts.kindleAutoImportView = new KindleAutoImportView({
+        session, fetchKindleBooksOrNull, fetchKindleFetchStatusOrNull, getNow, onImported: refreshBookList
+    });
     parts.addBookView = new AddBookView({
         session,
         // window.fetch は、window から切り離して呼ぶと失敗するので、包んで渡す
@@ -221,6 +227,7 @@ function bindControls(parts) {
     parts.shareView.bindControls();
     parts.dataTransferView.bindControls();
     parts.importView.bindControls();
+    parts.kindleAutoImportView.bindControls();
     parts.addBookView.bindControls();
     parts.bookshelfSelectorView.bindControls();
     document.getElementById('open-series-editor').addEventListener('click', () => parts.seriesEditorView.open(null));
@@ -251,6 +258,9 @@ async function startApp() {
     bindControls(parts);
     parts.bookshelfSelectorView.render();
     parts.bookshelfOverviewView.render();
+    // 自動の取り込みに失敗しても、読み込めた蔵書は見られるように、終わるのを待たずに起動を終える。
+    // 画面に出せない失敗は、window の unhandledrejection で受ける
+    parts.kindleAutoImportView.run();
 }
 
 window.addEventListener('error', event => notifyIfOperationFailed(event.error));

@@ -1,11 +1,17 @@
-// アプリと同じ場所に置かれたファイル（data/ 以下の蔵書ファイル・設定ファイル・ハイライトのファイル、共有ページのテンプレート）を読み込む
+// アプリと同じ場所に置かれたファイル（data/ 以下の蔵書ファイル・設定ファイル・ハイライトのファイル・Kindle の本の一覧、
+// 共有ページのテンプレート）を読み込む
+import { InvalidKindleFetchStatusError } from '../domain/errors.js';
+import { parseKindleFetchStatus } from '../domain/kindle-fetch-status.js';
 import { parseLibraryFile } from '../domain/library-file.js';
 import { DataFileReadError } from './errors.js';
+import { parseKindleFile } from './kindle-file-parser.js';
 
 const LIBRARY_FILE_URL = 'data/library.json';
 const CONFIG_FILE_URL = 'data/config.json';
 const HIGHLIGHT_INDEX_FILE_URL = 'data/highlights-index.json';
 const HIGHLIGHT_FILES_URL = 'data/HighlightsASCII/';
+const KINDLE_FILE_URL = 'data/kindle.json';
+const KINDLE_FETCH_STATUS_FILE_URL = 'data/kindle-fetch-status.json';
 const SHARED_PAGE_TEMPLATE_URL = 'templates/bookshelf-template.html';
 const HTTP_STATUS_NOT_FOUND = 404;
 
@@ -26,6 +32,24 @@ async function fetchFile(url, requestOptions) {
         }
         throw new DataFileReadError(`${url} を取得できませんでした: ${error.message}`, { cause: error });
     }
+}
+
+/**
+ * 置かれていないこともあるファイルの中身を取得する。
+ * @param {string} url
+ * @param {RequestInit} requestOptions
+ * @returns {Promise<string|null>} ファイルの中身。置かれていなければ（404）null
+ * @throws {DataFileReadError} サーバーに届かなかったとき、サーバーが 404 以外の失敗を返したとき
+ */
+async function fetchFileTextOrNull(url, requestOptions) {
+    const response = await fetchFile(url, requestOptions);
+    if (response.status === HTTP_STATUS_NOT_FOUND) {
+        return null;
+    }
+    if (!response.ok) {
+        throw new DataFileReadError(`${url} を取得できませんでした（HTTP ${response.status}）`);
+    }
+    return response.text();
 }
 
 /**
@@ -58,15 +82,8 @@ function parseJsonFile(url, text) {
  * @throws {import('../domain/errors.js').InvalidLibraryFileError} 中身が蔵書ファイルの形でないとき
  */
 async function fetchLibraryFileOrNull({ useCache }) {
-    const response = await fetchFile(LIBRARY_FILE_URL, useCache ? {} : { cache: 'no-store' });
-    if (response.status === HTTP_STATUS_NOT_FOUND) {
-        return null;
-    }
-    if (!response.ok) {
-        throw new DataFileReadError(`${LIBRARY_FILE_URL} を取得できませんでした（HTTP ${response.status}）`);
-    }
-    const text = await response.text();
-    if (text.trim() === '') {
+    const text = await fetchFileTextOrNull(LIBRARY_FILE_URL, useCache ? {} : { cache: 'no-store' });
+    if (text === null || text.trim() === '') {
         return null;
     }
     return parseLibraryFile(parseJsonFile(LIBRARY_FILE_URL, text));
@@ -95,14 +112,11 @@ async function fetchConfig() {
  * @throws {DataFileReadError} サーバーが 404 以外の失敗を返したとき、JSON として読めないとき、中身が一覧表の形でないとき
  */
 async function fetchHighlightIndexOrNull() {
-    const response = await fetchFile(HIGHLIGHT_INDEX_FILE_URL, { cache: 'no-store' });
-    if (response.status === HTTP_STATUS_NOT_FOUND) {
+    const text = await fetchFileTextOrNull(HIGHLIGHT_INDEX_FILE_URL, { cache: 'no-store' });
+    if (text === null) {
         return null;
     }
-    if (!response.ok) {
-        throw new DataFileReadError(`${HIGHLIGHT_INDEX_FILE_URL} を取得できませんでした（HTTP ${response.status}）`);
-    }
-    const index = parseJsonFile(HIGHLIGHT_INDEX_FILE_URL, await response.text());
+    const index = parseJsonFile(HIGHLIGHT_INDEX_FILE_URL, text);
     const isIndex = typeof index === 'object' && index !== null && !Array.isArray(index)
         && Object.values(index).every(fileName => typeof fileName === 'string' && fileName !== '');
     if (!isIndex) {
@@ -127,6 +141,46 @@ async function fetchHighlightFile(fileName) {
 }
 
 /**
+ * 定期的に取得した Kindle の本の一覧（data/kindle.json）を読み込む。
+ *
+ * 自動の取得を使わない人は一覧を置かないので、置かれていないときは null を返す。
+ * 一覧は取得のたびに書き換わるので、ブラウザのキャッシュを使わずに取得する。
+ *
+ * @returns {Promise<import('../domain/book.js').BookRecord[]|null>} 一覧にある順の本。同じ ID の本が重なっていても、そのまま返す
+ * @throws {DataFileReadError} サーバーに届かなかったとき、サーバーが 404 以外の失敗を返したとき
+ * @throws {import('./errors.js').KindleFileFormatError} 中身を本の配列として読めないとき
+ */
+async function fetchKindleBooksOrNull() {
+    const text = await fetchFileTextOrNull(KINDLE_FILE_URL, { cache: 'no-store' });
+    return text === null ? null : parseKindleFile(text);
+}
+
+/**
+ * Kindle の本の一覧を取得した結果の記録（data/kindle-fetch-status.json）を読み込む。
+ *
+ * 記録は取得を試みるたびに書き換わるので、ブラウザのキャッシュを使わずに取得する。
+ *
+ * @returns {Promise<import('../domain/kindle-fetch-status.js').KindleFetchStatus|null>} 最後に取得を試みた結果。
+ *     一度も試みていなければ（記録が置かれていなければ）null
+ * @throws {DataFileReadError} サーバーに届かなかったとき、サーバーが 404 以外の失敗を返したとき、
+ *     JSON として読めないとき、中身が記録の形でないとき
+ */
+async function fetchKindleFetchStatusOrNull() {
+    const text = await fetchFileTextOrNull(KINDLE_FETCH_STATUS_FILE_URL, { cache: 'no-store' });
+    if (text === null) {
+        return null;
+    }
+    try {
+        return parseKindleFetchStatus(parseJsonFile(KINDLE_FETCH_STATUS_FILE_URL, text));
+    } catch (error) {
+        if (!(error instanceof InvalidKindleFetchStatusError)) {
+            throw error;
+        }
+        throw new DataFileReadError(`${KINDLE_FETCH_STATUS_FILE_URL} を読めません: ${error.message}`, { cause: error });
+    }
+}
+
+/**
  * 共有ページのテンプレート（templates/bookshelf-template.html）を読み込む。
  * @returns {Promise<string>} テンプレートの HTML。{{名前}} の形の置き換え箇所を持つ
  * @throws {DataFileReadError} サーバーに届かなかったとき、サーバーが失敗を返したとき（ファイルがないときを含む）
@@ -139,4 +193,7 @@ async function fetchSharedPageTemplate() {
     return response.text();
 }
 
-export { fetchLibraryFileOrNull, fetchConfig, fetchHighlightIndexOrNull, fetchHighlightFile, fetchSharedPageTemplate };
+export {
+    fetchLibraryFileOrNull, fetchConfig, fetchHighlightIndexOrNull, fetchHighlightFile, fetchKindleBooksOrNull,
+    fetchKindleFetchStatusOrNull, fetchSharedPageTemplate
+};

@@ -2,6 +2,9 @@
  * Kindle のファイルから読んだ本の、蔵書への取り込み。
  */
 import { createKindleImportRecord } from '../domain/book.js';
+import { planKindleAutoImport } from '../domain/kindle-auto-import.js';
+import { addBooks } from '../domain/library.js';
+import { findKnownKindleBookIdsOrNull, setKnownKindleBookIds } from '../domain/user-data.js';
 
 /**
  * 取り込みの結果。
@@ -42,4 +45,31 @@ async function importKindleBooks(session, selectedBooks, importedAt) {
     return { total: selectedBooks.length, added: newBooks.length, skipped: selectedBooks.length - newBooks.length };
 }
 
-export { createExistingBookChecker, importKindleBooks };
+/**
+ * 定期的に取得した Kindle の本の一覧から、まだ確かめていない新しい本を蔵書に足し、一覧の本を確かめ済みとして覚える。
+ *
+ * 足す本も、新しく覚える本もなければ、何も保存しない。
+ *
+ * @param {import('./library-session.js').LibrarySession} session
+ * @param {readonly import('../domain/book.js').BookRecord[]} kindleBooks - 取得した一覧の本
+ * @param {number} importedAt - 取り込んだ日時（1970 年からのミリ秒）
+ * @returns {Promise<import('../domain/book.js').BookRecord[]>} 蔵書に足した本。足した本がなければ空
+ */
+async function autoImportKindleBooks(session, kindleBooks, importedAt) {
+    let addedBooks = [];
+    // 順番を待っている変更が先に蔵書を変えることがあるので、足す本は、変更を適用する時点の蔵書から決める
+    await session.applyChange(snapshot => {
+        const knownBookIdsOrNull = findKnownKindleBookIdsOrNull(snapshot.userData);
+        const plan = planKindleAutoImport(kindleBooks, snapshot.library.books, knownBookIdsOrNull);
+        addedBooks = plan.booksToAdd.map(book => createKindleImportRecord(book, importedAt));
+        return {
+            library: addedBooks.length === 0 ? snapshot.library : addBooks(snapshot.library, addedBooks, importedAt),
+            userData: plan.knownBookIds === knownBookIdsOrNull
+                ? snapshot.userData
+                : setKnownKindleBookIds(snapshot.userData, plan.knownBookIds)
+        };
+    });
+    return addedBooks;
+}
+
+export { createExistingBookChecker, importKindleBooks, autoImportKindleBooks };
