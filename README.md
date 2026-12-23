@@ -1,4 +1,4 @@
-# 📖 book_log Template
+# 📖 book_logs Template
 
 あなたの個人読書ライブラリを美しく展示するWebアプリケーションテンプレートです。
 
@@ -138,7 +138,7 @@
 ## 📁 プロジェクト構造
 
 ```
-virtual-bookshelf/
+book_logs/
 ├── index.html              # メインページ
 ├── css/
 │   └── bookshelf.css      # スタイルシート

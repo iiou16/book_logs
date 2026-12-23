@@ -1,5 +1,5 @@
 {
-  "name": "book_log",
+  "name": "book_logs",
   "private": true,
   "scripts": {
     "test": "node --test \"tests/**/*.test.mjs\"",
