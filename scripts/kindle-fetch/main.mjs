@@ -1,7 +1,10 @@
 // Kindle の購入済みの本の一覧を取得して、ファイルに書き出すスクリプトの入口。scripts/fetch-kindle-library.sh から呼ぶ
 import { setTimeout as wait } from 'node:timers/promises';
 import { AMAZON_ORIGIN, openContentList, requestOwnershipBatch, waitForSignIn } from './content-page.mjs';
-import { KindleFetchArgumentError } from './errors.mjs';
+import {
+    KindleFetchArgumentError, KindleFetchRecordError, KindleListRejectedError, KindleRequestTimeoutError,
+    KindleResponseFormatError, KindleSignInRequiredError
+} from './errors.mjs';
 import { saveFetchedBooks } from './fetch-record.mjs';
 import { readOptions } from './options.mjs';
 import { collectOwnedBooks } from './ownership-data.mjs';
@@ -10,8 +13,16 @@ import { collectOwnedBooks } from './ownership-data.mjs';
 const SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000;
 /** 問い合わせと問い合わせの間に空ける時間（ミリ秒）。Amazon に続けて問い合わせないためである */
 const BATCH_INTERVAL_MS = 1000;
+/** 1 回の問い合わせで、Amazon の応答を待つ時間の上限（ミリ秒） */
+const REQUEST_TIMEOUT_MS = 60 * 1000;
 const EXIT_CODE_FAILED = 1;
+/** 引数の誤りの終了コード。scripts/fetch-kindle-library.sh が、この値を見て失敗を記録する */
 const EXIT_CODE_INVALID_ARGUMENTS = 2;
+/** 理由と対処をメッセージに持つ、起こりうる失敗。これ以外の例外は、起きた場所も表示する */
+const EXPECTED_ERRORS = [
+    KindleFetchArgumentError, KindleFetchRecordError, KindleListRejectedError, KindleRequestTimeoutError,
+    KindleResponseFormatError, KindleSignInRequiredError
+];
 
 /**
  * プロファイルを使ってブラウザを起動し、ページを渡して処理を行う。
@@ -55,7 +66,7 @@ async function runFetch(options, attemptedAt) {
         async page => {
             const session = await openContentList(page, AMAZON_ORIGIN);
             return collectOwnedBooks(
-                startIndex => requestOwnershipBatch(page, session, startIndex),
+                startIndex => requestOwnershipBatch(page, session, { startIndex, timeoutMs: REQUEST_TIMEOUT_MS }),
                 () => wait(BATCH_INTERVAL_MS)
             );
         }
@@ -65,6 +76,20 @@ async function runFetch(options, attemptedAt) {
 }
 
 /**
+ * 例外を、表示する文にする。
+ * @param {unknown} error
+ * @returns {string} 起こりうる失敗ならメッセージ。それ以外の例外なら、起きた場所（スタック）も含む。
+ *     元になった例外（cause）は、Amazon の応答の本文を含むことがあるので、含めない
+ */
+function describeFailure(error) {
+    if (!(error instanceof Error)) {
+        return String(error);
+    }
+    return EXPECTED_ERRORS.some(errorClass => error instanceof errorClass) ? error.message : error.stack;
+}
+
+/**
+ * 引数で指定された処理（サインインか取得）を行い、結果を終了コードにする。
  * @param {string[]} argv - スクリプト名より後ろの引数
  * @returns {Promise<number>} プロセスの終了コード。成功なら 0
  */
@@ -79,7 +104,7 @@ async function main(argv) {
         return 0;
     } catch (error) {
         // 最外層なので、どの例外もここで受けて、理由の表示と終了コードに変える
-        console.error(`❌ ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`❌ ${describeFailure(error)}`);
         return error instanceof KindleFetchArgumentError ? EXIT_CODE_INVALID_ARGUMENTS : EXIT_CODE_FAILED;
     }
 }

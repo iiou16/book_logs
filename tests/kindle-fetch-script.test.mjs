@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseKindleFile } from '../js/adapters/kindle-file-parser.js';
-import { KindleFetchArgumentError, KindleResponseFormatError } from '../scripts/kindle-fetch/errors.mjs';
+import {
+    KindleFetchArgumentError, KindleFetchRecordError, KindleListRejectedError, KindleResponseFormatError
+} from '../scripts/kindle-fetch/errors.mjs';
 import { saveFetchedBooks } from '../scripts/kindle-fetch/fetch-record.mjs';
 import { writeJsonFile } from '../scripts/kindle-fetch/json-file.mjs';
 import { readOptions } from '../scripts/kindle-fetch/options.mjs';
@@ -83,9 +85,10 @@ describe('parseOwnershipBatch', () => {
         assert.equal(book.title, '本 1');
     });
 
-    test('JSON として読めない応答（サインインの画面の HTML など）は、KindleResponseFormatError を投げる', () => {
-        assert.throws(() => parseOwnershipBatch('<html>Sign in</html>'), error =>
-            error instanceof KindleResponseFormatError && error.message.includes('サインイン'));
+    test('JSON として読めない応答（サインインの画面の HTML など）は、応答の本文をメッセージに入れずに KindleResponseFormatError を投げる', () => {
+        assert.throws(() => parseOwnershipBatch('SECRET-TOKEN<html>Sign in</html>'), error =>
+            error instanceof KindleResponseFormatError && error.message.includes('サインイン')
+                && !error.message.includes('SECRET'));
     });
 
     test('Amazon が失敗を返したら、返された理由をメッセージに入れずに KindleResponseFormatError を投げる', () => {
@@ -98,6 +101,7 @@ describe('parseOwnershipBatch', () => {
         ['null', 'null'],
         ['一覧がない', '{}'],
         ['総数が数でない', JSON.stringify({ GetContentOwnershipData: { numberOfItems: '1', items: [] } })],
+        ['総数が負の数の', JSON.stringify({ GetContentOwnershipData: { numberOfItems: -1, items: [] } })],
         ['本が配列でない', JSON.stringify({ GetContentOwnershipData: { numberOfItems: 1, items: {} } })]
     ];
     for (const [label, responseText] of invalidResponses) {
@@ -147,14 +151,17 @@ describe('collectOwnedBooks', () => {
     });
 
     test('2 回目以降の問い合わせの前にだけ、間隔を空ける', async () => {
-        const { requestBatch } = createRequestStub(BATCH_SIZE * 2 + 5);
-        let waitCount = 0;
+        const stub = createRequestStub(BATCH_SIZE * 2 + 5);
+        const steps = [];
 
-        await collectOwnedBooks(requestBatch, async () => {
-            waitCount += 1;
+        await collectOwnedBooks(async startIndex => {
+            steps.push('問い合わせ');
+            return stub.requestBatch(startIndex);
+        }, async () => {
+            steps.push('待つ');
         });
 
-        assert.equal(waitCount, 2);
+        assert.deepEqual(steps, ['問い合わせ', '待つ', '問い合わせ', '待つ', '問い合わせ']);
     });
 
     test('総数がちょうど 1 回分なら、1 回だけ問い合わせる', async () => {
@@ -199,6 +206,39 @@ describe('writeJsonFile', () => {
 
         assert.deepEqual(JSON.parse(fs.readFileSync(filePath, 'utf8')), ['新しい中身']);
         assert.deepEqual(fs.readdirSync(dir), ['kindle.json']);
+    });
+
+    test('置き換える前から開いていた読み手には、前の中身がそのまま見える（書きかけの中身を見せない）', t => {
+        const filePath = path.join(createTemporaryDir(t), 'kindle.json');
+        fs.writeFileSync(filePath, '["前の中身"]');
+        const openedBeforeWrite = fs.openSync(filePath, 'r');
+        t.after(() => fs.closeSync(openedBeforeWrite));
+
+        writeJsonFile(filePath, ['新しい中身']);
+
+        assert.equal(fs.readFileSync(openedBeforeWrite, 'utf8'), '["前の中身"]');
+    });
+
+    test('置き換えられなかったら、書き出しに使った別名のファイルを残さない', t => {
+        const dir = createTemporaryDir(t);
+        fs.mkdirSync(path.join(dir, 'kindle.json'));
+
+        assert.throws(() => writeJsonFile(path.join(dir, 'kindle.json'), []));
+
+        assert.deepEqual(fs.readdirSync(dir), ['kindle.json']);
+    });
+
+    test('書き出す先が、相対パスで書かれたリンクでも、リンクの先に書き出す', t => {
+        const dir = createTemporaryDir(t);
+        fs.mkdirSync(path.join(dir, 'store'));
+        fs.mkdirSync(path.join(dir, 'data'));
+        const linkPath = path.join(dir, 'data', 'kindle.json');
+        fs.symlinkSync(path.join('..', 'store', 'kindle.json'), linkPath);
+
+        writeJsonFile(linkPath, ['新しい中身']);
+
+        assert.equal(fs.lstatSync(linkPath).isSymbolicLink(), true);
+        assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'store', 'kindle.json'), 'utf8')), ['新しい中身']);
     });
 
     for (const [label, createsTarget] of [['すでにあるファイル', true], ['まだないファイル', false]]) {
@@ -257,6 +297,51 @@ describe('saveFetchedBooks', () => {
             attemptedAt: '2026-12-24T04:00:00.000Z', succeeded: false, bookCount: null,
             errorMessage: 'サインインの期限が切れています'
         });
+    });
+
+    test('一覧を書き出せなかったら、失敗として記録する', async t => {
+        const files = createFiles(t);
+        fs.mkdirSync(files.booksFile);
+        const { entries } = parseOwnershipBatch(createResponseText(1, [createItem(1)]));
+
+        await assert.rejects(saveFetchedBooks(files, async () => entries, ATTEMPTED_AT));
+
+        assert.equal(JSON.parse(fs.readFileSync(files.statusFile, 'utf8')).succeeded, false);
+    });
+
+    test('前の一覧に本があるのに 0 冊が返ったら、前の一覧を残し、失敗として記録して、KindleListRejectedError を投げる', async t => {
+        const files = createFiles(t);
+        fs.writeFileSync(files.booksFile, '[{"asin":"B000000001"},{"asin":"B000000002"}]');
+
+        await assert.rejects(saveFetchedBooks(files, async () => [], ATTEMPTED_AT), error =>
+            error instanceof KindleListRejectedError && error.message.includes('2 冊'));
+
+        assert.equal(fs.readFileSync(files.booksFile, 'utf8'), '[{"asin":"B000000001"},{"asin":"B000000002"}]');
+        assert.equal(JSON.parse(fs.readFileSync(files.statusFile, 'utf8')).succeeded, false);
+    });
+
+    for (const [label, previousText] of [['空の', '[]'], ['本の配列として読めない', '{"壊れた": ']]) {
+        test(`前の一覧が${label}ファイルなら、0 冊の一覧で置き換える`, async t => {
+            const files = createFiles(t);
+            fs.writeFileSync(files.booksFile, previousText);
+
+            await saveFetchedBooks(files, async () => [], ATTEMPTED_AT);
+
+            assert.deepEqual(JSON.parse(fs.readFileSync(files.booksFile, 'utf8')), []);
+        });
+    }
+
+    test('取得に失敗し、その記録も書けなかったら、両方の理由を含む KindleFetchRecordError を投げる', async t => {
+        const files = createFiles(t);
+        // 記録のファイルの置き場所を、フォルダではなくファイルにして、記録を書けなくする
+        fs.writeFileSync(files.booksFile, '[]');
+        const statusFile = path.join(files.booksFile, 'kindle-fetch-status.json');
+        const failure = new Error('サインインの期限が切れています');
+
+        await assert.rejects(saveFetchedBooks({ ...files, statusFile }, async () => {
+            throw failure;
+        }, ATTEMPTED_AT), error => error instanceof KindleFetchRecordError && error.cause === failure
+            && error.message.includes('サインインの期限が切れています') && error.message.includes('記録も書けません'));
     });
 
     test('前の取得が成功していても、失敗したら失敗の記録に置き換える', async t => {

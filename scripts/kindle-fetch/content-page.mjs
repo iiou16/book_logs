@@ -1,5 +1,5 @@
 // Amazon の「コンテンツと端末の管理」の画面の操作。サインイン済みのブラウザのページを受け取って使う
-import { KindleResponseFormatError, KindleSignInRequiredError } from './errors.mjs';
+import { KindleRequestTimeoutError, KindleResponseFormatError, KindleSignInRequiredError } from './errors.mjs';
 import { buildOwnershipRequest } from './ownership-data.mjs';
 
 /** 日本の Amazon。本の一覧を取得する先 */
@@ -9,6 +9,7 @@ const OWNERSHIP_REQUEST_PATH = '/hz/mycd/digital-console/ajax';
 /** 「コンテンツと端末の管理」の画面のパスの先頭。サインインしていないと、ここ以外（サインインの画面）へ移される */
 const CONTENT_PATH_PREFIX = '/hz/mycd/';
 const HTTP_STATUS_OK = 200;
+const MILLISECONDS_PER_SECOND = 1000;
 
 /**
  * 本の一覧を問い合わせるのに要る、開いた画面の情報。
@@ -80,26 +81,42 @@ async function waitForSignIn(page, origin, timeoutMs) {
  * 問い合わせは画面の中から送る。サインインの情報（Cookie）をブラウザに持たせたまま使い、スクリプトの側に取り出さないためである。
  * @param {import('@playwright/test').Page} page - 「コンテンツと端末の管理」を開いているページ
  * @param {ContentSession} session - openContentList が返した情報
- * @param {number} startIndex - 何冊目から受け取るか
+ * @param {{startIndex: number, timeoutMs: number}} request - startIndex は、何冊目から受け取るか。
+ *     timeoutMs は、応答を待つ時間の上限（ミリ秒）
  * @returns {Promise<string>} 応答の本文
  * @throws {KindleResponseFormatError} Amazon が成功以外の状態を返したとき
+ * @throws {KindleRequestTimeoutError} 上限の時間までに、応答を受け取り終えなかったとき
  */
-async function requestOwnershipBatch(page, { origin, csrfToken }, startIndex) {
+async function requestOwnershipBatch(page, { origin, csrfToken }, { startIndex, timeoutMs }) {
     const form = {
         activity: 'GetContentOwnershipData',
         activityInput: JSON.stringify(buildOwnershipRequest(startIndex)),
         csrfToken
     };
-    const response = await page.evaluate(async ({ url, formFields }) => {
-        const fetched = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams(formFields),
-            credentials: 'include'
-        });
-        return { status: fetched.status, text: await fetched.text() };
-    }, { url: `${origin}${OWNERSHIP_REQUEST_PATH}`, formFields: form });
+    // 上限がないと、応答が止まったときに取得がいつまでも終わらず、失敗が記録されない
+    const response = await page.evaluate(async ({ url, formFields, timeout }) => {
+        try {
+            const fetched = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams(formFields),
+                credentials: 'include',
+                signal: AbortSignal.timeout(timeout)
+            });
+            return { timedOut: false, status: fetched.status, text: await fetched.text() };
+        } catch (error) {
+            if (!(error instanceof DOMException) || error.name !== 'TimeoutError') {
+                throw error;
+            }
+            return { timedOut: true };
+        }
+    }, { url: `${origin}${OWNERSHIP_REQUEST_PATH}`, formFields: form, timeout: timeoutMs });
 
+    if (response.timedOut) {
+        throw new KindleRequestTimeoutError(
+            `一覧の問い合わせに、Amazon が ${timeoutMs / MILLISECONDS_PER_SECOND} 秒たっても応答しませんでした`
+        );
+    }
     if (response.status !== HTTP_STATUS_OK) {
         throw new KindleResponseFormatError(`一覧の問い合わせに、Amazon が HTTP ${response.status} を返しました`);
     }

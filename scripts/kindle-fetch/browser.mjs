@@ -14,19 +14,27 @@ const PROFILE_DIR_MODE = 0o700;
  * @param {function(import('@playwright/test').Page): Promise<T>} usePage - ページを使う処理
  * @returns {Promise<T>} usePage の結果
  * @throws {Error} ブラウザを起動できないとき（Chromium を入れていない、プロファイルをほかのブラウザが使っている、など）は
- *     Playwright の例外を、usePage が失敗したときはその例外を、そのまま投げる
+ *     Playwright の例外を、usePage が失敗したときはその例外を、そのまま投げる。
+ *     usePage が失敗した後でブラウザを閉じられなかったときも、usePage の例外を投げる
  */
 async function withBrowserPage({ profileDir, headless }, usePage) {
     fs.mkdirSync(profileDir, { recursive: true });
     fs.chmodSync(profileDir, PROFILE_DIR_MODE);
     // 画面を出すときも出さないときも、同じ Chromium を使う。サインインしたときと同じブラウザで取得するためである
     const context = await chromium.launchPersistentContext(profileDir, { channel: 'chromium', headless });
+    let result;
     try {
         const page = context.pages()[0] ?? await context.newPage();
-        return await usePage(page);
-    } finally {
-        await context.close();
+        result = await usePage(page);
+    } catch (error) {
+        // 閉じる失敗を投げると、取得に失敗した本当の理由が消えるので、閉じる失敗は表示だけにして、元の例外を投げる
+        await context.close().catch(closeError => {
+            console.error(`⚠️ ブラウザを閉じられませんでした: ${closeError instanceof Error ? closeError.message : String(closeError)}`);
+        });
+        throw error;
     }
+    await context.close();
+    return result;
 }
 
 export { withBrowserPage };

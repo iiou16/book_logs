@@ -14,10 +14,11 @@ function resolveLinkTarget(filePath) {
 }
 
 /**
- * 値を JSON にして、ファイルに書き出す。置き場所のフォルダがなければ作る。
+ * 値を JSON にして、ファイルに書き出す。filePath の置き場所のフォルダがなければ作る（リンクの先のフォルダは作らない）。
  *
  * 別の名前のファイルに書き終えてから、名前を付け替えて置き換える。
  * 書いている途中でアプリや同期ソフトが読んでも、途中までの中身が見えないようにするためである。
+ * 別の名前にはプロセスの番号を入れ、同時に動いたほかの取得と、書きかけのファイルを取り合わないようにする。
  *
  * @param {string} filePath - 書き出すファイル。すでにあれば置き換える。リンクなら、リンクを残して、リンクの先に書き出す
  * @param {*} value - JSON にできる値
@@ -26,9 +27,15 @@ function resolveLinkTarget(filePath) {
 function writeJsonFile(filePath, value) {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     const targetPath = resolveLinkTarget(filePath);
-    const temporaryPath = `${targetPath}.tmp`;
+    const temporaryPath = `${targetPath}.${process.pid}.tmp`;
     fs.writeFileSync(temporaryPath, JSON.stringify(value));
-    fs.renameSync(temporaryPath, targetPath);
+    try {
+        fs.renameSync(temporaryPath, targetPath);
+    } catch (error) {
+        // 置き換えられなかったときに、書きかけのファイルを残さない
+        fs.rmSync(temporaryPath, { force: true });
+        throw error;
+    }
 }
 
 export { writeJsonFile };

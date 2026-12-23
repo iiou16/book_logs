@@ -24,29 +24,54 @@ source scripts/_env.sh
 load_env .env
 
 PROFILE_DIR="${KINDLE_PROFILE_DIR:-$HOME/.local/share/book_logs/kindle-profile}"
-if [ -n "${BOOKSHELF_DATA_DIR:-}" ]; then
-    BOOKS_FILE="$BOOKSHELF_DATA_DIR/kindle.json"
-else
-    BOOKS_FILE="data/kindle.json"
-fi
-
+BOOKS_FILE="${BOOKSHELF_DATA_DIR:-data}/kindle.json"
 STATUS_FILE="data/kindle-fetch-status.json"
 NODE_BIN="${KINDLE_NODE_BIN:-node}"
+REQUIRED_NODE_MAJOR=22
+# scripts/kindle-fetch/main.mjs が、引数の誤りのときに返す終了コード
+EXIT_CODE_INVALID_ARGUMENTS=2
+
+# login のほかは定期実行から呼ばれうるので、失敗を記録する対象にする。引数を書き間違えた定期実行も、対象に入る
+IS_LOGIN=false
+for ARGUMENT in "$@"; do
+    if [ "$ARGUMENT" = "login" ]; then
+        IS_LOGIN=true
+    fi
+done
+
+# 定期実行の失敗は誰も見ていないので、node に任せられない失敗も、アプリの画面で気づけるように記録する。
+# 記録の形は js/domain/kindle-fetch-status.js に合わせる。
+# 理由の文には、引用符や環境ごとの値を入れない。記録が JSON として読めなくなるためである
+record_failure() {
+    if [ "$IS_LOGIN" = false ]; then
+        printf '{"attemptedAt":"%s","succeeded":false,"bookCount":null,"errorMessage":"%s"}' \
+            "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$1" > "$STATUS_FILE"
+    fi
+}
 
 if ! command -v "$NODE_BIN" >/dev/null 2>&1; then
-    # 記録には、指定された場所を入れない。引用符などが入っていると、記録が JSON として読めなくなるためである
     MESSAGE="node が見つかりません。.env の KINDLE_NODE_BIN に node の場所を書いてください"
     echo "❌ $MESSAGE（探した場所: $NODE_BIN）" >&2
-    # 定期実行の失敗は誰も見ていないので、node を呼べないときも、アプリの画面で気づけるように記録する。
-    # 記録の形は js/domain/kindle-fetch-status.js に合わせる
-    if [ "${1:-}" = "fetch" ]; then
-        printf '{"attemptedAt":"%s","succeeded":false,"bookCount":null,"errorMessage":"%s"}' \
-            "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$MESSAGE" > "$STATUS_FILE"
-    fi
+    record_failure "$MESSAGE"
     exit 1
 fi
 
-exec "$NODE_BIN" scripts/kindle-fetch/main.mjs "$@" \
+# 古い node は、スクリプトを読み込む途中で止まり、失敗を記録できないので、呼ぶ前に確かめる
+if ! "$NODE_BIN" -e "process.exit(Number(process.versions.node.split('.')[0]) >= $REQUIRED_NODE_MAJOR ? 0 : 1)"; then
+    MESSAGE="node が古すぎます。Node.js $REQUIRED_NODE_MAJOR 以上が要ります。.env の KINDLE_NODE_BIN に、新しい node の場所を書いてください"
+    echo "❌ $MESSAGE（使った node: $NODE_BIN）" >&2
+    record_failure "$MESSAGE"
+    exit 1
+fi
+
+EXIT_CODE=0
+"$NODE_BIN" scripts/kindle-fetch/main.mjs "$@" \
     --profile-dir "$PROFILE_DIR" \
     --books-file "$BOOKS_FILE" \
-    --status-file "$STATUS_FILE"
+    --status-file "$STATUS_FILE" || EXIT_CODE=$?
+
+# 引数の誤りは、node の側では記録の場所が分からないことがあるので、ここで記録する
+if [ "$EXIT_CODE" -eq "$EXIT_CODE_INVALID_ARGUMENTS" ]; then
+    record_failure "スクリプトの引数が正しくありません。定期実行の設定で、fetch を指定しているかを確かめてください"
+fi
+exit "$EXIT_CODE"

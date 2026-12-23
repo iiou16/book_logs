@@ -11,6 +11,8 @@ const CSRF_TOKEN = 'test-csrf-token';
 const BATCH_SIZE = 100;
 const TOTAL_BOOK_COUNT = BATCH_SIZE + 2;
 const HTML_HEADERS = { 'Content-Type': 'text/html; charset=utf-8' };
+/** 応答するはずの問い合わせを待つ時間の上限（ミリ秒） */
+const REQUEST_TIMEOUT_MS = 10000;
 
 /** サインイン済みのときの、本の一覧の画面。問い合わせに使うトークンを持つ */
 const CONTENT_LIST_HTML = `<html><body><script>window.csrfToken = '${CSRF_TOKEN}';</script>本の一覧</body></html>`;
@@ -23,6 +25,7 @@ const SIGN_IN_HTML = `<html><body><button id="sign-in" onclick="location.href='$
  * @property {boolean} isSignedIn - false の間は、本の一覧の画面を開こうとするとサインインの画面へ移す
  * @property {string} contentListHtml - 本の一覧の画面として返す HTML
  * @property {number} ownershipStatus - 一覧の問い合わせに返す HTTP の状態
+ * @property {boolean} ownershipHangs - true の間は、一覧の問い合わせに応答を返さない
  * @property {URLSearchParams[]} ownershipRequests - 一覧の問い合わせで受け取った、フォームの中身の記録
  */
 
@@ -56,6 +59,10 @@ async function respondToOwnershipRequest(request, response) {
     }
     const form = new URLSearchParams(body);
     amazon.ownershipRequests.push(form);
+    if (amazon.ownershipHangs) {
+        // 応答を返さないままにする。つないだままの接続は、テストの後始末で切る
+        return;
+    }
     const { startIndex } = JSON.parse(form.get('activityInput') ?? '{}').fetchCriteria;
     const items = Array.from({ length: TOTAL_BOOK_COUNT }, (unused, index) => createItem(index))
         .slice(startIndex, startIndex + BATCH_SIZE);
@@ -84,7 +91,9 @@ function respondAsAmazon(request, response) {
 }
 
 test.beforeEach(async () => {
-    amazon = { isSignedIn: true, contentListHtml: CONTENT_LIST_HTML, ownershipStatus: 200, ownershipRequests: [] };
+    amazon = {
+        isSignedIn: true, contentListHtml: CONTENT_LIST_HTML, ownershipStatus: 200, ownershipHangs: false, ownershipRequests: []
+    };
     server = http.createServer(respondAsAmazon);
     await new Promise(resolve => {
         server.listen(0, '127.0.0.1', () => resolve(undefined));
@@ -118,7 +127,7 @@ test('サインイン済みなら、本の一覧の画面を開いてトーク�
 
     const session = await openContentList(page, origin);
     const entries = await collectOwnedBooks(
-        startIndex => requestOwnershipBatch(page, session, startIndex), async () => {}
+        startIndex => requestOwnershipBatch(page, session, { startIndex, timeoutMs: REQUEST_TIMEOUT_MS }), async () => {}
     );
 
     expect(session).toEqual({ origin, csrfToken: CSRF_TOKEN });
@@ -157,10 +166,22 @@ test('一覧の問い合わせに Amazon が成功以外の状態を返したら
     amazon.ownershipStatus = 503;
     const session = await openContentList(page, origin);
 
-    const error = await requestOwnershipBatch(page, session, 0).catch(thrown => thrown);
+    const error = await requestOwnershipBatch(page, session, { startIndex: 0, timeoutMs: REQUEST_TIMEOUT_MS })
+        .catch(thrown => thrown);
 
     expect(error).toBeInstanceOf(KindleResponseFormatError);
     expect(error.message).toContain('503');
+});
+
+test('一覧の問い合わせに Amazon が応答しなければ、待った秒数を含む KindleRequestTimeoutError を投げる', async ({ page }) => {
+    const { openContentList, requestOwnershipBatch, KindleRequestTimeoutError } = await loadScriptModules();
+    amazon.ownershipHangs = true;
+    const session = await openContentList(page, origin);
+
+    const error = await requestOwnershipBatch(page, session, { startIndex: 0, timeoutMs: 500 }).catch(thrown => thrown);
+
+    expect(error).toBeInstanceOf(KindleRequestTimeoutError);
+    expect(error.message).toContain('0.5 秒');
 });
 
 test('一覧を集めている途中でサインインが切れたら、サインインに触れた KindleResponseFormatError を投げる', async ({ page }) => {
@@ -170,7 +191,7 @@ test('一覧を集めている途中でサインインが切れたら、サイ�
     await page.route(`**${OWNERSHIP_REQUEST_PATH}`, route => route.fulfill({ contentType: 'text/html', body: SIGN_IN_HTML }));
 
     const error = await collectOwnedBooks(
-        startIndex => requestOwnershipBatch(page, session, startIndex), async () => {}
+        startIndex => requestOwnershipBatch(page, session, { startIndex, timeoutMs: REQUEST_TIMEOUT_MS }), async () => {}
     ).catch(thrown => thrown);
 
     expect(error).toBeInstanceOf(KindleResponseFormatError);

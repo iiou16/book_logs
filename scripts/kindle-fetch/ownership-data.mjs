@@ -63,7 +63,7 @@ function toKindleFileEntry(item) {
 /**
  * 1 回分の問い合わせの応答を読む。
  * @param {string} responseText - 応答の本文
- * @returns {{numberOfItems: number, entries: KindleFileEntry[]}} numberOfItems は購入済みの本の総数、entries はこの応答に入っていた本
+ * @returns {{numberOfItems: number, entries: KindleFileEntry[]}} numberOfItems は購入済みの本の総数（0 以上）、entries はこの応答に入っていた本
  * @throws {KindleResponseFormatError} JSON として読めないとき、Amazon が失敗を返したとき、一覧の形でないとき
  */
 function parseOwnershipBatch(responseText) {
@@ -86,8 +86,10 @@ function parseOwnershipBatch(responseText) {
         throw new KindleResponseFormatError('Amazon が、一覧の取得に失敗したと返しました。サインインし直すと直ることがあります');
     }
     const data = response.GetContentOwnershipData;
-    if (data === null || typeof data !== 'object' || !Number.isInteger(data.numberOfItems) || !Array.isArray(data.items)) {
-        throw new KindleResponseFormatError('一覧の応答に、本の総数（numberOfItems）と本の配列（items）がありません');
+    const hasList = data !== null && typeof data === 'object' && Array.isArray(data.items)
+        && Number.isInteger(data.numberOfItems) && data.numberOfItems >= 0;
+    if (!hasList) {
+        throw new KindleResponseFormatError('一覧の応答に、本の総数（0 以上の numberOfItems）と本の配列（items）がありません');
     }
     return { numberOfItems: data.numberOfItems, entries: data.items.map(toKindleFileEntry) };
 }
@@ -101,8 +103,9 @@ function parseOwnershipBatch(responseText) {
  */
 async function collectOwnedBooks(requestBatch, waitBeforeNextBatch) {
     const entries = [];
-    let numberOfItems = null;
-    for (let startIndex = 0; numberOfItems === null || entries.length < numberOfItems; startIndex += BATCH_SIZE) {
+    let startIndex = 0;
+    let numberOfItems;
+    do {
         if (startIndex > 0) {
             await waitBeforeNextBatch();
         }
@@ -113,9 +116,10 @@ async function collectOwnedBooks(requestBatch, waitBeforeNextBatch) {
                 `一覧が途中で途切れました（${batch.numberOfItems} 冊のうち ${entries.length} 冊まで）`
             );
         }
-        numberOfItems = batch.numberOfItems;
         entries.push(...batch.entries);
-    }
+        numberOfItems = batch.numberOfItems;
+        startIndex += BATCH_SIZE;
+    } while (entries.length < numberOfItems);
     return entries;
 }
 
