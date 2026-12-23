@@ -18,7 +18,7 @@ class KindleSignInRequiredError extends Error {
  */
 class KindleResponseFormatError extends Error {
     /**
-     * @param {string} message - どこがなぜ読めないかを含むメッセージ。応答の中身そのものは含めない
+     * @param {string} message - どこがなぜ読めないかを含むメッセージ。記録と画面に届くので、応答の本文は含めない（どの本かを示す asin は含めてよい）
      * @param {{cause?: unknown}} [options] - 別の例外から変換したときに、元の例外を cause に渡す
      */
     constructor(message, options) {

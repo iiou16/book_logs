@@ -88,9 +88,10 @@ describe('parseOwnershipBatch', () => {
             error instanceof KindleResponseFormatError && error.message.includes('サインイン'));
     });
 
-    test('Amazon が失敗を返したら、その理由を含む KindleResponseFormatError を投げる', () => {
+    test('Amazon が失敗を返したら、返された理由をメッセージに入れずに KindleResponseFormatError を投げる', () => {
         assert.throws(() => parseOwnershipBatch(JSON.stringify({ success: false, error: 'CSRF_ERROR' })), error =>
-            error instanceof KindleResponseFormatError && error.message.includes('CSRF_ERROR'));
+            error instanceof KindleResponseFormatError && error.message.includes('失敗したと返しました')
+                && !error.message.includes('CSRF_ERROR'));
     });
 
     const invalidResponses = [
@@ -199,6 +200,24 @@ describe('writeJsonFile', () => {
         assert.deepEqual(JSON.parse(fs.readFileSync(filePath, 'utf8')), ['新しい中身']);
         assert.deepEqual(fs.readdirSync(dir), ['kindle.json']);
     });
+
+    for (const [label, createsTarget] of [['すでにあるファイル', true], ['まだないファイル', false]]) {
+        test(`書き出す先が${label}へのリンクなら、リンクを残して、リンクの先に書き出す`, t => {
+            const dir = createTemporaryDir(t);
+            const targetPath = path.join(dir, 'store', 'kindle.json');
+            const linkPath = path.join(dir, 'kindle.json');
+            fs.mkdirSync(path.dirname(targetPath));
+            if (createsTarget) {
+                fs.writeFileSync(targetPath, '["前の中身"]');
+            }
+            fs.symlinkSync(targetPath, linkPath);
+
+            writeJsonFile(linkPath, ['新しい中身']);
+
+            assert.equal(fs.lstatSync(linkPath).isSymbolicLink(), true);
+            assert.deepEqual(JSON.parse(fs.readFileSync(targetPath, 'utf8')), ['新しい中身']);
+        });
+    }
 });
 
 describe('saveFetchedBooks', () => {

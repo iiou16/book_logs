@@ -9,6 +9,7 @@ const PROFILE_DIR_MODE = 0o700;
  * プロファイルを使ってブラウザを起動し、ページを渡して処理を行い、終わったら閉じる。
  * @template T
  * @param {{profileDir: string, headless: boolean}} launch - profileDir は、サインインの情報を保つフォルダ。なければ作る。
+ *     すでにあっても、本人だけが読める権限に変える。
  *     headless が false なら、ブラウザの画面を出す
  * @param {function(import('@playwright/test').Page): Promise<T>} usePage - ページを使う処理
  * @returns {Promise<T>} usePage の結果
@@ -16,7 +17,8 @@ const PROFILE_DIR_MODE = 0o700;
  *     Playwright の例外を、usePage が失敗したときはその例外を、そのまま投げる
  */
 async function withBrowserPage({ profileDir, headless }, usePage) {
-    fs.mkdirSync(profileDir, { recursive: true, mode: PROFILE_DIR_MODE });
+    fs.mkdirSync(profileDir, { recursive: true });
+    fs.chmodSync(profileDir, PROFILE_DIR_MODE);
     // 画面を出すときも出さないときも、同じ Chromium を使う。サインインしたときと同じブラウザで取得するためである
     const context = await chromium.launchPersistentContext(profileDir, { channel: 'chromium', headless });
     try {

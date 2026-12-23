@@ -515,6 +515,8 @@ npx playwright install chromium
 
 `kindle.json`は、`.env`の`BOOKSHELF_DATA_DIR`があればその中に、なければ`data/`に保存されます。`BOOKSHELF_DATA_DIR`を使っている場合は、`./scripts/serve.sh`で起動すると`data/kindle.json`からのリンクが作られます。
 
+`data/kindle.json`を実ファイルで置いたまま`BOOKSHELF_DATA_DIR`へ取得すると、両方にファイルができ、`./scripts/serve.sh`が「両方が存在します」で止まります。そのときは`data/kindle.json`を消してください（保存先のほうが新しい一覧です）。
+
 #### 定期実行
 
 `./scripts/fetch-kindle-library.sh fetch`を、1 日 1 回ほど実行するように登録します。
@@ -548,6 +550,7 @@ npx playwright install chromium
 | --- | --- |
 | サインインしていない、サインインの期限が切れた | `./scripts/fetch-kindle-library.sh login`でサインインし直す |
 | `node`が見つからない | `.env`の`KINDLE_NODE_BIN`に`node`の場所を書く |
+| 依存パッケージを読み込めない（`Cannot find package`） | `npm install`を実行する |
 | ブラウザを起動できない | `npx playwright install chromium`を実行する。`login`の最中など、同じプロファイルをほかで使っていないか確かめる |
 | 一覧の応答や画面を読めない | Amazon の画面の作りが変わった可能性があります。`fetch --headed`で画面を確かめてください |
 

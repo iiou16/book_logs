@@ -1,6 +1,5 @@
 // Kindle の購入済みの本の一覧を取得して、ファイルに書き出すスクリプトの入口。scripts/fetch-kindle-library.sh から呼ぶ
 import { setTimeout as wait } from 'node:timers/promises';
-import { withBrowserPage } from './browser.mjs';
 import { AMAZON_ORIGIN, openContentList, requestOwnershipBatch, waitForSignIn } from './content-page.mjs';
 import { KindleFetchArgumentError } from './errors.mjs';
 import { saveFetchedBooks } from './fetch-record.mjs';
@@ -15,13 +14,29 @@ const EXIT_CODE_FAILED = 1;
 const EXIT_CODE_INVALID_ARGUMENTS = 2;
 
 /**
+ * プロファイルを使ってブラウザを起動し、ページを渡して処理を行う。
+ *
+ * ブラウザの部品は、使うときに読み込む。依存パッケージを入れていないと読み込みに失敗するので、
+ * その失敗も、取得の失敗として記録できるようにするためである。
+ *
+ * @template T
+ * @param {{profileDir: string, headless: boolean}} launch - プロファイルのフォルダと、画面を出さないか
+ * @param {function(import('@playwright/test').Page): Promise<T>} usePage - ページを使う処理
+ * @returns {Promise<T>} usePage の結果
+ */
+async function useBrowserPage(launch, usePage) {
+    const { withBrowserPage } = await import('./browser.mjs');
+    return withBrowserPage(launch, usePage);
+}
+
+/**
  * ブラウザの画面を出し、利用者がサインインを終えるまで待つ。
  * @param {import('./options.mjs').KindleFetchOptions} options
  * @returns {Promise<void>}
  */
 async function runLogin(options) {
     console.log('🌐 ブラウザを開きます。Amazon にサインインしてください。本の一覧の画面が出たら、自動で閉じます');
-    await withBrowserPage(
+    await useBrowserPage(
         { profileDir: options.profileDir, headless: false },
         page => waitForSignIn(page, AMAZON_ORIGIN, SIGN_IN_TIMEOUT_MS)
     );
@@ -35,7 +50,7 @@ async function runLogin(options) {
  * @returns {Promise<void>}
  */
 async function runFetch(options, attemptedAt) {
-    const fetchEntries = () => withBrowserPage(
+    const fetchEntries = () => useBrowserPage(
         { profileDir: options.profileDir, headless: !options.headed },
         async page => {
             const session = await openContentList(page, AMAZON_ORIGIN);

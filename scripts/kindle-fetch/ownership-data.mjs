@@ -82,7 +82,8 @@ function parseOwnershipBatch(responseText) {
         throw new KindleResponseFormatError('一覧の応答がオブジェクトではありません');
     }
     if (response.success === false) {
-        throw new KindleResponseFormatError(`Amazon が一覧の取得に失敗したと返しました: ${JSON.stringify(response.error)}`);
+        // Amazon が返した理由は、形を確かめられない応答の中身なので、記録や画面に届くメッセージには入れない
+        throw new KindleResponseFormatError('Amazon が、一覧の取得に失敗したと返しました。サインインし直すと直ることがあります');
     }
     const data = response.GetContentOwnershipData;
     if (data === null || typeof data !== 'object' || !Number.isInteger(data.numberOfItems) || !Array.isArray(data.items)) {

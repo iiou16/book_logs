@@ -34,8 +34,9 @@ STATUS_FILE="data/kindle-fetch-status.json"
 NODE_BIN="${KINDLE_NODE_BIN:-node}"
 
 if ! command -v "$NODE_BIN" >/dev/null 2>&1; then
-    MESSAGE="node が見つかりません（$NODE_BIN）。.env の KINDLE_NODE_BIN に node の場所を書いてください"
-    echo "❌ $MESSAGE" >&2
+    # 記録には、指定された場所を入れない。引用符などが入っていると、記録が JSON として読めなくなるためである
+    MESSAGE="node が見つかりません。.env の KINDLE_NODE_BIN に node の場所を書いてください"
+    echo "❌ $MESSAGE（探した場所: $NODE_BIN）" >&2
     # 定期実行の失敗は誰も見ていないので、node を呼べないときも、アプリの画面で気づけるように記録する。
     # 記録の形は js/domain/kindle-fetch-status.js に合わせる
     if [ "${1:-}" = "fetch" ]; then

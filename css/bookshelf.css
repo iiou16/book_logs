@@ -238,6 +238,12 @@ body {
     background: #fff;
 }
 
+/* .btn-secondary は暗い背景に置く前提で文字が白いので、白地の知らせの中では見える色にする */
+.kindle-auto-import-notice .btn-secondary {
+    color: var(--text-color);
+    border-color: var(--border-color);
+}
+
 .kindle-auto-import-notice ul {
     margin: 0;
     padding: 0;
