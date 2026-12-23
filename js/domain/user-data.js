@@ -26,8 +26,6 @@ const USER_DATA_VERSION = '2.0';
  * @property {Object<string, Object>} seriesOverrides - bookId をキーにした手動のシリーズ設定
  * @property {import('./settings.js').Settings} settings
  * @property {string[]} [hiddenBooks] - 隠す本の bookId。古いデータにだけある
- * @property {string[]} [knownKindleBookIds] - 自動の取り込みで確かめ済みの、Kindle の本の ID。
- *     蔵書にない本も含む。自動で取り込んだことがなければ、項目を持たない
  * @property {string} exportDate - このユーザーデータを作った日時（ISO 8601）
  * @property {{totalBooks: number, notesCount: number}} stats - 蔵書ファイルに書かれていた冊数とメモの数
  * @property {string} version - 形式の版
@@ -40,15 +38,6 @@ const USER_DATA_VERSION = '2.0';
  */
 function isPlainObject(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-/**
- * 値が、文字列だけの配列かどうかを返す。
- * @param {*} value
- * @returns {boolean}
- */
-function isStringArray(value) {
-    return Array.isArray(value) && value.every(item => typeof item === 'string');
 }
 
 /**
@@ -129,14 +118,12 @@ function readBookshelves(bookshelves) {
  *
  * 古い版が保存したデータにない項目（本棚、メモ、並び順、シリーズ設定、設定、本棚の中の本）は、空として補う。
  * ほかの項目はそのまま持つ。シリーズ設定の中身が正しいかは確かめない。
- * 確かめ済みの Kindle の本の ID は、あるときだけ形を確かめ、ないときは補わない。
  *
  * @param {Object} stored - 保存されていたユーザーデータ
  * @returns {UserData} 設定は保存されていたまま。使う前に normalizeSettings で補うこと
  * @throws {InvalidUserDataError} 項目が正しい形でないとき
  */
 function readStoredUserData(stored) {
-    readStoredField(stored, 'knownKindleBookIds', isStringArray, null);
     return {
         ...stored,
         bookshelves: readBookshelves(readStoredField(stored, 'bookshelves', Array.isArray, [])),
@@ -156,25 +143,6 @@ function readStoredUserData(stored) {
  */
 function setMemo(userData, bookId, memo) {
     return { ...userData, notes: { ...userData.notes, [bookId]: { memo } } };
-}
-
-/**
- * 自動の取り込みで確かめ済みの、Kindle の本の ID を返す。
- * @param {UserData} userData
- * @returns {string[]|null} 確かめ済みの本の ID。自動で取り込んだことがなければ null
- */
-function findKnownKindleBookIdsOrNull(userData) {
-    return Object.hasOwn(userData, 'knownKindleBookIds') ? userData.knownKindleBookIds : null;
-}
-
-/**
- * 自動の取り込みで確かめ済みの、Kindle の本の ID を書き換える。
- * @param {UserData} userData
- * @param {string[]} knownKindleBookIds - 新しい、確かめ済みの本の ID
- * @returns {UserData}
- */
-function setKnownKindleBookIds(userData, knownKindleBookIds) {
-    return { ...userData, knownKindleBookIds };
 }
 
 /**
@@ -381,7 +349,6 @@ function renameBookReferences(userData, oldBookId, newBookId) {
 
 /**
  * 蔵書を空にしたときに、本に付いていたデータをすべて消す。表示の設定は残す。
- * 確かめ済みの Kindle の本の ID も残す。消すと、空にした蔵書へ、次の起動で Kindle の本がすべて戻るためである。
  * @param {UserData} userData
  * @returns {UserData}
  */
@@ -405,8 +372,6 @@ export {
     createUserDataFromLibraryFile,
     readStoredUserData,
     setMemo,
-    findKnownKindleBookIdsOrNull,
-    setKnownKindleBookIds,
     getBookshelf,
     addBookshelf,
     updateBookshelf,

@@ -4,6 +4,7 @@ import {
     fetchLibraryFileOrNull
 } from './adapters/data-file-source.js';
 import { GoogleBooksClient } from './adapters/google-books-client.js';
+import { KnownKindleBooksStore } from './adapters/known-kindle-books-store.js';
 import { LocalStorageLibraryRepository } from './adapters/local-storage-repository.js';
 import { migrateLegacyStorageKeys } from './adapters/storage-keys.js';
 import { isAmazonProductCode } from './domain/book.js';
@@ -205,7 +206,12 @@ function createTransferViews(parts) {
     });
     parts.importView = new ImportView({ session, getNow, onImported: refreshBookList });
     parts.kindleAutoImportView = new KindleAutoImportView({
-        session, fetchKindleBooksOrNull, fetchKindleFetchStatusOrNull, getNow, onImported: refreshBookList
+        session,
+        knownBooksStore: new KnownKindleBooksStore(localStorage),
+        fetchKindleBooksOrNull,
+        fetchKindleFetchStatusOrNull,
+        getNow,
+        onImported: refreshBookList
     });
     parts.addBookView = new AddBookView({
         session,
@@ -259,7 +265,7 @@ async function startApp() {
     parts.bookshelfSelectorView.render();
     parts.bookshelfOverviewView.render();
     // 自動の取り込みに失敗しても、読み込めた蔵書は見られるように、終わるのを待たずに起動を終える。
-    // 画面に出せない失敗は、window の unhandledrejection で受ける
+    // 失敗は、自動の取り込みが知らせの欄に出したうえで、window の unhandledrejection に届く
     parts.kindleAutoImportView.run();
 }
 

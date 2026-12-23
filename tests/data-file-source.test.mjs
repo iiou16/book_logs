@@ -174,6 +174,21 @@ describe('fetchKindleBooksOrNull', () => {
     }
 });
 
+describe('fetchKindleBooksOrNull: 通信が切れたとき', () => {
+    test('中身を受け取る途中で通信が切れたら、ファイルの場所を含む DataFileReadError を投げる', async t => {
+        t.mock.method(globalThis, 'fetch', async () => ({
+            status: 200,
+            ok: true,
+            text: async () => {
+                throw new TypeError('network error');
+            }
+        }));
+
+        await assert.rejects(fetchKindleBooksOrNull(), error =>
+            error instanceof DataFileReadError && error.message.includes('data/kindle.json'));
+    });
+});
+
 describe('fetchKindleFetchStatusOrNull', () => {
     test('取得の記録を、キャッシュを使わずに取得して返す', async t => {
         const status = { attemptedAt: '2026-12-24T04:00:00.000Z', succeeded: false, bookCount: null, errorMessage: '理由' };

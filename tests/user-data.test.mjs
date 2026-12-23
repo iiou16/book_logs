@@ -2,9 +2,8 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     addBooksToBookshelf, addBookshelf, clearBookData, createDefaultUserData, createUserDataFromLibraryFile,
-    findKnownKindleBookIdsOrNull, getBookshelf, moveBookInOrder, moveBookshelf, readStoredUserData, removeBookReferences,
-    removeBooksFromBookshelf, removeBookshelf, renameBookReferences, setBookOrder, setKnownKindleBookIds, setMemo,
-    updateBookshelf
+    getBookshelf, moveBookInOrder, moveBookshelf, readStoredUserData, removeBookReferences, removeBooksFromBookshelf,
+    removeBookshelf, renameBookReferences, setBookOrder, setMemo, updateBookshelf
 } from '../js/domain/user-data.js';
 import { BookshelfNotFoundError, InvalidUserDataError } from '../js/domain/errors.js';
 import { parseLibraryFile } from '../js/domain/library-file.js';
@@ -142,37 +141,6 @@ describe('readStoredUserData', () => {
 
     test('本棚の中の本が配列でなければ InvalidUserDataError を投げる', () => {
         assert.throws(() => readStoredUserData({ bookshelves: [{ id: 'shelf1', books: 'A' }] }), InvalidUserDataError);
-    });
-
-    test('確かめ済みの Kindle の本の ID は、あればそのまま返し、なければ補わない', () => {
-        assert.deepEqual(readStoredUserData({ knownKindleBookIds: ['A'] }).knownKindleBookIds, ['A']);
-        assert.equal(Object.hasOwn(readStoredUserData({}), 'knownKindleBookIds'), false);
-    });
-
-    for (const value of ['A', [1], null]) {
-        test(`確かめ済みの Kindle の本の ID が ${JSON.stringify(value)} なら、項目名を含む InvalidUserDataError を投げる`, () => {
-            assert.throws(() => readStoredUserData({ knownKindleBookIds: value }), error =>
-                error instanceof InvalidUserDataError && error.message.includes('knownKindleBookIds'));
-        });
-    }
-});
-
-describe('確かめ済みの Kindle の本の ID', () => {
-    test('findKnownKindleBookIdsOrNull は、自動で取り込んだことがなければ null を返す', () => {
-        assert.equal(findKnownKindleBookIdsOrNull(createUserData()), null);
-    });
-
-    test('setKnownKindleBookIds で書き換えた ID を、findKnownKindleBookIdsOrNull が返す。ほかの項目は変わらない', () => {
-        const userData = setKnownKindleBookIds(createUserData(), ['A', 'B']);
-
-        assert.deepEqual(findKnownKindleBookIdsOrNull(userData), ['A', 'B']);
-        assert.deepEqual({ ...userData, knownKindleBookIds: undefined }, { ...createUserData(), knownKindleBookIds: undefined });
-    });
-
-    test('clearBookData は、確かめ済みの ID を残す（空にした蔵書へ、Kindle の本をすべて戻さない）', () => {
-        const cleared = clearBookData(setKnownKindleBookIds(createUserData(), ['A']));
-
-        assert.deepEqual(findKnownKindleBookIdsOrNull(cleared), ['A']);
     });
 });
 

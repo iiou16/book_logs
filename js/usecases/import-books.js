@@ -4,7 +4,6 @@
 import { createKindleImportRecord } from '../domain/book.js';
 import { planKindleAutoImport } from '../domain/kindle-auto-import.js';
 import { addBooks } from '../domain/library.js';
-import { findKnownKindleBookIdsOrNull, setKnownKindleBookIds } from '../domain/user-data.js';
 
 /**
  * 取り込みの結果。
@@ -46,29 +45,41 @@ async function importKindleBooks(session, selectedBooks, importedAt) {
 }
 
 /**
+ * 確かめ済みの Kindle の本の ID の保存先。
+ * @typedef {Object} KnownKindleBooksStore
+ * @property {function(): (string[]|null)} loadOrNull - 確かめ済みの本の ID を読む。まだ保存していなければ null
+ * @property {function(readonly string[]): void} save - 確かめ済みの本の ID を保存する
+ */
+
+/**
  * 定期的に取得した Kindle の本の一覧から、まだ確かめていない新しい本を蔵書に足し、一覧の本を確かめ済みとして覚える。
  *
- * 足す本も、新しく覚える本もなければ、何も保存しない。
+ * 足す本がなければ、蔵書もユーザーデータも保存しない。新しく覚える本がなければ、確かめ済みの ID も保存しない。
+ * 蔵書を保存できなかったときは、確かめ済みの ID を保存しない。足せなかった本を、次の起動でもう一度足すためである。
  *
- * @param {import('./library-session.js').LibrarySession} session
+ * @param {{session: import('./library-session.js').LibrarySession, knownBooksStore: KnownKindleBooksStore}} stores -
+ *     本を足す蔵書と、確かめ済みの ID の保存先
  * @param {readonly import('../domain/book.js').BookRecord[]} kindleBooks - 取得した一覧の本
  * @param {number} importedAt - 取り込んだ日時（1970 年からのミリ秒）
  * @returns {Promise<import('../domain/book.js').BookRecord[]>} 蔵書に足した本。足した本がなければ空
+ * @throws {Error} 蔵書か、確かめ済みの ID を、保存できなかったとき。保存先の例外をそのまま投げる
  */
-async function autoImportKindleBooks(session, kindleBooks, importedAt) {
+async function autoImportKindleBooks({ session, knownBooksStore }, kindleBooks, importedAt) {
+    const knownBookIdsOrNull = knownBooksStore.loadOrNull();
+    let plan;
     let addedBooks = [];
     // 順番を待っている変更が先に蔵書を変えることがあるので、足す本は、変更を適用する時点の蔵書から決める
     await session.applyChange(snapshot => {
-        const knownBookIdsOrNull = findKnownKindleBookIdsOrNull(snapshot.userData);
-        const plan = planKindleAutoImport(kindleBooks, snapshot.library.books, knownBookIdsOrNull);
+        plan = planKindleAutoImport(kindleBooks, snapshot.library.books, knownBookIdsOrNull);
         addedBooks = plan.booksToAdd.map(book => createKindleImportRecord(book, importedAt));
         return {
             library: addedBooks.length === 0 ? snapshot.library : addBooks(snapshot.library, addedBooks, importedAt),
-            userData: plan.knownBookIds === knownBookIdsOrNull
-                ? snapshot.userData
-                : setKnownKindleBookIds(snapshot.userData, plan.knownBookIds)
+            userData: snapshot.userData
         };
     });
+    if (plan.knownBookIds !== knownBookIdsOrNull) {
+        knownBooksStore.save(plan.knownBookIds);
+    }
     return addedBooks;
 }
 

@@ -2,6 +2,8 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planKindleAutoImport } from '../js/domain/kindle-auto-import.js';
 import { createLibrary } from '../js/domain/library.js';
+import { CorruptStoredDataError, StoredDataWriteError } from '../js/adapters/errors.js';
+import { KnownKindleBooksStore } from '../js/adapters/known-kindle-books-store.js';
 import { autoImportKindleBooks } from '../js/usecases/import-books.js';
 import { LibrarySession } from '../js/usecases/library-session.js';
 
@@ -108,6 +110,23 @@ describe('planKindleAutoImport: 初めて自動で取り込むとき（確かめ
         assert.deepEqual(plan.booksToAdd.map(book => book.bookId), ['X', 'Y']);
     });
 
+    test('蔵書の Kindle の本のうち、いちばん新しい本と同じ日時に買った本は足さない', () => {
+        const plan = planKindleAutoImport(
+            [createKindleBook('SAME_TIME', LIBRARY_NEWEST_TIME)], [createLibraryBook('A', LIBRARY_NEWEST_TIME)], null
+        );
+
+        assert.deepEqual(plan.booksToAdd, []);
+    });
+
+    test('蔵書に Kindle の本はあるが、どれも購入日を持たなければ、比べられないので 1 冊も足さず、一覧の本を確かめ済みにする', () => {
+        const withoutTime = { ...createLibraryBook('A', OLD_TIME), acquiredTime: undefined };
+
+        const plan = planKindleAutoImport([createKindleBook('X', NEW_TIME)], [withoutTime], null);
+
+        assert.deepEqual(plan.booksToAdd, []);
+        assert.deepEqual(plan.knownBookIds, ['X']);
+    });
+
     test('購入日が数でない本は、蔵書の本と比べられないので足さない', () => {
         const withoutTime = { ...createKindleBook('NO_TIME', NEW_TIME), acquiredTime: undefined };
 
@@ -116,86 +135,166 @@ describe('planKindleAutoImport: 初めて自動で取り込むとき（確かめ
         assert.deepEqual(plan.booksToAdd, []);
     });
 
-    test('一覧が空でも、確かめ済みの ID を空の配列として返す（次からは初めての扱いにしない）', () => {
-        const plan = planKindleAutoImport([], [], null);
+    test('一覧が空なら、何も確かめていないので、確かめ済みの ID を null のままにする', () => {
+        const plan = planKindleAutoImport([], [createLibraryBook('A', LIBRARY_NEWEST_TIME)], null);
 
-        assert.deepEqual(plan.knownBookIds, []);
+        assert.equal(plan.knownBookIds, null);
+    });
+
+    test('空の一覧の次に、古い本を含む一覧を確かめても、初めての扱いのままなので、古い本を足さない', () => {
+        const libraryBooks = [createLibraryBook('A', LIBRARY_NEWEST_TIME)];
+        const afterEmptyList = planKindleAutoImport([], libraryBooks, null);
+
+        const plan = planKindleAutoImport(
+            [createKindleBook('A', LIBRARY_NEWEST_TIME), createKindleBook('OLD', OLD_TIME)], libraryBooks, afterEmptyList.knownBookIds
+        );
+
+        assert.deepEqual(plan.booksToAdd, []);
     });
 });
 
 /**
- * 保存された状態を覚えておくだけの保存先につないだセッションを作る。
+ * 保存された状態を覚えておくだけの保存先につないだセッションと、確かめ済みの ID を覚えておくだけの保存先を作る。
  * @param {Object[]} libraryBooks - 蔵書の本
- * @param {Object} userData - ユーザーデータ
+ * @param {string[]|null} knownBookIdsOrNull - 保存されている、確かめ済みの ID。まだ保存していなければ null
  */
-function createSession(libraryBooks, userData) {
+function createStores(libraryBooks, knownBookIdsOrNull) {
     const repository = { saved: [], load: async () => ({ library: null, userData: null }), save: async (snapshot, previous) => {
         repository.saved.push({ snapshot, previous });
     } };
+    const userData = { notes: { A: { memo: 'メモ' } }, bookshelves: [{ id: 'shelf', books: ['A'] }] };
     const session = new LibrarySession(repository, { library: createLibrary(libraryBooks, null), userData });
-    return { session, repository };
+    const knownBooksStore = { saved: [], loadOrNull: () => knownBookIdsOrNull, save: bookIds => {
+        knownBooksStore.saved.push(bookIds);
+    } };
+    return { session, knownBooksStore, repository };
 }
 
 describe('autoImportKindleBooks', () => {
     test('新しい本を、Kindle から取り込んだ本として蔵書に足し、足した本を返す', async () => {
-        const { session } = createSession([createLibraryBook('A', OLD_TIME)], { notes: {}, knownKindleBookIds: ['A'] });
+        const stores = createStores([createLibraryBook('A', OLD_TIME)], ['A']);
 
-        const addedBooks = await autoImportKindleBooks(session, [createKindleBook('NEW', NEW_TIME)], IMPORTED_AT);
+        const addedBooks = await autoImportKindleBooks(stores, [createKindleBook('NEW', NEW_TIME)], IMPORTED_AT);
 
         assert.deepEqual(addedBooks.map(book => book.bookId), ['NEW']);
-        const added = session.books.find(book => book.bookId === 'NEW');
+        const added = stores.session.books.find(book => book.bookId === 'NEW');
         assert.equal(added.source, 'kindle_import');
         assert.equal(added.addedDate, IMPORTED_AT);
-        assert.equal(session.library.metadata.lastImportDate, IMPORTED_AT);
+        assert.equal(stores.session.library.metadata.lastImportDate, IMPORTED_AT);
     });
 
-    test('一覧の本を、確かめ済みとしてユーザーデータに覚える', async () => {
-        const { session } = createSession([], { notes: {}, knownKindleBookIds: ['A'] });
+    test('一覧の本を、確かめ済みとして保存する', async () => {
+        const stores = createStores([], ['A']);
 
-        await autoImportKindleBooks(session, [createKindleBook('NEW', NEW_TIME)], IMPORTED_AT);
+        await autoImportKindleBooks(stores, [createKindleBook('NEW', NEW_TIME)], IMPORTED_AT);
 
-        assert.deepEqual(session.userData.knownKindleBookIds, ['A', 'NEW']);
+        assert.deepEqual(stores.knownBooksStore.saved, [['A', 'NEW']]);
     });
 
-    test('メモや本棚など、ユーザーデータのほかの項目は変えない', async () => {
-        const userData = { notes: { A: { memo: 'メモ' } }, bookshelves: [{ id: 'shelf', books: ['A'] }], knownKindleBookIds: ['A'] };
-        const { session } = createSession([createLibraryBook('A', OLD_TIME)], userData);
+    test('前からある本は、一覧の題名や読書の状態が違っていても変えない。ユーザーデータも変えない', async () => {
+        const libraryBook = createLibraryBook('A', OLD_TIME);
+        const stores = createStores([libraryBook], ['A']);
+        const userDataBefore = stores.session.userData;
+        const listedBook = { ...createKindleBook('A', OLD_TIME), title: '一覧では違う題名', readStatus: 'READ' };
 
-        await autoImportKindleBooks(session, [createKindleBook('NEW', NEW_TIME)], IMPORTED_AT);
+        await autoImportKindleBooks(stores, [listedBook, createKindleBook('NEW', NEW_TIME)], IMPORTED_AT);
 
-        assert.deepEqual(session.userData.notes, { A: { memo: 'メモ' } });
-        assert.deepEqual(session.userData.bookshelves, [{ id: 'shelf', books: ['A'] }]);
+        assert.deepEqual(stores.session.books.find(book => book.bookId === 'A'), libraryBook);
+        assert.equal(stores.session.userData, userDataBefore);
     });
 
-    test('足す本も新しく覚える本もなければ、蔵書もユーザーデータも前と同じもののままにする（保存先は何も書かない）', async () => {
-        const { session, repository } = createSession([createLibraryBook('A', OLD_TIME)], { notes: {}, knownKindleBookIds: ['A'] });
+    test('足す本も新しく覚える本もなければ、蔵書もユーザーデータも確かめ済みの ID も保存しない', async () => {
+        const stores = createStores([createLibraryBook('A', OLD_TIME)], ['A']);
 
-        const addedBooks = await autoImportKindleBooks(session, [createKindleBook('A', OLD_TIME)], IMPORTED_AT);
+        const addedBooks = await autoImportKindleBooks(stores, [createKindleBook('A', OLD_TIME)], IMPORTED_AT);
 
         assert.deepEqual(addedBooks, []);
-        const [{ snapshot, previous }] = repository.saved;
-        assert.equal(snapshot.library, previous.library);
-        assert.equal(snapshot.userData, previous.userData);
+        assert.equal(stores.repository.saved.every(({ snapshot, previous }) =>
+            snapshot.library === previous.library && snapshot.userData === previous.userData), true);
+        assert.deepEqual(stores.knownBooksStore.saved, []);
     });
 
-    test('足す本がなくても、新しく覚える本があれば、ユーザーデータだけを変える', async () => {
-        const { session, repository } = createSession([createLibraryBook('A', LIBRARY_NEWEST_TIME)], { notes: {} });
+    test('足す本がなく、新しく覚える本があるときは、確かめ済みの ID だけを保存し、蔵書とユーザーデータは保存しない', async () => {
+        const stores = createStores([createLibraryBook('A', LIBRARY_NEWEST_TIME)], null);
 
-        await autoImportKindleBooks(session, [createKindleBook('SKIPPED', OLD_TIME)], IMPORTED_AT);
+        await autoImportKindleBooks(stores, [createKindleBook('SKIPPED', OLD_TIME)], IMPORTED_AT);
 
-        const [{ snapshot, previous }] = repository.saved;
-        assert.equal(snapshot.library, previous.library);
-        assert.deepEqual(snapshot.userData.knownKindleBookIds, ['SKIPPED']);
+        assert.equal(stores.repository.saved.every(({ snapshot, previous }) =>
+            snapshot.library === previous.library && snapshot.userData === previous.userData), true);
+        assert.deepEqual(stores.knownBooksStore.saved, [['SKIPPED']]);
+    });
+
+    test('蔵書を保存できなかったら、確かめ済みの ID を保存しない（足せなかった本を、次の起動でもう一度足す）', async () => {
+        const stores = createStores([], ['A']);
+        stores.repository.save = async () => {
+            throw new StoredDataWriteError('保存できませんでした');
+        };
+
+        await assert.rejects(
+            autoImportKindleBooks(stores, [createKindleBook('NEW', NEW_TIME)], IMPORTED_AT), StoredDataWriteError
+        );
+
+        assert.deepEqual(stores.knownBooksStore.saved, []);
     });
 
     test('順番を待っていた変更が先に足した本は、重ねて足さない', async () => {
-        const { session } = createSession([], { notes: {}, knownKindleBookIds: [] });
-        const queued = session.addBooks([createLibraryBook('NEW', NEW_TIME)], null);
+        const stores = createStores([], []);
+        const queued = stores.session.addBooks([createLibraryBook('NEW', NEW_TIME)], null);
 
-        const addedBooks = await autoImportKindleBooks(session, [createKindleBook('NEW', NEW_TIME)], IMPORTED_AT);
+        const addedBooks = await autoImportKindleBooks(stores, [createKindleBook('NEW', NEW_TIME)], IMPORTED_AT);
         await queued;
 
         assert.deepEqual(addedBooks, []);
-        assert.equal(session.books.length, 1);
+        assert.equal(stores.session.books.length, 1);
+    });
+});
+
+describe('KnownKindleBooksStore', () => {
+    const KEY = 'bookLog_knownKindleBookIds';
+
+    /**
+     * 値を覚えておくだけの保存先を作る。
+     * @param {Object<string, string>} items - 最初に入っている値
+     */
+    function createStorage(items) {
+        const stored = new Map(Object.entries(items));
+        return {
+            getItem: key => stored.get(key) ?? null,
+            setItem: (key, value) => {
+                stored.set(key, value);
+            }
+        };
+    }
+
+    test('まだ保存していなければ null を返す', () => {
+        assert.equal(new KnownKindleBooksStore(createStorage({})).loadOrNull(), null);
+    });
+
+    test('保存した ID を、ユーザーデータとは別のキーに書き、読み出せる', () => {
+        const storage = createStorage({});
+        const store = new KnownKindleBooksStore(storage);
+
+        store.save(['A', 'B']);
+
+        assert.deepEqual(store.loadOrNull(), ['A', 'B']);
+        assert.equal(storage.getItem(KEY), '["A","B"]');
+    });
+
+    for (const [label, text] of [['JSON として読めない', '{"壊れた": '], ['配列でない', '{}'], ['文字列でない値を含む', '[1]']]) {
+        test(`保存されている値が${label}なら、キーの名前を含む CorruptStoredDataError を投げる`, () => {
+            const store = new KnownKindleBooksStore(createStorage({ [KEY]: text }));
+
+            assert.throws(() => store.loadOrNull(), error =>
+                error instanceof CorruptStoredDataError && error.message.includes(KEY));
+        });
+    }
+
+    test('保存先が書き込みを断ったら、StoredDataWriteError を投げる', () => {
+        const storage = createStorage({});
+        storage.setItem = () => {
+            throw new DOMException('容量の上限です', 'QuotaExceededError');
+        };
+
+        assert.throws(() => new KnownKindleBooksStore(storage).save(['A']), StoredDataWriteError);
     });
 });

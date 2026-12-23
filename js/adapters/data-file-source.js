@@ -1,4 +1,4 @@
-// アプリと同じ場所に置かれたファイル（data/ 以下の蔵書ファイル・設定ファイル・ハイライトのファイル・Kindle の本の一覧、
+// アプリと同じ場所に置かれたファイル（data/ 以下の蔵書ファイル・設定ファイル・ハイライトのファイル・Kindle の本の一覧とその取得の記録、
 // 共有ページのテンプレート）を読み込む
 import { InvalidKindleFetchStatusError } from '../domain/errors.js';
 import { parseKindleFetchStatus } from '../domain/kindle-fetch-status.js';
@@ -39,7 +39,7 @@ async function fetchFile(url, requestOptions) {
  * @param {string} url
  * @param {RequestInit} requestOptions
  * @returns {Promise<string|null>} ファイルの中身。置かれていなければ（404）null
- * @throws {DataFileReadError} サーバーに届かなかったとき、サーバーが 404 以外の失敗を返したとき
+ * @throws {DataFileReadError} サーバーに届かなかったとき、サーバーが 404 以外の失敗を返したとき、中身を受け取る途中で切れたとき
  */
 async function fetchFileTextOrNull(url, requestOptions) {
     const response = await fetchFile(url, requestOptions);
@@ -49,7 +49,15 @@ async function fetchFileTextOrNull(url, requestOptions) {
     if (!response.ok) {
         throw new DataFileReadError(`${url} を取得できませんでした（HTTP ${response.status}）`);
     }
-    return response.text();
+    try {
+        return await response.text();
+    } catch (error) {
+        // 中身を受け取る途中で通信が切れると、TypeError で拒否される
+        if (!(error instanceof TypeError)) {
+            throw error;
+        }
+        throw new DataFileReadError(`${url} を受け取る途中で、通信が切れました`, { cause: error });
+    }
 }
 
 /**

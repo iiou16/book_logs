@@ -33,8 +33,8 @@ function createFailedFetchStatus(attemptedAt, errorMessage) {
  * JSON として読んだ記録を、形を確かめて返す。
  * @param {*} value - JSON として読んだ、記録のファイルの中身
  * @returns {KindleFetchStatus}
- * @throws {InvalidKindleFetchStatusError} オブジェクトでないとき、日時として読めないとき、
- *     成功したのに冊数がないとき、失敗したのに理由がないとき
+ * @throws {InvalidKindleFetchStatusError} オブジェクトでないとき、日時として読めないとき、succeeded が真偽値でないとき、
+ *     成功したのに冊数が整数でないとき、失敗したのに理由が文字列でないとき
  */
 function parseKindleFetchStatus(value) {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) {
