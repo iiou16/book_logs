@@ -9,12 +9,13 @@
 ## タスク 1: 取得、取り込み、文書
 
 - ブランチ: `feature/kindle-auto-import`
-- 要件: R-取得-1〜6、R-取込-1〜6、R-失敗-1〜3、R-秘密-1〜3
+- 要件: R-取得-1〜6、R-取込-1〜7、R-失敗-1〜4、R-秘密-1〜3
 - 内容
   - 取得のスクリプト（`scripts/fetch-kindle-library.sh`、`scripts/kindle-fetch/`）を足す
   - `link-data-dir.sh` のリンクの対象に `kindle.json` を足す
   - 起動時の自動の取り込み（`js/domain/kindle-auto-import.js`、`js/usecases/import-books.js`、
-    `js/ui/kindle-auto-import-view.js`）と、取得の記録（`js/domain/kindle-fetch-status.js`）を足す
+    `js/adapters/known-kindle-books-store.js`、`js/ui/kindle-auto-import-view.js`）と、
+    取得の記録（`js/domain/kindle-fetch-status.js`）を足す
   - README に、設定のしかた、定期実行、取り込む本の決まり、失敗したときの対処を書く
 - 完了の条件
   - `npm test` と `npm run test:e2e` がすべて通る

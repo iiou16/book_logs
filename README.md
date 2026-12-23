@@ -167,11 +167,12 @@ book_logs/
 │   │   └── transfer-library.js # 蔵書と設定のエクスポート、蔵書ファイルの適用、蔵書のクリア
 │   ├── adapters/          # アダプター層（保存先や外部とのやり取り）
 │   │   ├── local-storage-repository.js # 蔵書とユーザーデータの、ブラウザ（localStorage）への保存と読み込み
-│   │   ├── data-file-source.js # data/ 以下のファイル（library.json・config.json・ハイライト・Kindle の本の一覧）と、共有ページのテンプレートの読み込み
+│   │   ├── data-file-source.js # data/ 以下のファイル（library.json・config.json・ハイライト・Kindle の本の一覧とその取得の記録）と、共有ページのテンプレートの読み込み
 │   │   ├── file-download.js # ファイルとしてのダウンロード
 │   │   ├── errors.js      # 保存先・ファイル・Google Books とのやり取りの失敗を表す例外
 │   │   ├── google-books-client.js # Google Books への問い合わせ（タイトル・著者・表紙）
 │   │   ├── kindle-file-parser.js # Kindle のファイルの読み込みと解析
+│   │   ├── known-kindle-books-store.js # 自動の取り込みで確かめ済みの Kindle の本の ID の、ブラウザへの保存と読み込み
 │   │   └── storage-keys.js # ブラウザ（localStorage）に保存するときのキー名と、旧いキー名からの引き継ぎ
 │   ├── ui/                # 画面の層
 │   │   ├── html.js        # 値をエスケープして HTML を組み立てる。要素に HTML を入れる、ただ 1 つの口
@@ -309,7 +310,8 @@ E2E テストが失敗したときは、実行結果のページから、原因�
 | キー | 内容 |
 | --- | --- |
 | `bookLog_library` | 蔵書 |
-| `bookLog_userData` | 本棚・メモ・並び順・手動のシリーズ設定・表示設定・自動の取り込みで確かめ済みの Kindle の本の ID |
+| `bookLog_userData` | 本棚・メモ・並び順・手動のシリーズ設定・表示設定 |
+| `bookLog_knownKindleBookIds` | 自動の取り込みで確かめ済みの Kindle の本の ID（`library.json`には書き出されません） |
 
 アプリ名が Virtual Bookshelf だったころのキー（`virtualBookshelf_library`、`virtualBookshelf_userData`）で保存されたデータは、初めて開いたときに新しいキーへ自動で引き継ぎ、旧いキーは消します。
 旧いキーと新しいキーの両方にデータがある場合は、どちらかのデータを失わないように引き継ぎを止め、画面にエラーを出します。どちらを残すか決めて、もう片方をブラウザの開発者ツール（Application → Local Storage）で消してから開き直してください。
@@ -538,7 +540,8 @@ npx playwright install chromium
 #### アプリが取り込む本
 
 - 2 回目からは、前に読んだ一覧になかった本を蔵書に足します。一度一覧で確かめた本は、蔵書から消しても、次の起動で戻りません
-- 初めて自動で取り込むときは、蔵書にある Kindle の本のどれよりも後に買った本だけを足します。それより前に買った本で蔵書にないものは、取り込まなかったか消した本とみなして足しません（足したい本は「📥 Kindleインポート」で`kindle.json`を選べば取り込めます）。蔵書に Kindle の本が 1 冊もなければ、一覧の本をすべて足します
+- 初めて自動で取り込むときは、蔵書にある、Kindle から取り込んだ本（「手動で本を追加」で入れた本は含みません）のどれよりも後に買った本だけを足します。それより前に買った本で蔵書にないものは、取り込まなかったか消した本とみなして足しません（足したい本は「📥 Kindleインポート」で`kindle.json`を選べば取り込めます）。Kindle から取り込んだ本が蔵書に 1 冊もなければ、一覧の本をすべて足します
+- 一覧で確かめた本の記録は、ブラウザごとに持ち、`library.json`には含まれません。別のブラウザで開いたときは、初めての扱いになります
 - 足すのは本だけです。前からある本のメモ・本棚・並び順・シリーズ設定は変えません
 - 取り込んだ本があると、画面の上に冊数が出ます。「💾 データエクスポート」で`library.json`に残すのは、これまでと同じです
 
@@ -549,12 +552,22 @@ npx playwright install chromium
 | 理由 | 対処 |
 | --- | --- |
 | サインインしていない、サインインの期限が切れた | `./scripts/fetch-kindle-library.sh login`でサインインし直す |
-| `node`が見つからない | `.env`の`KINDLE_NODE_BIN`に`node`の場所を書く |
+| `node`が見つからない、`node`が古すぎる | `.env`の`KINDLE_NODE_BIN`に、Node.js 22 以上の`node`の場所を書く |
+| スクリプトの引数が正しくない | 定期実行の設定で、`fetch`を指定しているかを確かめる |
+| Amazon が応答しなかった | 次の定期実行を待つ。続くときは`fetch --headed`で画面を確かめる |
+| Amazon が 0 冊の一覧を返した | 前の一覧を残しています。本が本当に 1 冊もなくなったのなら、`kindle.json`を消してから取得し直す |
 | 依存パッケージを読み込めない（`Cannot find package`） | `npm install`を実行する |
 | ブラウザを起動できない | `npx playwright install chromium`を実行する。`login`の最中など、同じプロファイルをほかで使っていないか確かめる |
-| 一覧の応答や画面を読めない | Amazon の画面の作りが変わった可能性があります。`fetch --headed`で画面を確かめてください |
+| 一覧の応答や画面を読めない | `login`でサインインし直す。直らなければ、Amazon の画面の作りが変わった可能性があるので、`fetch --headed`で画面を確かめる |
 
 取得に失敗しても、前に取得した`kindle.json`はそのまま残ります。
+
+取得は成功しているのに、アプリが`data/kindle.json`を読めないとき（リンクがない、`BOOKSHELF_DATA_DIR`の指定が違う）と、取得した冊数とアプリが読んだ一覧の冊数が違うとき（古いファイルを読んでいる）も、画面の上に知らせが出ます。`./scripts/serve.sh`で起動しているか、`.env`の`BOOKSHELF_DATA_DIR`が正しいかを確かめてください。
+
+次の場合は、画面に何も出ません。`data/kindle-fetch-status.json`の日時が進んでいるかで確かめられます。
+
+- 定期実行そのものが動いていない（PC の電源が入っていない、タスクが無効）
+- 取得の途中でプロセスが止められた
 
 ### データの永続化とバックアップ
 
