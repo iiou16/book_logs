@@ -557,6 +557,7 @@ npx playwright install chromium
 | Amazon が応答しなかった | 次の定期実行を待つ。続くときは`fetch --headed`で画面を確かめる |
 | Amazon が 0 冊の一覧を返した | 前の一覧を残しています。本が本当に 1 冊もなくなったのなら、`kindle.json`を消してから取得し直す |
 | 依存パッケージを読み込めない（`Cannot find package`） | `npm install`を実行する |
+| ブラウザの画面を出せない（`login`、`fetch --headed`） | 画面を出す仕組みが動いていません。WSL なら、Windows の PowerShell で`wsl --shutdown`を実行して WSL を起動し直す。直らなければ`wsl --update`を試す |
 | ブラウザを起動できない | `npx playwright install chromium`を実行する。`login`の最中など、同じプロファイルをほかで使っていないか確かめる |
 | 一覧の応答や画面を読めない | `login`でサインインし直す。直らなければ、Amazon の画面の作りが変わった可能性があるので、`fetch --headed`で画面を確かめる |
 

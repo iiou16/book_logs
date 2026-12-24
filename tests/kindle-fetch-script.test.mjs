@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseKindleFile } from '../js/adapters/kindle-file-parser.js';
 import {
-    KindleFetchArgumentError, KindleFetchRecordError, KindleListRejectedError, KindleResponseFormatError
+    createBrowserLaunchError, KindleBrowserLaunchError, KindleFetchArgumentError, KindleFetchRecordError,
+    KindleListRejectedError, KindleResponseFormatError
 } from '../scripts/kindle-fetch/errors.mjs';
 import { saveFetchedBooks } from '../scripts/kindle-fetch/fetch-record.mjs';
 import { writeJsonFile } from '../scripts/kindle-fetch/json-file.mjs';
@@ -353,6 +354,31 @@ describe('saveFetchedBooks', () => {
         }, ATTEMPTED_AT));
 
         assert.equal(JSON.parse(fs.readFileSync(files.statusFile, 'utf8')).succeeded, false);
+    });
+});
+
+describe('createBrowserLaunchError', () => {
+    const MISSING_DISPLAY_MESSAGE = 'browserType.launchPersistentContext: Target page, context or browser has been closed\n'
+        + 'Browser logs:\nLooks like you launched a headed browser without having a XServer running.\nCall log:\n  - <launching>';
+
+    test('画面を出す起動で、画面を出す先がなければ、WSL を起動し直す対処を含み、起動の記録を含まない例外を作る', () => {
+        const failure = new Error(MISSING_DISPLAY_MESSAGE);
+
+        const error = createBrowserLaunchError(failure, false);
+
+        assert.equal(error instanceof KindleBrowserLaunchError, true);
+        assert.match(error.message, /画面を出せません/);
+        assert.match(error.message, /wsl --shutdown/);
+        assert.doesNotMatch(error.message, /Call log|\n/);
+        assert.equal(error.cause, failure);
+    });
+
+    test('画面を出さない起動の失敗は、理由の 1 行目と、ブラウザを入れる対処を含む例外を作る', () => {
+        const error = createBrowserLaunchError(new Error("Executable doesn't exist at /chrome\nCall log:\n  - x"), true);
+
+        assert.match(error.message, /Executable doesn't exist at \/chrome/);
+        assert.match(error.message, /npx playwright install chromium/);
+        assert.doesNotMatch(error.message, /Call log|\n/);
     });
 });
 

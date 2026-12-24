@@ -81,7 +81,47 @@ class KindleFetchRecordError extends Error {
     }
 }
 
+/**
+ * ブラウザを起動できなかったことを表す。
+ */
+class KindleBrowserLaunchError extends Error {
+    /**
+     * @param {string} message - 起動できなかった理由と、対処を含むメッセージ
+     * @param {{cause?: unknown}} [options] - ブラウザを起動する部品の例外を cause に渡す
+     */
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'KindleBrowserLaunchError';
+    }
+}
+
+/** 画面を出すブラウザが、画面を出す先につながらなかったときに、ブラウザを起動する部品のメッセージに入る文言 */
+const MISSING_DISPLAY_PATTERN = /XServer|X server|\$DISPLAY/;
+
+/**
+ * ブラウザを起動する部品の例外を、理由と対処が分かる例外に変える。
+ * 部品のメッセージは、2 行目以降に起動の長い記録が付くので、1 行目だけを使う。
+ * @param {unknown} error - ブラウザを起動する部品が投げた例外
+ * @param {boolean} headless - 画面を出さずに起動しようとしたか
+ * @returns {KindleBrowserLaunchError}
+ */
+function createBrowserLaunchError(error, headless) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!headless && MISSING_DISPLAY_PATTERN.test(message)) {
+        return new KindleBrowserLaunchError(
+            'ブラウザの画面を出せません。画面を出す仕組み（WSL なら WSLg）が動いていません。'
+            + 'WSL なら、Windows の側で「wsl --shutdown」を実行して WSL を起動し直してから、もう一度実行してください',
+            { cause: error }
+        );
+    }
+    return new KindleBrowserLaunchError(
+        `ブラウザを起動できません（${message.split('\n')[0]}）。「npx playwright install chromium」を実行したかと、`
+        + '同じプロファイルをほかのブラウザが使っていないかを確かめてください',
+        { cause: error }
+    );
+}
+
 export {
     KindleSignInRequiredError, KindleResponseFormatError, KindleFetchArgumentError, KindleRequestTimeoutError,
-    KindleListRejectedError, KindleFetchRecordError
+    KindleListRejectedError, KindleFetchRecordError, KindleBrowserLaunchError, createBrowserLaunchError
 };

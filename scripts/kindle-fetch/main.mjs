@@ -2,8 +2,8 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import { AMAZON_ORIGIN, openContentList, requestOwnershipBatch, waitForSignIn } from './content-page.mjs';
 import {
-    KindleFetchArgumentError, KindleFetchRecordError, KindleListRejectedError, KindleRequestTimeoutError,
-    KindleResponseFormatError, KindleSignInRequiredError
+    KindleBrowserLaunchError, KindleFetchArgumentError, KindleFetchRecordError, KindleListRejectedError,
+    KindleRequestTimeoutError, KindleResponseFormatError, KindleSignInRequiredError
 } from './errors.mjs';
 import { saveFetchedBooks } from './fetch-record.mjs';
 import { readOptions } from './options.mjs';
@@ -20,7 +20,7 @@ const EXIT_CODE_FAILED = 1;
 const EXIT_CODE_INVALID_ARGUMENTS = 2;
 /** 理由と対処をメッセージに持つ、起こりうる失敗。これ以外の例外は、起きた場所も表示する */
 const EXPECTED_ERRORS = [
-    KindleFetchArgumentError, KindleFetchRecordError, KindleListRejectedError, KindleRequestTimeoutError,
+    KindleBrowserLaunchError, KindleFetchArgumentError, KindleFetchRecordError, KindleListRejectedError, KindleRequestTimeoutError,
     KindleResponseFormatError, KindleSignInRequiredError
 ];
 
