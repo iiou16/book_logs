@@ -65,6 +65,8 @@
 2. Kindle Cloud Readerで蔵書データをJSONファイルとしてエクスポート
 3. ブラウザで「📥 Kindleインポート」ボタンをクリックしてインポート
 
+買った本を毎回手で取り込む代わりに、定期的に自動で取り込むこともできます（後述「Kindle の購入済みの本を自動で取り込む」）。
+
 **方法2: 手動で本を追加（Amazon/Kindle）**
 
 1. 「➕ 手動追加」ボタンをクリック
@@ -151,6 +153,8 @@ book_logs/
 │   │   ├── user-data.js   # ユーザーデータ（本棚・メモ・並び順）の形と、それを変える操作
 │   │   ├── settings.js    # 表示の設定のスキーマ（項目、取りうる値、既定値）
 │   │   ├── book-list.js   # 一覧に出す本の絞り込み、並び替え、シリーズでのまとめ、ページの切り出し
+│   │   ├── kindle-auto-import.js # 定期的に取得した Kindle の本の一覧から、蔵書に自動で足す本の選び方
+│   │   ├── kindle-fetch-status.js # Kindle の本の一覧を取得した結果の記録の形
 │   │   ├── library-file.js # 蔵書ファイル（library.json）の読み込みと書き出し
 │   │   ├── highlights.js  # ハイライトのファイルからの、本文と位置の取り出し
 │   │   ├── errors.js      # ドメインの例外
@@ -159,15 +163,16 @@ book_logs/
 │   │   ├── library-session.js # 蔵書とユーザーデータの状態を持ち、操作を受けて保存し、変更を知らせる
 │   │   ├── highlights-loader.js # 本のハイライトの読み込み
 │   │   ├── series-catalog.js # 蔵書から判定した今のシリーズ（蔵書やシリーズ設定が変わるたびに判定し直す）
-│   │   ├── import-books.js # Kindle のファイルから読んだ本のうち、蔵書にない本の取り込み
+│   │   ├── import-books.js # Kindle のファイルから読んだ本の取り込み（選んだ本の取り込みと、起動時の自動の取り込み）
 │   │   └── transfer-library.js # 蔵書と設定のエクスポート、蔵書ファイルの適用、蔵書のクリア
 │   ├── adapters/          # アダプター層（保存先や外部とのやり取り）
 │   │   ├── local-storage-repository.js # 蔵書とユーザーデータの、ブラウザ（localStorage）への保存と読み込み
-│   │   ├── data-file-source.js # data/ 以下のファイル（library.json・config.json・ハイライト）と、共有ページのテンプレートの読み込み
+│   │   ├── data-file-source.js # data/ 以下のファイル（library.json・config.json・ハイライト・Kindle の本の一覧とその取得の記録）と、共有ページのテンプレートの読み込み
 │   │   ├── file-download.js # ファイルとしてのダウンロード
 │   │   ├── errors.js      # 保存先・ファイル・Google Books とのやり取りの失敗を表す例外
 │   │   ├── google-books-client.js # Google Books への問い合わせ（タイトル・著者・表紙）
 │   │   ├── kindle-file-parser.js # Kindle のファイルの読み込みと解析
+│   │   ├── known-kindle-books-store.js # 自動の取り込みで確かめ済みの Kindle の本の ID の、ブラウザへの保存と読み込み
 │   │   └── storage-keys.js # ブラウザ（localStorage）に保存するときのキー名と、旧いキー名からの引き継ぎ
 │   ├── ui/                # 画面の層
 │   │   ├── html.js        # 値をエスケープして HTML を組み立てる。要素に HTML を入れる、ただ 1 つの口
@@ -196,6 +201,7 @@ book_logs/
 │   │   ├── bookshelf-membership.js # 本やシリーズを、本棚に足す・本棚から外す操作
 │   │   ├── bookshelf-label.js # 本棚の、絵文字つきの名前の出し方
 │   │   ├── import-view.js # Kindle の取り込みの画面（ファイルを選ぶ、取り込む本を選ぶ）
+│   │   ├── kindle-auto-import-view.js # 起動時の、Kindle の本の自動の取り込みと、その結果の知らせ
 │   │   ├── add-book-view.js # 本を手で足す画面
 │   │   ├── product-code-book-form.js # 本を手で足す画面の、商品コードの欄
 │   │   ├── google-book-form.js # 本を手で足す画面の、Google Play Books の欄
@@ -208,19 +214,23 @@ book_logs/
 │   └── bookshelf_*.html   # 生成された静的本棚ページ
 ├── data/
 │   ├── library.json    # メイン蔵書データ（Git管理外）
+│   ├── kindle.json     # 定期的に取得した、Kindle の購入済みの本の一覧（Git管理外）
+│   ├── kindle-fetch-status.json # Kindle の本の一覧を取得した結果の記録（Git管理外・取得のたびに書き換わる）
 │   ├── config.json     # ユーザー設定
 │   ├── highlights-index.json # ハイライトファイルのASINマッピング（Git管理外・再生成可）
 │   ├── KindleHighlights/  # ハイライトMarkdownファイル（元ファイル・Git管理外）
 │   └── HighlightsASCII/   # ASCIIファイル名のハイライト（Web表示用・Git管理外・再生成可）
 ├── scripts/
 │   ├── generate-highlights-index.sh # ハイライトインデックス生成スクリプト
+│   ├── fetch-kindle-library.sh # Kindle の購入済みの本の一覧を取得して kindle.json に保存
+│   ├── kindle-fetch/      # fetch-kindle-library.sh が呼ぶ、取得の処理（Node.js と Playwright）
 │   ├── serve.sh           # .env の設定でローカルサーバーを起動
 │   ├── link-data-dir.sh   # 個人データを外部フォルダに置くためのリンク作成スクリプト
 │   └── _env.sh            # .env 読み込みの共通処理
 ├── sample/
 │   └── sample_books.json  # サンプル蔵書データ（参考用）
 ├── tests/                  # ユニットテスト（node --test）と E2E テスト（tests/e2e/、Playwright）
-├── package.json           # テスト実行用のスクリプトと E2E テスト用の依存パッケージ
+├── package.json           # テスト実行用のスクリプトと、E2E テスト・Kindle の本の一覧の取得に使う依存パッケージ
 ├── playwright.config.js   # E2E テストの設定
 ├── .github/workflows/      # PR ごとにテストを流す CI（GitHub Actions）
 ├── .env.example           # ローカル設定の見本（コピーして .env を作る）
@@ -301,6 +311,7 @@ E2E テストが失敗したときは、実行結果のページから、原因�
 | --- | --- |
 | `bookLog_library` | 蔵書 |
 | `bookLog_userData` | 本棚・メモ・並び順・手動のシリーズ設定・表示設定 |
+| `bookLog_knownKindleBookIds` | 自動の取り込みで確かめ済みの Kindle の本の ID（`library.json`には書き出されません） |
 
 アプリ名が Virtual Bookshelf だったころのキー（`virtualBookshelf_library`、`virtualBookshelf_userData`）で保存されたデータは、初めて開いたときに新しいキーへ自動で引き継ぎ、旧いキーは消します。
 旧いキーと新しいキーの両方にデータがある場合は、どちらかのデータを失わないように引き継ぎを止め、画面にエラーを出します。どちらを残すか決めて、もう片方をブラウザの開発者ツール（Application → Local Storage）で消してから開き直してください。
@@ -472,6 +483,93 @@ git push origin main
 
 生成時に表示される公開URLは、いま本棚を開いているURLをもとに作られます。ローカルで生成した場合は`http://localhost:8000/static/...`になるため、共有するときは`http://localhost:8000/`の部分をGitHub PagesのURLに置き換えてください。
 
+### Kindle の購入済みの本を自動で取り込む（オプション）
+
+買った本を、手で操作せずに蔵書へ足す仕組みです。次の 2 つを組み合わせます。
+
+- `scripts/fetch-kindle-library.sh`が、Amazon の「コンテンツと端末の管理」から購入済みの本の一覧を取得し、`kindle.json`に保存する。これを 1 日 1 回ほど定期実行する
+- アプリが、起動（ページの読み込み）のたびに`data/kindle.json`を読み、新しい本を蔵書に足す
+
+#### 使う前に知っておくこと
+
+- Amazon の利用規約は、ロボットなどによる自動のデータ取得を禁じています。自分の購入履歴の取得でも、アカウントが制限される可能性があります。使うかどうかは自分で判断し、取得は 1 日 1 回ほどに抑えてください
+- 対象は日本の Amazon（amazon.co.jp）で購入した Kindle 本です
+- サインインの情報（Cookie）は、専用のブラウザのプロファイル（既定`~/.local/share/book_logs/kindle-profile`、`.env`の`KINDLE_PROFILE_DIR`で変更可）に保存されます。このフォルダを、同期フォルダやリポジトリの中に置かないでください
+
+#### 初回の設定
+
+Node.js（22 以上）が必要です。
+
+```bash
+# 依存パッケージと、取得に使うブラウザ（Chromium）を入れる
+npm install
+npx playwright install chromium
+
+# ブラウザが開くので、Amazon にサインインする（2 段階認証もここで行う）。本の一覧の画面が出ると自動で閉じる
+./scripts/fetch-kindle-library.sh login
+
+# 一覧を取得する
+./scripts/fetch-kindle-library.sh fetch
+```
+
+`login`は画面のあるブラウザを開くので、画面を出せる環境（WSL なら WSLg）で実行します。
+`fetch`は画面を出さずに動きます。うまく取得できないときは、`fetch --headed`で画面を出して様子を確かめられます。
+
+`kindle.json`は、`.env`の`BOOKSHELF_DATA_DIR`があればその中に、なければ`data/`に保存されます。`BOOKSHELF_DATA_DIR`を使っている場合は、`./scripts/serve.sh`で起動すると`data/kindle.json`からのリンクが作られます。
+
+`data/kindle.json`を実ファイルで置いたまま`BOOKSHELF_DATA_DIR`へ取得すると、両方にファイルができ、`./scripts/serve.sh`が「両方が存在します」で止まります。そのときは`data/kindle.json`を消してください（保存先のほうが新しい一覧です）。
+
+#### 定期実行
+
+`./scripts/fetch-kindle-library.sh fetch`を、1 日 1 回ほど実行するように登録します。
+
+定期実行では`node`に PATH が通っていないことがあります（nvm で入れた場合など）。そのときは、`.env`の`KINDLE_NODE_BIN`に`node`の場所を絶対パスで書きます（`which node`で調べられます）。`node`が見つからないときも、失敗として記録され、アプリの画面に出ます。
+
+**Windows のタスクスケジューラ（WSL を使っている場合）**: WSL が起動していなくても、実行時に起動されます。「プログラム/スクリプト」に`wsl.exe`、「引数の追加」に次を指定します（パスは環境に合わせて書き換える）。
+
+```text
+-e /home/<ユーザー名>/book_logs/scripts/fetch-kindle-library.sh fetch
+```
+
+**cron（Linux / macOS、または常時起動している WSL）**:
+
+```cron
+0 4 * * * /home/<ユーザー名>/book_logs/scripts/fetch-kindle-library.sh fetch
+```
+
+#### アプリが取り込む本
+
+- 2 回目からは、前に読んだ一覧になかった本を蔵書に足します。一度一覧で確かめた本は、蔵書から消しても、次の起動で戻りません
+- 初めて自動で取り込むときは、蔵書にある、Kindle から取り込んだ本（「手動で本を追加」で入れた本は含みません）のどれよりも後に買った本だけを足します。それより前に買った本で蔵書にないものは、取り込まなかったか消した本とみなして足しません（足したい本は「📥 Kindleインポート」で`kindle.json`を選べば取り込めます）。Kindle から取り込んだ本が蔵書に 1 冊もなければ、一覧の本をすべて足します
+- 一覧で確かめた本の記録は、ブラウザごとに持ち、`library.json`には含まれません。別のブラウザで開いたときは、初めての扱いになります
+- 足すのは本だけです。前からある本のメモ・本棚・並び順・シリーズ設定は変えません
+- 取り込んだ本があると、画面の上に冊数が出ます。「💾 データエクスポート」で`library.json`に残すのは、これまでと同じです
+
+#### 取得に失敗したとき
+
+取得の結果は`data/kindle-fetch-status.json`に記録されます。最後の取得が失敗していると、アプリの画面の上に、失敗した日時と理由が出ます（次に取得が成功するまで出続けます）。
+
+| 理由 | 対処 |
+| --- | --- |
+| サインインしていない、サインインの期限が切れた | `./scripts/fetch-kindle-library.sh login`でサインインし直す |
+| `node`が見つからない、`node`が古すぎる | `.env`の`KINDLE_NODE_BIN`に、Node.js 22 以上の`node`の場所を書く |
+| スクリプトの引数が正しくない | 定期実行の設定で、`fetch`を指定しているかを確かめる |
+| Amazon が応答しなかった | 次の定期実行を待つ。続くときは`fetch --headed`で画面を確かめる |
+| Amazon が 0 冊の一覧を返した | 前の一覧を残しています。本が本当に 1 冊もなくなったのなら、`kindle.json`を消してから取得し直す |
+| 依存パッケージを読み込めない（`Cannot find package`） | `npm install`を実行する |
+| ブラウザの画面を出せない（`login`、`fetch --headed`） | 画面を出す仕組みが動いていません。WSL なら、Windows の PowerShell で`wsl --shutdown`を実行して WSL を起動し直す。直らなければ`wsl --update`を試す |
+| ブラウザを起動できない | `npx playwright install chromium`を実行する。`login`の最中など、同じプロファイルをほかで使っていないか確かめる |
+| 一覧の応答や画面を読めない | `login`でサインインし直す。直らなければ、Amazon の画面の作りが変わった可能性があるので、`fetch --headed`で画面を確かめる |
+
+取得に失敗しても、前に取得した`kindle.json`はそのまま残ります。
+
+取得は成功しているのに、アプリが`data/kindle.json`を読めないとき（リンクがない、`BOOKSHELF_DATA_DIR`の指定が違う）と、取得した冊数とアプリが読んだ一覧の冊数が違うとき（古いファイルを読んでいる）も、画面の上に知らせが出ます。`./scripts/serve.sh`で起動しているか、`.env`の`BOOKSHELF_DATA_DIR`が正しいかを確かめてください。
+
+次の場合は、画面に何も出ません。`data/kindle-fetch-status.json`の日時が進んでいるかで確かめられます。
+
+- 定期実行そのものが動いていない（PC の電源が入っていない、タスクが無効）
+- 取得の途中でプロセスが止められた
+
 ### データの永続化とバックアップ
 
 ブラウザで付けたメモ・本棚は、まずブラウザのローカルストレージに保存されます。ファイルとして残すには次の手順を行います。
@@ -502,7 +600,7 @@ git push origin main
 
 リンクだけを作り直したい場合は`./scripts/link-data-dir.sh`を実行します。保存先は「引数 → 環境変数`BOOKSHELF_DATA_DIR` → `.env`」の順で決まります。
 
-- 対象は`data/library.json`と`data/KindleHighlights/`です（`HighlightsASCII/`と`highlights-index.json`は`generate-highlights-index.sh`で再生成できるため対象外）
+- 対象は`data/library.json`・`data/KindleHighlights/`・`data/kindle.json`です（`HighlightsASCII/`と`highlights-index.json`は`generate-highlights-index.sh`で再生成でき、`kindle-fetch-status.json`は取得のたびに書き換わるため対象外）
 - `data/`に実ファイルがあり、指定先に同名のものがなければ指定先へ移動します。両方にある場合は上書きせずに中断します
 - 以後は「💾 データエクスポート」したファイルを、指定したフォルダの`library.json`に上書き保存します
 
@@ -518,6 +616,7 @@ git push origin main
 - 蔵書データ（`data/library.json`など）は既定でGit管理外（公開リポジトリにも含まれない）
 - 公開設定しない限り個人メモは非公開
 - サーバーサイド処理なし（完全クライアントサイド）
+- Kindle の本の自動取得を使う場合、Amazon のサインインの情報はリポジトリの外のフォルダ（既定`~/.local/share/book_logs/kindle-profile`）にだけ保存
 
 ## 🤝 カスタマイズのヒント
 

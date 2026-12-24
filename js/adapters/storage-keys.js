@@ -4,10 +4,12 @@
  * localStorage に保存するデータのキー名。
  * - library: 蔵書
  * - userData: 本棚・メモ・並び順・手動のシリーズ設定・表示設定
+ * - knownKindleBookIds: 自動の取り込みで確かめ済みの、Kindle の本の ID
  */
 const STORAGE_KEYS = Object.freeze({
     library: 'bookLog_library',
-    userData: 'bookLog_userData'
+    userData: 'bookLog_userData',
+    knownKindleBookIds: 'bookLog_knownKindleBookIds'
 });
 
 /**
