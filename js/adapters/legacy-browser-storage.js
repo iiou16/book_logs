@@ -2,12 +2,17 @@
 import { createBookRecord } from '../domain/book.js';
 import { createLibrary } from '../domain/library.js';
 import { InvalidBookRecordError } from '../domain/errors.js';
+import { isPlainObject } from '../domain/plain-object.js';
 import { CorruptStoredDataError, StoredDataWriteError } from './errors.js';
 import { LEGACY_STORAGE_KEYS, STORAGE_KEYS, migrateLegacyStorageKeys } from './storage-keys.js';
 
-/** データを保存していたキー。さらに旧い名前のキーも含む */
-const DATA_KEYS = Object.freeze([
-    STORAGE_KEYS.library, STORAGE_KEYS.userData, STORAGE_KEYS.knownKindleBookIds, ...Object.values(LEGACY_STORAGE_KEYS)
+/**
+ * 蔵書かユーザーデータを保存していたキー。さらに旧い名前のキーも含む。
+ * 確かめ済みの Kindle の本の ID のキーは含めない。何も変えていないブラウザにも書かれていて、
+ * それだけでは、利用者が取り込むかどうかを決めるデータにならないためである。
+ */
+const USER_EDITED_DATA_KEYS = Object.freeze([
+    STORAGE_KEYS.library, STORAGE_KEYS.userData, ...Object.values(LEGACY_STORAGE_KEYS)
 ]);
 
 /**
@@ -19,14 +24,9 @@ const DATA_KEYS = Object.freeze([
  */
 
 /**
- * 値が、キーと値を持つふつうのオブジェクトかどうかを返す。
- * @param {*} value
- * @returns {boolean} null と配列は false
+ * データをブラウザに保存していたころのデータの読み取り口。
+ * データは読むだけで、書き換えない。書くのは、取り込み済みの印と、さらに旧い名前のキーからの移し替えだけである。
  */
-function isPlainObject(value) {
-    return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 class LegacyBrowserStorage {
     /**
      * @param {Storage} storage - データを保存していた場所。ブラウザでは localStorage を渡す
@@ -36,12 +36,19 @@ class LegacyBrowserStorage {
     }
 
     /**
-     * データベースへ取り込んでいないデータが、ブラウザに残っているかを返す。
-     * @returns {boolean} データのキーが 1 つでもあり、取り込み済みの印がなければ true
+     * データベースへ取り込んでいない蔵書かユーザーデータが、ブラウザに残っているかを返す。
+     * @returns {boolean} 蔵書かユーザーデータのキーが 1 つでもあり、取り込み済みの印がなければ true
      */
     hasUnimportedData() {
         return this.storage.getItem(STORAGE_KEYS.importedToDatabaseAt) === null
-            && DATA_KEYS.some(key => this.storage.getItem(key) !== null);
+            && USER_EDITED_DATA_KEYS.some(key => this.storage.getItem(key) !== null);
+    }
+
+    /**
+     * 取り込み済みの印を消す。印を付けた後で、取り込みに失敗したときに呼ぶ。
+     */
+    unmarkImported() {
+        this.storage.removeItem(STORAGE_KEYS.importedToDatabaseAt);
     }
 
     /**
@@ -82,8 +89,9 @@ class LegacyBrowserStorage {
     }
 
     /**
-     * @returns {import('../domain/library.js').Library|null}
-     * @throws {CorruptStoredDataError}
+     * ブラウザに残っている蔵書を読む。
+     * @returns {import('../domain/library.js').Library|null} 保存していなければ null
+     * @throws {CorruptStoredDataError} JSON として読めないとき、形が違うとき、本として扱えないデータを含むとき
      */
     loadLibraryOrNull() {
         const stored = this.readObjectOrNull(STORAGE_KEYS.library, '蔵書');
@@ -111,7 +119,8 @@ class LegacyBrowserStorage {
     }
 
     /**
-     * @returns {string[]|null}
+     * ブラウザに残っている、確かめ済みの Kindle の本の ID を読む。
+     * @returns {string[]|null} 保存していなければ null
      * @throws {CorruptStoredDataError} JSON として読めないとき、文字列の配列でないとき
      */
     loadKnownKindleBookIdsOrNull() {

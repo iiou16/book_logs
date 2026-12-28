@@ -15,6 +15,20 @@ class InvalidBookRecordError extends Error {
 }
 
 /**
+ * ブラウザに残っているデータが、蔵書とユーザーデータの両方をそろえていないことを表す。
+ * そろっていないデータで保存先を置き換えると、足りないほうが失われるので、置き換えを断るときに投げる。
+ */
+class IncompleteLegacyDataError extends Error {
+    /**
+     * @param {string} message - 何が残っていないかを含むメッセージ
+     */
+    constructor(message) {
+        super(message);
+        this.name = 'IncompleteLegacyDataError';
+    }
+}
+
+/**
  * 蔵書ファイル（library.json）の中身が、決められた形でないことを表す。
  */
 class InvalidLibraryFileError extends Error {
@@ -126,6 +140,7 @@ class InvalidKindleFetchStatusError extends Error {
 
 export {
     InvalidBookRecordError,
+    IncompleteLegacyDataError,
     InvalidLibraryFileError,
     BookNotFoundError,
     DuplicateBookError,

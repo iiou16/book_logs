@@ -170,13 +170,29 @@ describe('LegacyBrowserStorage: 取り込み済みの印', () => {
     });
 
     for (const key of [
-        STORAGE_KEYS.library, STORAGE_KEYS.userData, STORAGE_KEYS.knownKindleBookIds,
-        LEGACY_STORAGE_KEYS.library, LEGACY_STORAGE_KEYS.userData
+        STORAGE_KEYS.library, STORAGE_KEYS.userData, LEGACY_STORAGE_KEYS.library, LEGACY_STORAGE_KEYS.userData
     ]) {
         test(`${key} にデータがあり、印がなければ、取り込んでいないデータがある`, () => {
             assert.equal(new LegacyBrowserStorage(createStorage({ [key]: '{}' })).hasUnimportedData(), true);
         });
     }
+
+    test('確かめ済みの Kindle の本の ID だけが残っていても、取り込んでいないデータはない', () => {
+        const storage = createStorage({ [STORAGE_KEYS.knownKindleBookIds]: '["K1"]' });
+
+        assert.equal(new LegacyBrowserStorage(storage).hasUnimportedData(), false);
+    });
+
+    test('印を消すと、取り込んでいないデータがある状態に戻り、データは消えない', () => {
+        const storage = createStorage({ [STORAGE_KEYS.library]: JSON.stringify(LIBRARY) });
+        const legacyStorage = new LegacyBrowserStorage(storage);
+        legacyStorage.markImported(MARKED_AT);
+
+        legacyStorage.unmarkImported();
+
+        assert.equal(legacyStorage.hasUnimportedData(), true);
+        assert.equal(storage.getItem(STORAGE_KEYS.library), JSON.stringify(LIBRARY));
+    });
 
     test('印を付けると、取り込んでいないデータはなくなり、データは消えない（R-移行-4）', () => {
         const storage = createStorage({ [STORAGE_KEYS.library]: JSON.stringify(LIBRARY) });

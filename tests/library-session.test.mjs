@@ -311,7 +311,7 @@ describe('openLibrarySession', () => {
      */
     function createSources(stored, { legacy = {}, libraryFile = null, config = {} } = {}) {
         const legacyData = { library: null, userData: null, knownKindleBookIds: null, ...legacy };
-        const hasLegacyData = Object.values(legacyData).some(value => value !== null);
+        const hasLegacyData = legacyData.library !== null || legacyData.userData !== null;
         const sources = {
             fetchCount: 0,
             legacyLoadCount: 0,
@@ -325,6 +325,9 @@ describe('openLibrarySession', () => {
                 hasUnimportedData: () => hasLegacyData && sources.markedAt.length === 0,
                 markImported: markedAt => {
                     sources.markedAt.push(markedAt);
+                },
+                unmarkImported: () => {
+                    sources.markedAt.length = 0;
                 }
             },
             fetchLibraryFileOrNull: async () => {

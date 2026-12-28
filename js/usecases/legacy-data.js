@@ -1,4 +1,5 @@
 // データをブラウザ（localStorage）に保存していたころのデータと、蔵書ファイルを、保存先（サーバーのデータベース）へ取り込む
+import { IncompleteLegacyDataError } from '../domain/errors.js';
 import { createEmptyLibrary, createLibraryFromFile } from '../domain/library.js';
 import { createDefaultUserData, createUserDataFromLibraryFile, readStoredUserData } from '../domain/user-data.js';
 
@@ -17,8 +18,9 @@ import { createDefaultUserData, createUserDataFromLibraryFile, readStoredUserDat
  * @typedef {Object} LegacyStorage
  * @property {() => {library: import('../domain/library.js').Library|null, userData: Object|null, knownKindleBookIds: string[]|null}} load -
  *     ブラウザに残っているデータを読む。保存していないものは null。壊れていれば例外
- * @property {() => boolean} hasUnimportedData - 保存先へ取り込んでいないデータが、ブラウザに残っているか
+ * @property {() => boolean} hasUnimportedData - 保存先へ取り込んでいない蔵書かユーザーデータが、ブラウザに残っているか
  * @property {(markedAt: Date) => void} markImported - ブラウザに残っているデータに、取り込み済みの印を付ける。データは消さない
+ * @property {() => void} unmarkImported - 取り込み済みの印を消す
  */
 
 /**
@@ -77,24 +79,63 @@ function createInitialUserData(libraryFile, createdAt) {
 }
 
 /**
- * ブラウザに残っているデータと蔵書ファイルを、保存先へ取り込む。
+ * ブラウザに残っているデータだけから、保存先を置き換えるデータを組み立てる。
  *
- * 取り込めたら、ブラウザに残っているデータに、取り込み済みの印を付ける（ブラウザにデータがなかったなら、何も書かない）。
- * 取り込めなかったら、保存先も、ブラウザに残っているデータも変えない。
+ * 蔵書ファイルからは補わない。補うと、利用者が「このブラウザのデータ」と思って選んだ置き換えで、
+ * 保存先の蔵書やメモが、蔵書ファイルの内容や空のデータに置き換わってしまうためである。
+ *
+ * @param {LegacyStorage} legacyStorage
+ * @returns {LegacyData}
+ * @throws {IncompleteLegacyDataError} 蔵書とユーザーデータのどちらかが、ブラウザに残っていないとき
+ * @throws ブラウザに残っているデータが読めないとき、形が不正なときに、読んだ側の例外をそのまま投げる
+ */
+function readBrowserDataForReplacement(legacyStorage) {
+    const stored = legacyStorage.load();
+    if (stored.library === null || stored.userData === null) {
+        const missing = stored.library === null ? '蔵書' : 'メモ・本棚などのユーザーデータ';
+        throw new IncompleteLegacyDataError(
+            `このブラウザには${missing}が残っていないため、このブラウザのデータだけでは置き換えられません`
+        );
+    }
+    return {
+        library: stored.library,
+        userData: readStoredUserData(stored.userData),
+        knownKindleBookIds: stored.knownKindleBookIds
+    };
+}
+
+/**
+ * ブラウザに残っているデータを、保存先へ取り込む。
+ *
+ * 取り込めたら、ブラウザに残っているデータに、取り込み済みの印が付いている（ブラウザに蔵書もユーザーデータもなかったなら、
+ * 何も書かない）。取り込めなかったら、保存先も、ブラウザに残っているデータも変えない。
  *
  * @param {LegacyImportSources} sources
  * @param {Date} importedAt - 取り込んだ日時
- * @param {{replaceExisting: boolean}} options - replaceExisting が true なら、取り込み済みの保存先の中身を置き換える。
- *     false なら、取り込み済みのときに、保存先の例外で拒否する
+ * @param {{replaceExisting: boolean}} options - replaceExisting が false なら、まだ何も取り込んでいない保存先へ取り込む。
+ *     ブラウザに残っていない蔵書やユーザーデータは蔵書ファイルから補い、保存先が取り込み済みなら、保存先の例外で拒否する。
+ *     true なら、取り込み済みの保存先の中身を、ブラウザに残っているデータだけで置き換える
  * @returns {Promise<LegacyData>} 取り込んだデータ
- * @throws 読めないとき、形が不正なとき、取り込めなかったとき、印を付けられなかったときに、読んだ側・書いた側の例外をそのまま投げる
+ * @throws {IncompleteLegacyDataError} 置き換えるときに、蔵書とユーザーデータのどちらかが、ブラウザに残っていないとき
+ * @throws 読めないとき、形が不正なとき、印を付けられなかったとき、取り込めなかったときに、読んだ側・書いた側の例外をそのまま投げる
  */
 async function importLegacyData({ repository, legacyStorage, fetchLibraryFileOrNull }, importedAt, { replaceExisting }) {
     const hadBrowserData = legacyStorage.hasUnimportedData();
-    const legacyData = await readLegacyData({ legacyStorage, fetchLibraryFileOrNull }, importedAt);
-    await repository.importData(legacyData, { replaceExisting });
+    const legacyData = replaceExisting
+        ? readBrowserDataForReplacement(legacyStorage)
+        : await readLegacyData({ legacyStorage, fetchLibraryFileOrNull }, importedAt);
+    // 印は、取り込みより先に付ける。後に付けると、取り込めたのに印を書けなかったときに、
+    // 保存先が変わったことを呼び出し元が知らないまま、古い内容で動き続けてしまう
     if (hadBrowserData) {
         legacyStorage.markImported(importedAt);
+    }
+    try {
+        await repository.importData(legacyData, { replaceExisting });
+    } catch (error) {
+        if (hadBrowserData) {
+            legacyStorage.unmarkImported();
+        }
+        throw error;
     }
     return legacyData;
 }

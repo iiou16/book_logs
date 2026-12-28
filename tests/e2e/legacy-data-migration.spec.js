@@ -310,6 +310,14 @@ test.describe('取り込み済みのデータベースを、取り込んでい�
         await expect(legacyDataNotice(page)).toBeVisible();
     });
 
+    test('確かめ済みの ID だけが残っているブラウザでは、知らせを出さない', async ({ page }) => {
+        const knownIdsOnly = { [STORAGE_KEYS.knownKindleBookIds]: JSON.stringify(BROWSER_KNOWN_KINDLE_BOOK_IDS) };
+
+        await openWithBrowserData(page, knownIdsOnly, FIXTURE_BOOK_COUNT);
+
+        await expect(legacyDataNotice(page)).toBeHidden();
+    });
+
     test('データのないブラウザでは、知らせを出さない', async ({ page }) => {
         await openWithBrowserData(page, {}, FIXTURE_BOOK_COUNT);
 
@@ -421,6 +429,32 @@ test.describe('「このブラウザのデータで置き換える」', () => {
             await expect.poll(() => dialogMessages).toHaveLength(2);
 
             await expect(legacyDataNotice(page)).toBeVisible();
+        });
+    });
+
+    test.describe('ブラウザに蔵書だけが残っていて、ユーザーデータが残っていないとき', () => {
+        const libraryOnlyItems = { [STORAGE_KEYS.library]: JSON.stringify(BROWSER_LIBRARY) };
+
+        test('足りないデータを library.json で補わずに、置き換えを断り、理由を知らせる', async ({ page }) => {
+            await openWithBrowserData(page, libraryOnlyItems, FIXTURE_BOOK_COUNT);
+
+            await page.locator('#legacy-data-replace').click();
+
+            await expect.poll(() => dialogMessages).toHaveLength(2);
+            expect(dialogMessages[1]).toContain('データベースを置き換えられませんでした');
+            expect(dialogMessages[1]).toContain('メモ・本棚などのユーザーデータが残っていない');
+        });
+
+        test('データベースも、ブラウザのデータも変わらない', async ({ page }) => {
+            const storedBeforeReplace = await readStoredData(page);
+            await openWithBrowserData(page, libraryOnlyItems, FIXTURE_BOOK_COUNT);
+
+            await page.locator('#legacy-data-replace').click();
+            await expect.poll(() => dialogMessages).toHaveLength(2);
+
+            expect({ stored: await readStoredData(page), browser: await readBrowserStorage(page) }).toEqual({
+                stored: storedBeforeReplace, browser: libraryOnlyItems
+            });
         });
     });
 
