@@ -15,12 +15,13 @@ function describeError(error) {
 }
 
 /**
- * 前に書き出した一覧の冊数を返す。
+ * 前に書き出した一覧を読む。
  * @param {string} booksFile - 本の一覧のファイル
- * @returns {number} 前の一覧の冊数。ファイルがないとき、本の配列として読めないときは 0（置き換えてよい）
+ * @returns {Object[]} 前の一覧の本。ファイルがないときと、asin を持つ本の配列として読めないときは、空の配列
+ *     （前の一覧がないものとして、すべてを取得し直せばよい）
  * @throws {Error} ファイルはあるのに開けないとき。Node.js のファイル操作の例外をそのまま投げる
  */
-function countPreviousBooks(booksFile) {
+function readPreviousEntries(booksFile) {
     let text;
     try {
         text = fs.readFileSync(booksFile, 'utf8');
@@ -28,31 +29,34 @@ function countPreviousBooks(booksFile) {
         if (error.code !== 'ENOENT') {
             throw error;
         }
-        return 0;
+        return [];
     }
+    let previousEntries;
     try {
-        const previousBooks = JSON.parse(text);
-        return Array.isArray(previousBooks) ? previousBooks.length : 0;
+        previousEntries = JSON.parse(text);
     } catch (error) {
         if (!(error instanceof SyntaxError)) {
             throw error;
         }
-        return 0;
+        return [];
     }
+    const isEntryList = Array.isArray(previousEntries)
+        && previousEntries.every(entry => entry !== null && typeof entry === 'object' && typeof entry.asin === 'string');
+    return isEntryList ? previousEntries : [];
 }
 
 /**
  * 取得した一覧が空で、前の一覧に本があるなら、置き換えを断る。
  * Amazon の側の変更や不具合で 0 冊が返ったときに、前の一覧を空で置き換えると、気づく手がかりがなくなるためである。
- * @param {string} booksFile - 本の一覧のファイル
+ * @param {string} booksFile - 本の一覧のファイル。メッセージに出す
  * @param {readonly Object[]} entries - 取得した本
+ * @param {readonly Object[]} previousEntries - 前の一覧の本
  * @throws {KindleListRejectedError} 取得した一覧が空で、前の一覧に本があるとき
  */
-function rejectUnexpectedEmptyList(booksFile, entries) {
-    const previousBookCount = entries.length === 0 ? countPreviousBooks(booksFile) : 0;
-    if (previousBookCount > 0) {
+function rejectUnexpectedEmptyList(booksFile, entries, previousEntries) {
+    if (entries.length === 0 && previousEntries.length > 0) {
         throw new KindleListRejectedError(
-            `Amazon が 0 冊の一覧を返したため、前の一覧（${previousBookCount} 冊）を残しました。`
+            `Amazon が 0 冊の一覧を返したため、前の一覧（${previousEntries.length} 冊）を残しました。`
             + `本が本当に 1 冊もなくなったのなら、${booksFile} を消してから取得し直してください`
         );
     }
@@ -84,7 +88,8 @@ function recordFailure(statusFile, attemptedAt, fetchError) {
  * 取得か書き出しに失敗したときと、前の一覧に本があるのに 0 冊が返ったときは、本の一覧のファイルを前のまま残す。
  *
  * @param {{booksFile: string, statusFile: string}} files - 本の一覧を書き出すファイルと、結果を記録するファイル
- * @param {function(): Promise<import('./ownership-data.mjs').KindleFileEntry[]>} fetchEntries - 購入済みの本をすべて取得する関数
+ * @param {function(Object[]): Promise<import('./ownership-data.mjs').KindleFileEntry[]>} fetchEntries -
+ *     前の一覧の本（なければ空の配列）を受け取り、購入済みの本のすべての一覧を返す関数
  * @param {Date} attemptedAt - 取得を試みた日時として記録する時刻
  * @returns {Promise<number>} 書き出した本の冊数
  * @throws {Error} 取得か書き出しに失敗したとき。失敗を記録してから、元の例外をそのまま投げる
@@ -95,8 +100,9 @@ function recordFailure(statusFile, attemptedAt, fetchError) {
 async function saveFetchedBooks({ booksFile, statusFile }, fetchEntries, attemptedAt) {
     let entries;
     try {
-        entries = await fetchEntries();
-        rejectUnexpectedEmptyList(booksFile, entries);
+        const previousEntries = readPreviousEntries(booksFile);
+        entries = await fetchEntries(previousEntries);
+        rejectUnexpectedEmptyList(booksFile, entries, previousEntries);
         writeJsonFile(booksFile, entries);
     } catch (error) {
         // 定期実行の失敗は誰も見ていないので、どの失敗も、アプリの画面で気づけるように記録してから最外層へ伝える

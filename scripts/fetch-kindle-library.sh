@@ -4,7 +4,8 @@
 #
 # 使い方:
 #   scripts/fetch-kindle-library.sh login            # 初回と、サインインの期限が切れたとき。ブラウザが開くのでサインインする
-#   scripts/fetch-kindle-library.sh fetch            # 一覧を取得する。タスクスケジューラや cron から、1 日 1 回ほど呼ぶ
+#   scripts/fetch-kindle-library.sh fetch            # 一覧を取得する。タスクスケジューラや cron から、1 日 1 回ほど呼ぶ。
+#                                                    # 前に取得した kindle.json があれば、そこにない本だけを問い合わせる
 #   scripts/fetch-kindle-library.sh fetch --headed   # ブラウザの画面を出して取得する（うまく取得できないときの確認用）
 #
 # 保存するもの:

@@ -127,7 +127,7 @@ test('サインイン済みなら、本の一覧の画面を開いてトーク�
 
     const session = await openContentList(page, origin);
     const entries = await collectOwnedBooks(
-        startIndex => requestOwnershipBatch(page, session, { startIndex, timeoutMs: REQUEST_TIMEOUT_MS }), async () => {}
+        startIndex => requestOwnershipBatch(page, session, { startIndex, timeoutMs: REQUEST_TIMEOUT_MS }), async () => {}, []
     );
 
     expect(session).toEqual({ origin, csrfToken: CSRF_TOKEN });
@@ -139,6 +139,20 @@ test('サインイン済みなら、本の一覧の画面を開いてトーク�
     expect(amazon.ownershipRequests.map(form => form.get('csrfToken'))).toEqual([CSRF_TOKEN, CSRF_TOKEN]);
     expect(amazon.ownershipRequests.map(form => JSON.parse(form.get('activityInput') ?? '').fetchCriteria.startIndex))
         .toEqual([0, BATCH_SIZE]);
+});
+
+test('前に取得した一覧があり、新しい本が 1 冊なら、問い合わせは 1 回だけで、新しい本を前の一覧の前に足す', async ({ page }) => {
+    const { openContentList, requestOwnershipBatch, collectOwnedBooks } = await loadScriptModules();
+    const previousEntries = Array.from({ length: TOTAL_BOOK_COUNT - 1 }, (unused, index) => createItem(index + 1));
+
+    const session = await openContentList(page, origin);
+    const entries = await collectOwnedBooks(
+        startIndex => requestOwnershipBatch(page, session, { startIndex, timeoutMs: REQUEST_TIMEOUT_MS }), async () => {},
+        previousEntries
+    );
+
+    expect(amazon.ownershipRequests).toHaveLength(1);
+    expect(entries).toEqual([createItem(0), ...previousEntries]);
 });
 
 test('サインインの画面へ移されたら、サインインし直す方法を含む KindleSignInRequiredError を投げる', async ({ page }) => {
@@ -191,7 +205,7 @@ test('一覧を集めている途中でサインインが切れたら、サイ�
     await page.route(`**${OWNERSHIP_REQUEST_PATH}`, route => route.fulfill({ contentType: 'text/html', body: SIGN_IN_HTML }));
 
     const error = await collectOwnedBooks(
-        startIndex => requestOwnershipBatch(page, session, { startIndex, timeoutMs: REQUEST_TIMEOUT_MS }), async () => {}
+        startIndex => requestOwnershipBatch(page, session, { startIndex, timeoutMs: REQUEST_TIMEOUT_MS }), async () => {}, []
     ).catch(thrown => thrown);
 
     expect(error).toBeInstanceOf(KindleResponseFormatError);

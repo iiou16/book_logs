@@ -55,24 +55,29 @@ async function runLogin(options) {
 }
 
 /**
- * 購入済みの本の一覧を取得して書き出し、結果を記録する。
+ * 購入済みの本の一覧を取得して書き出し、結果を記録する。前に取得した一覧があれば、そこにない本だけを問い合わせる。
  * @param {import('./options.mjs').KindleFetchOptions} options
  * @param {Date} attemptedAt - 取得を試みた日時として記録する時刻
  * @returns {Promise<void>}
  */
 async function runFetch(options, attemptedAt) {
-    const fetchEntries = () => useBrowserPage(
+    let requestCount = 0;
+    const fetchEntries = previousEntries => useBrowserPage(
         { profileDir: options.profileDir, headless: !options.headed },
         async page => {
             const session = await openContentList(page, AMAZON_ORIGIN);
             return collectOwnedBooks(
-                startIndex => requestOwnershipBatch(page, session, { startIndex, timeoutMs: REQUEST_TIMEOUT_MS }),
-                () => wait(BATCH_INTERVAL_MS)
+                startIndex => {
+                    requestCount += 1;
+                    return requestOwnershipBatch(page, session, { startIndex, timeoutMs: REQUEST_TIMEOUT_MS });
+                },
+                () => wait(BATCH_INTERVAL_MS),
+                previousEntries
             );
         }
     );
     const bookCount = await saveFetchedBooks(options, fetchEntries, attemptedAt);
-    console.log(`✅ ${bookCount} 冊の一覧を ${options.booksFile} に書き出しました`);
+    console.log(`✅ ${bookCount} 冊の一覧を ${options.booksFile} に書き出しました（一覧の問い合わせ ${requestCount} 回）`);
 }
 
 /**

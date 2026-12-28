@@ -9,7 +9,7 @@
 ## タスク 1: 取得、取り込み、文書
 
 - ブランチ: `feature/kindle-auto-import`
-- 要件: R-取得-1〜6、R-取込-1〜7、R-失敗-1〜4、R-秘密-1〜3
+- 要件: R-取得-1〜7、R-取込-1〜7、R-失敗-1〜4、R-秘密-1〜3
 - 内容
   - 取得のスクリプト（`scripts/fetch-kindle-library.sh`、`scripts/kindle-fetch/`）を足す
   - `link-data-dir.sh` のリンクの対象に `kindle.json` を足す

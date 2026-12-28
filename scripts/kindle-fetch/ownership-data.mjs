@@ -95,14 +95,25 @@ function parseOwnershipBatch(responseText) {
 }
 
 /**
- * 購入済みの本を、すべて集める。
+ * 購入済みの本の、すべての一覧を作る。
+ *
+ * 前に取得した一覧を渡すと、そこにない本だけを新しい順に集め、前の一覧と合わせて総数に届いたところで問い合わせをやめる。
+ * Amazon への問い合わせを減らすためである。ふだんは 1 回の問い合わせで終わる。
+ * 前の一覧にない本が、前の一覧の本より後ろに出てきたとき（前の一覧の途中が欠けている）と、
+ * 最後まで総数が合わないとき（Amazon の側で本が消えた、など）は、前の一覧を使わずに、すべてを問い合わせた結果を返す。
+ *
  * @param {function(number): Promise<string>} requestBatch - 何冊目から受け取るかを渡すと、1 回分の応答の本文を返す関数
  * @param {function(): Promise<void>} waitBeforeNextBatch - 2 回目以降の問い合わせの前に呼ぶ。問い合わせの間隔を空けるために使う
- * @returns {Promise<KindleFileEntry[]>} 新しく買った順の本
+ * @param {readonly KindleFileEntry[]} previousEntries - 前に取得した一覧。新しく買った順。なければ空の配列
+ * @returns {Promise<KindleFileEntry[]>} 新しく買った順の本。前の一覧を使ったときは、前の一覧の本の項目（読書の状態など）は前のまま
  * @throws {KindleResponseFormatError} 応答を読めないとき、総数に届く前に本が返らなくなったとき
  */
-async function collectOwnedBooks(requestBatch, waitBeforeNextBatch) {
+async function collectOwnedBooks(requestBatch, waitBeforeNextBatch, previousEntries) {
+    const previousAsins = new Set(previousEntries.map(entry => entry.asin));
     const entries = [];
+    const newEntries = [];
+    // 前の一覧と合わせてよいのは、前の一覧にない本が、新しい側にだけ並んでいる間である
+    let newEntriesAreNewest = true;
     let startIndex = 0;
     let numberOfItems;
     do {
@@ -116,8 +127,17 @@ async function collectOwnedBooks(requestBatch, waitBeforeNextBatch) {
                 `一覧が途中で途切れました（${batch.numberOfItems} 冊のうち ${entries.length} 冊まで）`
             );
         }
-        entries.push(...batch.entries);
+        batch.entries.forEach(entry => {
+            entries.push(entry);
+            if (!previousAsins.has(entry.asin)) {
+                newEntriesAreNewest &&= entries.length === newEntries.length + 1;
+                newEntries.push(entry);
+            }
+        });
         numberOfItems = batch.numberOfItems;
+        if (newEntriesAreNewest && newEntries.length + previousEntries.length === numberOfItems) {
+            return [...newEntries, ...previousEntries];
+        }
         startIndex += BATCH_SIZE;
     } while (entries.length < numberOfItems);
     return entries;

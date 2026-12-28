@@ -143,7 +143,7 @@ describe('collectOwnedBooks', () => {
     test('総数に届くまで、1 回分ずつ位置をずらして問い合わせ、すべての本を順に返す', async () => {
         const { requestBatch, startIndexes } = createRequestStub(BATCH_SIZE * 2 + 5);
 
-        const entries = await collectOwnedBooks(requestBatch, async () => {});
+        const entries = await collectOwnedBooks(requestBatch, async () => {}, []);
 
         assert.equal(entries.length, BATCH_SIZE * 2 + 5);
         assert.equal(entries[0].asin, 'B000000000');
@@ -160,7 +160,7 @@ describe('collectOwnedBooks', () => {
             return stub.requestBatch(startIndex);
         }, async () => {
             steps.push('待つ');
-        });
+        }, []);
 
         assert.deepEqual(steps, ['問い合わせ', '待つ', '問い合わせ', '待つ', '問い合わせ']);
     });
@@ -168,7 +168,7 @@ describe('collectOwnedBooks', () => {
     test('総数がちょうど 1 回分なら、1 回だけ問い合わせる', async () => {
         const { requestBatch, startIndexes } = createRequestStub(BATCH_SIZE);
 
-        await collectOwnedBooks(requestBatch, async () => {});
+        await collectOwnedBooks(requestBatch, async () => {}, []);
 
         assert.deepEqual(startIndexes, [0]);
     });
@@ -176,7 +176,7 @@ describe('collectOwnedBooks', () => {
     test('購入済みの本が 1 冊もなければ、空の配列を返す', async () => {
         const { requestBatch } = createRequestStub(0);
 
-        assert.deepEqual(await collectOwnedBooks(requestBatch, async () => {}), []);
+        assert.deepEqual(await collectOwnedBooks(requestBatch, async () => {}, []), []);
     });
 
     test('総数に届く前に本が返らなくなったら、途中までの一覧を返さずに KindleResponseFormatError を投げる', async () => {
@@ -184,8 +184,117 @@ describe('collectOwnedBooks', () => {
             BATCH_SIZE + 1, startIndex === 0 ? Array.from({ length: BATCH_SIZE }, (unused, index) => createItem(index)) : []
         );
 
-        await assert.rejects(collectOwnedBooks(requestBatch, async () => {}), error =>
+        await assert.rejects(collectOwnedBooks(requestBatch, async () => {}, []), error =>
             error instanceof KindleResponseFormatError && error.message.includes('途切れ'));
+    });
+});
+
+describe('collectOwnedBooks: 前に取得した一覧があるとき', () => {
+    /**
+     * 新しく買った順に並んだ本を、1 回分ずつ返す問い合わせの代わりを作る。
+     * @param {Object[]} items - Amazon が持っている、すべての本
+     */
+    function createRequestStub(items) {
+        const startIndexes = [];
+        const requestBatch = async startIndex => {
+            startIndexes.push(startIndex);
+            return createResponseText(items.length, items.slice(startIndex, startIndex + BATCH_SIZE));
+        };
+        return { requestBatch, startIndexes };
+    }
+
+    /**
+     * 番号が大きいほど新しい本を、新しく買った順に並べて作る。
+     * @param {number} newestNumber - いちばん新しい本の番号
+     * @param {number} count - 冊数
+     */
+    function createItemsFrom(newestNumber, count) {
+        return Array.from({ length: count }, (unused, index) => createItem(newestNumber - index));
+    }
+
+    /**
+     * 前に取得した一覧として、本を書き出すファイルの形に変える。
+     * @param {Object[]} items
+     */
+    function toPreviousEntries(items) {
+        return parseOwnershipBatch(createResponseText(items.length, items)).entries;
+    }
+
+    test('新しい本が 1 回分に収まれば、1 回だけ問い合わせ、新しい本を前の一覧の前に足して返す', async () => {
+        const items = createItemsFrom(BATCH_SIZE * 3, BATCH_SIZE * 3);
+        const previousEntries = toPreviousEntries(items.slice(2));
+        const { requestBatch, startIndexes } = createRequestStub(items);
+
+        const entries = await collectOwnedBooks(requestBatch, async () => {}, previousEntries);
+
+        assert.deepEqual(startIndexes, [0]);
+        assert.deepEqual(entries.map(entry => entry.asin), items.map(item => item.asin));
+    });
+
+    test('新しい本がなければ、1 回だけ問い合わせ、前の一覧をそのまま返す', async () => {
+        const items = createItemsFrom(BATCH_SIZE * 3, BATCH_SIZE * 3);
+        const previousEntries = toPreviousEntries(items);
+        const { requestBatch, startIndexes } = createRequestStub(items);
+
+        const entries = await collectOwnedBooks(requestBatch, async () => {}, previousEntries);
+
+        assert.deepEqual(startIndexes, [0]);
+        assert.deepEqual(entries, previousEntries);
+    });
+
+    test('新しい本が 1 回分を超えていれば、総数が合うまで問い合わせを続ける', async () => {
+        const items = createItemsFrom(BATCH_SIZE * 3, BATCH_SIZE * 3);
+        const previousEntries = toPreviousEntries(items.slice(BATCH_SIZE + 5));
+        const { requestBatch, startIndexes } = createRequestStub(items);
+
+        const entries = await collectOwnedBooks(requestBatch, async () => {}, previousEntries);
+
+        assert.deepEqual(startIndexes, [0, BATCH_SIZE]);
+        assert.deepEqual(entries.map(entry => entry.asin), items.map(item => item.asin));
+    });
+
+    test('前の一覧に、Amazon からなくなった本があれば、総数が合わないので、すべてを問い合わせて、その本のない一覧を返す', async () => {
+        const items = createItemsFrom(BATCH_SIZE * 2, BATCH_SIZE * 2);
+        const removedItem = createItem(BATCH_SIZE * 5);
+        const previousEntries = toPreviousEntries([removedItem, ...items]);
+        const { requestBatch, startIndexes } = createRequestStub(items);
+
+        const entries = await collectOwnedBooks(requestBatch, async () => {}, previousEntries);
+
+        assert.deepEqual(startIndexes, [0, BATCH_SIZE]);
+        assert.deepEqual(entries.map(entry => entry.asin), items.map(item => item.asin));
+    });
+
+    test('前の一覧に古い本が欠けていれば、総数が合わないので、すべてを問い合わせて、欠けのない一覧を返す', async () => {
+        const items = createItemsFrom(BATCH_SIZE * 2, BATCH_SIZE * 2);
+        const previousEntries = toPreviousEntries(items.slice(0, BATCH_SIZE + 50));
+        const { requestBatch, startIndexes } = createRequestStub(items);
+
+        const entries = await collectOwnedBooks(requestBatch, async () => {}, previousEntries);
+
+        assert.deepEqual(startIndexes, [0, BATCH_SIZE]);
+        assert.deepEqual(entries.map(entry => entry.asin), items.map(item => item.asin));
+    });
+
+    test('前の一覧の途中が欠けていれば、総数が合っても、すべてを問い合わせて、新しく買った順の一覧を返す', async () => {
+        const items = createItemsFrom(BATCH_SIZE * 2, BATCH_SIZE * 2);
+        const previousEntries = toPreviousEntries([...items.slice(0, 10), ...items.slice(20)]);
+        const { requestBatch, startIndexes } = createRequestStub(items);
+
+        const entries = await collectOwnedBooks(requestBatch, async () => {}, previousEntries);
+
+        assert.deepEqual(startIndexes, [0, BATCH_SIZE]);
+        assert.deepEqual(entries.map(entry => entry.asin), items.map(item => item.asin));
+    });
+
+    test('前の一覧の本の項目は、Amazon の側で変わっていても、前のまま返す', async () => {
+        const items = createItemsFrom(3, 3);
+        const previousEntries = toPreviousEntries(items.slice(1)).map(entry => ({ ...entry, readStatus: 'UNREAD' }));
+        const { requestBatch } = createRequestStub(items);
+
+        const entries = await collectOwnedBooks(requestBatch, async () => {}, previousEntries);
+
+        assert.deepEqual(entries.map(entry => entry.readStatus), ['READ', 'UNREAD', 'UNREAD']);
     });
 });
 
@@ -299,6 +408,40 @@ describe('saveFetchedBooks', () => {
             errorMessage: 'サインインの期限が切れています'
         });
     });
+
+    test('前に書き出した一覧の本を、取得する関数に渡す', async t => {
+        const files = createFiles(t);
+        const { entries } = parseOwnershipBatch(createResponseText(2, [createItem(1), createItem(2)]));
+        fs.writeFileSync(files.booksFile, JSON.stringify(entries));
+        const received = [];
+
+        await saveFetchedBooks(files, async previousEntries => {
+            received.push(previousEntries);
+            return previousEntries;
+        }, ATTEMPTED_AT);
+
+        assert.deepEqual(received, [entries]);
+    });
+
+    const unusablePreviousFiles = [
+        ['ない', null], ['JSON として読めない', '{"壊れた": '], ['配列でない', '{}'], ['asin のない本を含む', '[{"title":"本"}]']
+    ];
+    for (const [label, previousText] of unusablePreviousFiles) {
+        test(`前の一覧が${label}ときは、取得する関数に空の配列を渡す（すべてを取得し直す）`, async t => {
+            const files = createFiles(t);
+            if (previousText !== null) {
+                fs.writeFileSync(files.booksFile, previousText);
+            }
+            const received = [];
+
+            await saveFetchedBooks(files, async previousEntries => {
+                received.push(previousEntries);
+                return parseOwnershipBatch(createResponseText(1, [createItem(1)])).entries;
+            }, ATTEMPTED_AT);
+
+            assert.deepEqual(received, [[]]);
+        });
+    }
 
     test('一覧を書き出せなかったら、失敗として記録する', async t => {
         const files = createFiles(t);
