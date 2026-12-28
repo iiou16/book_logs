@@ -1,8 +1,11 @@
 #!/bin/bash
-# .env の設定でローカルサーバーを起動する。
+# .env の設定でローカルサーバー（ファイルの配信と、データベースへの保存の API）を起動する。
 # - BOOKSHELF_DATA_DIR があれば、起動前に data/ のリンクをその保存先に合わせる
 # - 起動前にハイライトのインデックスを作り直す（KindleHighlights/ に足したファイルが再起動だけで反映される）
 # - PORT（既定 8000）と BIND（既定 127.0.0.1）で待ち受ける
+# - 蔵書・メモ・本棚などは BOOK_LOG_DB_PATH（既定 ~/.local/share/book_logs/book_log.sqlite3）のデータベースに保存する
+# - BOOKSHELF_DATA_DIR があれば、起動時と終了時に、データベースの写しを db-backups/ に残す
+#   （残す数は BOOK_LOG_BACKUP_KEEP、既定 30）
 # 各値は環境変数で指定すれば .env より優先される（例: PORT=9000 scripts/serve.sh）
 
 set -euo pipefail
@@ -13,9 +16,15 @@ load_env .env
 
 PORT="${PORT:-8000}"
 BIND="${BIND:-127.0.0.1}"
+# 同期フォルダに置くと、同期の途中でデータベースが壊れることがあるため、既定はこの PC のディスクにする
+DB_PATH="${BOOK_LOG_DB_PATH:-$HOME/.local/share/book_logs/book_log.sqlite3}"
+BACKUP_KEEP="${BOOK_LOG_BACKUP_KEEP:-30}"
+
+SERVER_ARGS=(--port "$PORT" --bind "$BIND" --database "$DB_PATH" --static-root "$PWD")
 
 if [ -n "${BOOKSHELF_DATA_DIR:-}" ]; then
     scripts/link-data-dir.sh "$BOOKSHELF_DATA_DIR"
+    SERVER_ARGS+=(--backup-dir "$BOOKSHELF_DATA_DIR/db-backups" --backup-keep "$BACKUP_KEEP")
 else
     echo "ℹ️ BOOKSHELF_DATA_DIR が未設定のため、data/ 内のファイルをそのまま使います"
 fi
@@ -29,5 +38,4 @@ else
     PYTHON=python
 fi
 
-echo "🌐 http://localhost:$PORT で起動します（待ち受け: $BIND）。停止は Ctrl+C"
-exec "$PYTHON" -m http.server "$PORT" --bind "$BIND"
+exec "$PYTHON" -m server "${SERVER_ARGS[@]}"
