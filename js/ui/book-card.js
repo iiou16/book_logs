@@ -117,7 +117,7 @@ function createBookCardElement({ book, note, linkTargets, coverImageUrl }, displ
  * 表紙を押すとシリーズ詳細を開く。どの巻を読むかは詳細画面で選ぶので、特定の巻へのリンクは置かない。
  *
  * @param {{series: Object, coverImageUrl: string|null}} content - series は一覧のシリーズ（絞り込みに残った巻 filteredVolumes を持つ）。
- *     coverImageUrl は代表の本の表紙画像の URL。画像がなければ null
+ *     coverImageUrl は、シリーズの表紙に出す巻の表紙画像の URL。画像がなければ null
  * @param {string} displayType - 'covers'（または 'cover'）なら表紙表示、それ以外はリスト表示
  * @param {function(): void} onShowDetail - 表紙を押したときに呼ぶ処理
  * @returns {HTMLElement} class="book-item series-item" の要素
