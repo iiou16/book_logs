@@ -4,11 +4,13 @@ import {
 } from '../adapters/errors.js';
 import { StorageKeyConflictError } from '../adapters/storage-keys.js';
 import { InvalidLibraryFileError, InvalidSettingsError, InvalidUserDataError } from '../domain/errors.js';
+import { InvalidSeriesOverrideError } from '../domain/series.js';
 import { html, setHtml } from './html.js';
 
-/** 起動時に読むデータの中身が不正なときの例外。どこが不正かをメッセージに持つ */
+/** 起動時にデータを読めないか、中身が不正なときの例外。理由をメッセージに持つ */
 const STARTUP_DATA_ERRORS = [
-    DataFileReadError, StoredDataReadError, InvalidLibraryFileError, InvalidUserDataError, InvalidSettingsError
+    DataFileReadError, StoredDataReadError, InvalidLibraryFileError, InvalidUserDataError, InvalidSettingsError,
+    InvalidSeriesOverrideError
 ];
 
 /**
@@ -27,7 +29,7 @@ function describeStartupError(error) {
             + 'ブラウザの開発者ツールで、このキーの値を控えてからキーを削除し、ページを再読み込みしてください。'
             + '削除したデータは、data/library.json があればそこから読み直します。';
     }
-    // 起動の途中で保存するのは、データベースへの最初の取り込みだけである。元のデータが残っていることを伝える
+    // 起動の途中で書くのは、最初の取り込み（ブラウザへの取り込み済みの印と、データベースへの保存）だけである。元のデータが残っていることを伝える
     if (error instanceof StoredDataWriteError) {
         return `データベースへの取り込みに失敗しました。${error.message}。`
             + 'ブラウザに残っているデータと data/library.json は、そのまま残っています。原因を直してから、ページを再読み込みしてください。';

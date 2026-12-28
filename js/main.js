@@ -233,7 +233,10 @@ function createTransferViews(parts) {
     parts.legacyDataNoticeView = new LegacyDataNoticeView({
         legacyStorage: legacySources.legacyStorage,
         replaceWithLegacyData: async () => {
-            await importLegacyData(legacySources, getNow(), { replaceExisting: true });
+            // 画面のセッションとは別の保存先で置き換える。セッションの保存先は、置き換える前の版を持ったままになるので、
+            // 読み込み直すまでの間にセッションが古い内容を保存しようとしても、サーバーが断る
+            const sources = { ...legacySources, repository: new ServerLibraryRepository(fetchFromServer) };
+            await importLegacyData(sources, getNow(), { replaceExisting: true });
         },
         getNow,
         reloadPage: () => window.location.reload()
@@ -278,9 +281,10 @@ async function startApp() {
     const legacySources = {
         repository: new ServerLibraryRepository(fetchFromServer),
         legacyStorage: new LegacyBrowserStorage(localStorage),
-        fetchLibraryFileOrNull
+        fetchLibraryFileOrNull,
+        fetchConfig
     };
-    const session = await openLibrarySession({ ...legacySources, fetchConfig }, new Date());
+    const session = await openLibrarySession(legacySources, new Date());
 
     const parts = createSharedParts(session, legacySources, lazyImageLoader);
     createBookViews(parts);

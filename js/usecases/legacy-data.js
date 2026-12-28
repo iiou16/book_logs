@@ -1,6 +1,8 @@
 // データをブラウザ（localStorage）に保存していたころのデータと、蔵書ファイルを、保存先（サーバーのデータベース）へ取り込む
 import { IncompleteLegacyDataError } from '../domain/errors.js';
 import { createEmptyLibrary, createLibraryFromFile } from '../domain/library.js';
+import { SeriesManager } from '../domain/series.js';
+import { normalizeSettings } from '../domain/settings.js';
 import { createDefaultUserData, createUserDataFromLibraryFile, readStoredUserData } from '../domain/user-data.js';
 
 /**
@@ -30,6 +32,8 @@ import { createDefaultUserData, createUserDataFromLibraryFile, readStoredUserDat
  * @property {LegacyStorage} legacyStorage - ブラウザに残っているデータ
  * @property {(options: {useCache: boolean}) => Promise<import('../domain/library-file.js').ParsedLibraryFile|null>} fetchLibraryFileOrNull -
  *     蔵書ファイルを読む関数。ファイルがなければ null
+ * @property {() => Promise<Object>} fetchConfig - 設定ファイルを読む関数。取り込むデータの設定に重ねて、
+ *     起動できる値になるかを確かめるために使う
  */
 
 /**
@@ -105,10 +109,27 @@ function readBrowserDataForReplacement(legacyStorage) {
 }
 
 /**
+ * 取り込むデータで、アプリを起動できることを確かめる。
+ *
+ * 保存先は、設定の値やシリーズ設定の中身を確かめずに受け取る。起動できないデータを取り込むと、
+ * 保存先が取り込み済みになった後で起動に失敗し、元のデータを直しても読み直されなくなる。
+ *
+ * @param {LegacyData} legacyData - 取り込むデータ
+ * @param {Object} config - 設定ファイルの設定。起動のときと同じく、取り込むデータの設定に重ねて確かめる
+ * @throws {import('../domain/errors.js').InvalidSettingsError} 設定の値が不正なとき
+ * @throws {import('../domain/series.js').InvalidSeriesOverrideError} 手動のシリーズ設定の形が不正なとき
+ */
+function assertStartableData(legacyData, config) {
+    normalizeSettings({ ...legacyData.userData.settings, ...config });
+    new SeriesManager().assertValidSeriesOverrides(legacyData.userData.seriesOverrides);
+}
+
+/**
  * ブラウザに残っているデータを、保存先へ取り込む。
  *
  * 取り込めたら、ブラウザに残っているデータに、取り込み済みの印が付いている（ブラウザに蔵書もユーザーデータもなかったなら、
- * 何も書かない）。取り込めなかったら、保存先も、ブラウザに残っているデータも変えない。
+ * 何も書かない）。読めなかったとき、値が不正だったとき、保存先が取り込みを断ったときは、
+ * 保存先も、ブラウザに残っているデータも変えない。
  *
  * @param {LegacyImportSources} sources
  * @param {Date} importedAt - 取り込んだ日時
@@ -117,13 +138,15 @@ function readBrowserDataForReplacement(legacyStorage) {
  *     true なら、取り込み済みの保存先の中身を、ブラウザに残っているデータだけで置き換える
  * @returns {Promise<LegacyData>} 取り込んだデータ
  * @throws {IncompleteLegacyDataError} 置き換えるときに、蔵書とユーザーデータのどちらかが、ブラウザに残っていないとき
- * @throws 読めないとき、形が不正なとき、印を付けられなかったとき、取り込めなかったときに、読んだ側・書いた側の例外をそのまま投げる
+ * @throws 読めないとき、形や値が不正なとき、印を付けられなかったとき、取り込めなかったときに、読んだ側・書いた側の例外をそのまま投げる
  */
-async function importLegacyData({ repository, legacyStorage, fetchLibraryFileOrNull }, importedAt, { replaceExisting }) {
+async function importLegacyData(sources, importedAt, { replaceExisting }) {
+    const { repository, legacyStorage, fetchLibraryFileOrNull, fetchConfig } = sources;
     const hadBrowserData = legacyStorage.hasUnimportedData();
     const legacyData = replaceExisting
         ? readBrowserDataForReplacement(legacyStorage)
         : await readLegacyData({ legacyStorage, fetchLibraryFileOrNull }, importedAt);
+    assertStartableData(legacyData, await fetchConfig());
     // 印は、取り込みより先に付ける。後に付けると、取り込めたのに印を書けなかったときに、
     // 保存先が変わったことを呼び出し元が知らないまま、古い内容で動き続けてしまう
     if (hadBrowserData) {

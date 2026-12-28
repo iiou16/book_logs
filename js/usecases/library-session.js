@@ -17,10 +17,11 @@ import { importLegacyData } from './legacy-data.js';
  *     保存済みの蔵書とユーザーデータ。保存先に、まだ何も取り込んでいなければ null。読めなければ例外
  * @property {(snapshot: LibrarySnapshot, previous: LibrarySnapshot) => Promise<void>} save -
  *     snapshot を保存する。previous は直前の状態で、変わった部分だけを書くために使ってよい。
- *     保存できなければ例外を投げ、保存先を previous の内容のままにする
+ *     保存できなければ例外を投げる。保存先が断ったときは、保存先は previous の内容のままである
  * @property {(data: import('./legacy-data.js').LegacyData, options: {replaceExisting: boolean}) => Promise<void>} importData -
  *     蔵書・ユーザーデータ・確かめ済みの Kindle の本の ID を、まとめて保存先へ取り込む。
- *     replaceExisting が false なら、取り込み済みのときに例外を投げる。取り込めなければ例外を投げ、保存先を変えない
+ *     replaceExisting が false なら、取り込み済みのときに例外を投げる。取り込めなければ例外を投げる。
+ *     保存先が断ったときは、保存先は変わらない
  */
 
 /**
@@ -320,11 +321,13 @@ class LibrarySession {
  * @param {Date} openedAt - 新しく作るユーザーデータに書く、作った日時。取り込んだ日時にも使う
  * @returns {Promise<LibrarySession>}
  * @throws 保存先、ブラウザに残っているデータ、蔵書ファイル、設定ファイルが読めないとき、形や値が不正なとき、
- *     取り込めなかったときに、読んだ側・書いた側の例外をそのまま投げる。取り込めなかったとき、保存先は取り込み前のままである
+ *     取り込めなかったときに、読んだ側・書いた側の例外をそのまま投げる。読めなかったとき、形や値が不正だったとき、
+ *     保存先が取り込みを断ったときは、保存先は取り込み前のままである
  */
 async function openLibrarySession({ repository, legacyStorage, fetchLibraryFileOrNull, fetchConfig }, openedAt) {
+    const legacySources = { repository, legacyStorage, fetchLibraryFileOrNull, fetchConfig };
     const stored = await repository.loadOrNull()
-        ?? await importLegacyData({ repository, legacyStorage, fetchLibraryFileOrNull }, openedAt, { replaceExisting: false });
+        ?? await importLegacyData(legacySources, openedAt, { replaceExisting: false });
     const config = await fetchConfig();
 
     const userData = userDataOperations.readStoredUserData(stored.userData);

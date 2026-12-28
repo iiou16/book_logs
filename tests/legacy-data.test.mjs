@@ -2,8 +2,10 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createLibrary } from '../js/domain/library.js';
 import { parseLibraryFile } from '../js/domain/library-file.js';
-import { IncompleteLegacyDataError, InvalidUserDataError } from '../js/domain/errors.js';
+import { IncompleteLegacyDataError, InvalidSettingsError, InvalidUserDataError } from '../js/domain/errors.js';
+import { InvalidSeriesOverrideError } from '../js/domain/series.js';
 import { importLegacyData, readLegacyData } from '../js/usecases/legacy-data.js';
+import { StoredDataWriteError } from '../js/adapters/errors.js';
 
 const READ_AT = new Date('2026-12-01T00:00:00.000Z');
 const BOOK_A = Object.freeze({ bookId: 'A', title: '本 A', authors: '著者', source: 'kindle_import' });
@@ -19,8 +21,9 @@ const LIBRARY_FILE = parseLibraryFile({
  * 取り込まれたデータを imported に、印と取り込みの順を events に覚える。
  * @param {{library?: Object|null, userData?: Object|null, knownKindleBookIds?: string[]|null}} legacy - ブラウザに残っているデータ
  * @param {Object|null} libraryFile - 蔵書ファイル。なければ null
+ * @param {Object} [config] - 設定ファイルの設定
  */
-function createSources(legacy, libraryFile) {
+function createSources(legacy, libraryFile, config = {}) {
     const legacyData = { library: null, userData: null, knownKindleBookIds: null, ...legacy };
     const hasLegacyData = legacyData.library !== null || legacyData.userData !== null;
     const sources = {
@@ -49,7 +52,8 @@ function createSources(legacy, libraryFile) {
         fetchLibraryFileOrNull: async options => {
             sources.fetchOptions.push(options);
             return libraryFile;
-        }
+        },
+        fetchConfig: async () => config
     };
     return sources;
 }
@@ -221,11 +225,86 @@ describe('importLegacyData', () => {
         });
     }
 
+    for (const replaceExisting of [false, true]) {
+        const label = replaceExisting ? '置き換えるとき' : '最初の取り込みのとき';
+
+        test(`${label}、設定の値が不正なら、取り込む前に拒否し、何も取り込まず、印も付けない（R-移行-3）`, async () => {
+            const userData = { ...STORED_USER_DATA, settings: { coverSize: 'huge' } };
+            const sources = createSources({ library: STORED_LIBRARY, userData }, null);
+
+            await assert.rejects(importLegacyData(sources, READ_AT, { replaceExisting }), InvalidSettingsError);
+
+            assert.deepEqual(sources.imported, []);
+            assert.deepEqual(sources.markedAt, []);
+        });
+
+        test(`${label}、手動のシリーズ設定の形が不正なら、取り込む前に拒否し、何も取り込まず、印も付けない（R-移行-3）`, async () => {
+            const userData = { ...STORED_USER_DATA, seriesOverrides: { A: '形が違う' } };
+            const sources = createSources({ library: STORED_LIBRARY, userData }, null);
+
+            await assert.rejects(importLegacyData(sources, READ_AT, { replaceExisting }), InvalidSeriesOverrideError);
+
+            assert.deepEqual(sources.imported, []);
+            assert.deepEqual(sources.markedAt, []);
+        });
+    }
+
+    test('不正な設定の値を、設定ファイルが正しい値で上書きするなら、起動できるので取り込む', async () => {
+        const userData = { ...STORED_USER_DATA, settings: { coverSize: 'huge' } };
+        const sources = createSources({ library: STORED_LIBRARY, userData }, null, { coverSize: 'small' });
+
+        await importLegacyData(sources, READ_AT, { replaceExisting: false });
+
+        assert.equal(sources.imported.length, 1);
+    });
+
     test('ブラウザのデータを読めなかったら、何も取り込まない', async () => {
         const sources = createSources({ library: STORED_LIBRARY, userData: { notes: [] } }, null);
 
         await assert.rejects(importLegacyData(sources, READ_AT, { replaceExisting: false }), InvalidUserDataError);
 
         assert.deepEqual(sources.imported, []);
+    });
+});
+
+describe('importLegacyData: 同じブラウザの 2 つのタブが、同時に最初の取り込みをしたとき', () => {
+    /**
+     * ブラウザのデータ（印を含む）と保存先を共有する 2 つのタブで、最初の取り込みを並べて流す。
+     * 保存先は、サーバーと同じく、先に届いた取り込みだけを受け付け、後から届いた取り込みを断る。
+     * @returns {Promise<{sources: ReturnType<typeof createSources>, results: PromiseSettledResult<Object>[], rejection: Error}>}
+     *     results は 2 つのタブの取り込みの結果。rejection は、保存先が断るときに投げた例外
+     */
+    async function importFromTwoTabsAtOnce() {
+        const sources = createSources({ library: STORED_LIBRARY, userData: STORED_USER_DATA }, null);
+        const rejection = new StoredDataWriteError('データベースは、すでに取り込み済みです');
+        const acceptImport = sources.repository.importData;
+        sources.repository.importData = async (data, options) => {
+            if (sources.imported.length > 0) {
+                throw rejection;
+            }
+            await acceptImport(data, options);
+        };
+        const results = await Promise.allSettled([
+            importLegacyData(sources, READ_AT, { replaceExisting: false }),
+            importLegacyData(sources, READ_AT, { replaceExisting: false })
+        ]);
+        return { sources, results, rejection };
+    }
+
+    test('片方だけが取り込み、もう片方は保存先の例外で拒否する。取り込まれるデータは 1 回分だけである', async () => {
+        const { sources, results, rejection } = await importFromTwoTabsAtOnce();
+
+        assert.deepEqual(results.map(result => result.status).sort(), ['fulfilled', 'rejected']);
+        assert.equal(results.find(result => result.status === 'rejected').reason, rejection);
+        assert.equal(sources.imported.length, 1);
+    });
+
+    // 断られた側は、保存先の中身が自分のデータと同じかを確かめられないので、自分が付けた印を消す。印は 2 つのタブで共有なので、
+    // 取り込めた側の印も消える。黙って取り込み済みにするより、次に開いたときに知らせを出して、利用者に選ばせる側に倒している
+    test('断られた側が印を消すので、取り込めた側の印も残らず、次に開くと知らせが出る状態になる（黙って取り込み済みにせず、利用者に選ばせる）', async () => {
+        const { sources } = await importFromTwoTabsAtOnce();
+
+        assert.deepEqual(sources.markedAt, []);
+        assert.equal(sources.legacyStorage.hasUnimportedData(), true);
     });
 });

@@ -23,7 +23,7 @@ const REJECTED_OPERATION_ERRORS = [
  */
 function notifyIfOperationFailed(error) {
     if (error instanceof StoredDataWriteError) {
-        showMessage(`❌ ${error.message}\n\n今の変更は保存されていません。ページを再読み込みすると、最後に保存できた状態に戻ります。`);
+        showMessage(`❌ ${error.message}\n\n今の変更は、画面には反映していません。ページを再読み込みすると、データベースに保存されている状態に戻ります。`);
     } else if (error instanceof SnapshotListenerError) {
         showMessage(`❌ ${error.message}`);
     } else if (error instanceof InvalidHtmlValueError) {

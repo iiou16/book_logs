@@ -65,7 +65,8 @@ async function waitForBookshelf(page, expectedBookCount) {
 /**
  * データベースに保存されている蔵書とユーザーデータを、API で読む。
  * @param {import('@playwright/test').Page} page
- * @returns {Promise<{library: {books: Object[], metadata: Object}, userData: any}>}
+ * @returns {Promise<{revision: string, library: {books: Object[], metadata: Object}, userData: any}>}
+ *     revision は、蔵書とユーザーデータの版。どちらかが書き換わるたびに変わる
  */
 async function readStoredData(page) {
     const response = await page.request.get(LIBRARY_API_PATH);
@@ -101,8 +102,10 @@ async function readStoredUserData(page) {
  * @param {Object} userDataChanges - 書き換える項目と値
  */
 async function writeStoredUserData(page, userDataChanges) {
-    const userData = { ...await readStoredUserData(page), ...userDataChanges };
-    const response = await page.request.put(LIBRARY_API_PATH, { data: { userData } });
+    const stored = await readStoredData(page);
+    const userData = { ...stored.userData, ...userDataChanges };
+    // サーバーは、読んだ後にほかから書き換えられていないことを、読んだときの版で確かめる
+    const response = await page.request.put(LIBRARY_API_PATH, { data: { baseRevision: stored.revision, userData } });
     if (!response.ok()) {
         throw new Error(`ユーザーデータを書き換えられませんでした: ${await response.text()}`);
     }

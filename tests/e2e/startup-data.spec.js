@@ -392,7 +392,7 @@ test.describe('データベースが取り込み済みのとき', () => {
 
         await expect.poll(() => messages).toHaveLength(1);
         expect(messages[0]).toContain(SAVE_FAILURE_MESSAGE);
-        expect(messages[0]).toContain('保存されていません');
+        expect(messages[0]).toContain('画面には反映していません');
         expect((await readAppData(page)).settings.coverSize).toBe('medium');
         await expect(page.locator('#bookshelf')).not.toHaveClass(/size-large/);
     });

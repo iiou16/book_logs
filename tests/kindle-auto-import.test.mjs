@@ -237,6 +237,54 @@ describe('autoImportKindleBooks', () => {
         assert.deepEqual(stores.knownBooksStore.saved, []);
     });
 
+    test('確かめ済みの ID を読めなかったら、その例外で拒否し、蔵書も確かめ済みの ID も保存しない（まだ保存していないとみなすと、利用者が消した本が戻る）', async () => {
+        const stores = createStores([createLibraryBook('A', OLD_TIME)], ['A', 'DELETED']);
+        const readError = new StoredDataReadError('読めませんでした');
+        stores.knownBooksStore.loadOrNull = async () => {
+            throw readError;
+        };
+
+        // DELETED は、確かめ済みの ID を null とみなすと、蔵書のどの本より後に買った新しい本として足される
+        await assert.rejects(
+            autoImportKindleBooks(stores, [createKindleBook('DELETED', NEW_TIME)], IMPORTED_AT), error => error === readError
+        );
+
+        assert.deepEqual(stores.session.books.map(book => book.bookId), ['A']);
+        assert.deepEqual(stores.repository.saved, []);
+        assert.deepEqual(stores.knownBooksStore.saved, []);
+    });
+
+    test('蔵書を保存した後で、確かめ済みの ID を保存できなかったら、その例外で拒否する（足した本は蔵書に残る）', async () => {
+        const stores = createStores([createLibraryBook('A', OLD_TIME)], ['A']);
+        const writeError = new StoredDataWriteError('保存できませんでした');
+        stores.knownBooksStore.save = async () => {
+            throw writeError;
+        };
+
+        await assert.rejects(
+            autoImportKindleBooks(stores, [createKindleBook('NEW', NEW_TIME)], IMPORTED_AT), error => error === writeError
+        );
+
+        assert.deepEqual(stores.session.books.map(book => book.bookId), ['A', 'NEW']);
+    });
+
+    test('確かめ済みの ID を保存できなかった後で、もう一度実行すると、本を重ねて足さず、確かめ済みの ID を保存する', async () => {
+        const stores = createStores([createLibraryBook('A', OLD_TIME)], ['A']);
+        const kindleBooks = [createKindleBook('NEW', NEW_TIME)];
+        const saveKnownBookIds = stores.knownBooksStore.save;
+        stores.knownBooksStore.save = async () => {
+            throw new StoredDataWriteError('保存できませんでした');
+        };
+        await assert.rejects(autoImportKindleBooks(stores, kindleBooks, IMPORTED_AT), StoredDataWriteError);
+        stores.knownBooksStore.save = saveKnownBookIds;
+
+        const addedBooks = await autoImportKindleBooks(stores, kindleBooks, IMPORTED_AT);
+
+        assert.deepEqual(addedBooks, []);
+        assert.deepEqual(stores.session.books.map(book => book.bookId), ['A', 'NEW']);
+        assert.deepEqual(stores.knownBooksStore.saved, [['A', 'NEW']]);
+    });
+
     test('順番を待っていた変更が先に足した本は、重ねて足さない', async () => {
         const stores = createStores([], []);
         const queued = stores.session.addBooks([createLibraryBook('NEW', NEW_TIME)], null);

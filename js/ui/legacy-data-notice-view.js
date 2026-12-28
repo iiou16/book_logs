@@ -2,14 +2,16 @@
  * データベースへ取り込んでいないデータが、このブラウザに残っていることの知らせ。
  * データベースを、このブラウザのデータで置き換えるか、取り込まないかを、利用者が選ぶ。
  */
-import { CorruptStoredDataError, StoredDataWriteError } from '../adapters/errors.js';
+import { CorruptStoredDataError, DataFileReadError, StoredDataWriteError } from '../adapters/errors.js';
 import { StorageKeyConflictError } from '../adapters/storage-keys.js';
-import { IncompleteLegacyDataError, InvalidUserDataError } from '../domain/errors.js';
+import { IncompleteLegacyDataError, InvalidSettingsError, InvalidUserDataError } from '../domain/errors.js';
+import { InvalidSeriesOverrideError } from '../domain/series.js';
 import { confirmAction, showMessage } from './dialogs.js';
 
-/** 置き換えられないときに投げられる例外。ブラウザのデータを読めない、そろっていない、形が正しくない、保存できない、のいずれか */
+/** 置き換えられないときに投げられる例外。ブラウザのデータか設定ファイルを読めない、そろっていない、形や値が正しくない、保存できない、のいずれか */
 const REPLACE_FAILURE_ERRORS = [
-    CorruptStoredDataError, StorageKeyConflictError, IncompleteLegacyDataError, InvalidUserDataError, StoredDataWriteError
+    CorruptStoredDataError, StorageKeyConflictError, DataFileReadError, IncompleteLegacyDataError, InvalidUserDataError,
+    InvalidSettingsError, InvalidSeriesOverrideError, StoredDataWriteError
 ];
 
 const REPLACE_CONFIRM_MESSAGE = `このブラウザに残っているデータで、データベースを置き換えますか？
@@ -58,7 +60,8 @@ class LegacyDataNoticeView {
 
     /**
      * 確かめたうえで、データベースを、このブラウザのデータで置き換え、ページを読み込み直す。
-     * 置き換えられないときは、理由を知らせる。そのとき、データベースもブラウザのデータも変わらない。
+     * 置き換えられないときは、理由を知らせる。ブラウザのデータは変わらない。
+     * データベースは、サーバーが置き換えを断ったときは変わらない（通信が途中で切れたときは、置き換わっている場合がある）。
      */
     async replace() {
         if (!confirmAction(REPLACE_CONFIRM_MESSAGE)) {

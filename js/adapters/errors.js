@@ -15,7 +15,7 @@ class CorruptStoredDataError extends Error {
 }
 
 /**
- * サーバーのデータベースからの読み込みに失敗したことを表す。サーバーに届かない、応答が読める形でない、のいずれか。
+ * サーバーのデータベースからの読み込みに失敗したことを表す。サーバーに届かない、サーバーが失敗を返した、応答が読める形でない、のいずれか。
  */
 class StoredDataReadError extends Error {
     /**

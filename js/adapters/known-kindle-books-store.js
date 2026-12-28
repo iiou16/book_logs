@@ -21,7 +21,7 @@ class KnownKindleBooksStore {
     /**
      * 確かめ済みの本の ID を読む。
      * @returns {Promise<string[]|null>} 確かめ済みの本の ID。蔵書にない本も含む。まだ保存していなければ null
-     * @throws {StoredDataReadError} サーバーに届かないとき、応答が文字列の配列でも null でもないとき
+     * @throws {StoredDataReadError} サーバーに届かないとき、サーバーが失敗を返したとき、応答が JSON でないか、ID が文字列の配列でも null でもないとき
      */
     async loadOrNull() {
         let payload;

@@ -16,7 +16,7 @@ const STORAGE_KEYS = Object.freeze({
 
 /**
  * アプリ名が Virtual Bookshelf だったころのキー名。どの名前も STORAGE_KEYS に同じ名前のキーがあること（移し先になる）。
- * このキーで保存されたデータは、起動時に migrateLegacyStorageKeys で STORAGE_KEYS へ移す。
+ * このキーで保存されたデータは、ブラウザに残っているデータを取り込むために読むときに、migrateLegacyStorageKeys で STORAGE_KEYS へ移す。
  */
 const LEGACY_STORAGE_KEYS = Object.freeze({
     library: 'virtualBookshelf_library',

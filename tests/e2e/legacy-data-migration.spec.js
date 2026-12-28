@@ -66,14 +66,49 @@ const BROWSER_ITEMS = {
 };
 const BROKEN_LIBRARY_TEXT = '{"books": [';
 
+const BROWSER_BOOKSHELF_ID = 'browser-shelf';
+/**
+ * 本棚・メモ・並び順・手動のシリーズ設定・表示の設定の、すべてに中身のあるユーザーデータ。
+ * 本の並びは、どれも蔵書の本の順と逆にして、並びを作り直すと変わるようにする。
+ * 設定は、どの項目も、既定値とも、テスト用の設定ファイル（data/config.json）の値とも違う値にして、
+ * 取り込みの途中で既定値や設定ファイルの値に置き換わると変わるようにする
+ */
+const FULL_BROWSER_USER_DATA = {
+    exportDate: '2026-11-01T00:00:00.000Z',
+    bookshelves: [
+        {
+            id: BROWSER_BOOKSHELF_ID, name: 'ブラウザの本棚', emoji: '🍎', description: 'ブラウザに残っている本棚', isPublic: true,
+            books: [KINDLE_BOOK_ID, MANUAL_BOOK_ID], createdAt: '2026-10-01T00:00:00.000Z', lastUpdated: '2026-10-02T00:00:00.000Z'
+        },
+        { id: 'empty-shelf', name: '空の本棚', emoji: '📚', description: '', isPublic: false, books: [], createdAt: '2026-10-03T00:00:00.000Z' }
+    ],
+    notes: { [MANUAL_BOOK_ID]: { memo: BROWSER_MEMO }, [KINDLE_BOOK_ID]: { memo: 'もう 1 冊のメモ' } },
+    settings: {
+        defaultView: 'list', coverSize: 'large', booksPerPage: 20, enableSeriesGrouping: false, showImagesInOverview: false,
+        sortOrder: 'title', sortDirection: 'asc', affiliateId: 'browser-22'
+    },
+    bookOrder: { all: [KINDLE_BOOK_ID, MANUAL_BOOK_ID], [BROWSER_BOOKSHELF_ID]: [MANUAL_BOOK_ID, KINDLE_BOOK_ID] },
+    seriesOverrides: {
+        [MANUAL_BOOK_ID]: { seriesName: '果物の本', volumeNumber: 2 },
+        [KINDLE_BOOK_ID]: { excluded: true }
+    },
+    stats: { totalBooks: 2, notesCount: 2 },
+    version: '2.0'
+};
+/** 蔵書と、すべての項目に中身のあるユーザーデータが残っている、取り込み済みの印のないブラウザの中身 */
+const FULL_BROWSER_ITEMS = { ...BROWSER_ITEMS, [STORAGE_KEYS.userData]: JSON.stringify(FULL_BROWSER_USER_DATA) };
+
 /** @type {string[]} テストの中で出た、通知と確認の文面 */
 let dialogMessages;
+/** @type {boolean} 通知と確認に「OK」で答えるか。false なら「キャンセル」で答える */
+let acceptsDialogs;
 
 test.beforeEach(async ({ page }) => {
     dialogMessages = [];
+    acceptsDialogs = true;
     page.on('dialog', async dialog => {
         dialogMessages.push(dialog.message());
-        await dialog.accept();
+        await (acceptsDialogs ? dialog.accept() : dialog.dismiss());
     });
     await serveFixtureData(page);
 });
@@ -118,6 +153,30 @@ async function readStoredKnownKindleBookIds(page) {
  */
 async function readStoredBookIds(page) {
     return (await readStoredBooks(page)).map(book => book.bookId).sort();
+}
+
+/**
+ * データベースに保存されている蔵書の本とユーザーデータを読む。本は ID の順に並べる。
+ * @param {import('@playwright/test').Page} page
+ * @returns {Promise<{books: Object[], userData: any}>}
+ */
+async function readStoredBooksAndUserData(page) {
+    const { library, userData } = await readStoredData(page);
+    return { books: library.books.toSorted((a, b) => a.bookId.localeCompare(b.bookId)), userData };
+}
+
+/**
+ * キャンセルした確認の後に、画面が続けて何かを書いていれば、それが終わるまで待つ。
+ * 置き換えは、設定ファイルを読んでから、ブラウザに印を付け、データベースに書く。キャンセルを無視して置き換えを進めても、
+ * クリックの直後にはまだ何も変わっていないので、後から頼んだ設定ファイルの読み込みと、その後の取り込みが終わるまで待ってから確かめる。
+ * @param {import('@playwright/test').Page} page
+ */
+async function waitForWritesAfterCancel(page) {
+    await page.evaluate(async importPath => {
+        await fetch('data/config.json', { cache: 'no-store' });
+        // 取り込み済みのデータベースは、置き換えの指定のない取り込みを断る。データベースを変えずに、先に届いた取り込みが終わるのを待てる
+        await fetch(importPath, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    }, IMPORT_API_PATH);
 }
 
 /**
@@ -186,6 +245,30 @@ test.describe('取り込んだ後の、ブラウザに残っているデータ�
         await waitForBookshelf(page, BROWSER_LIBRARY.books.length);
 
         await expect(page.locator(`.book-item[data-book-id="${KINDLE_BOOK_ID}"]`)).toHaveCount(1);
+    });
+});
+
+test.describe('ユーザーデータのすべての項目に中身があるブラウザのデータ', () => {
+    // データベースの設定は、ブラウザにあった値そのままと比べる。画面は、起動のたびに、設定に既定値と設定ファイルの値を重ねて表示するが、
+    // 重ねた結果は画面の中だけで使い、起動しただけではデータベースに書き戻さないためである。
+    // 重ねた値がデータベースに入ると、設定ファイルから項目を外しても、利用者がブラウザで選んでいた値に戻らなくなる
+    const expectedStoredData = { books: BROWSER_LIBRARY.books, userData: FULL_BROWSER_USER_DATA };
+
+    test('最初の取り込みで、蔵書の本と、本棚・メモ・並び順・シリーズ設定・設定が、ブラウザにあったままデータベースに入る', async ({ page }) => {
+        await openWithBrowserData(page, FULL_BROWSER_ITEMS, BROWSER_LIBRARY.books.length);
+
+        expect(await readStoredBooksAndUserData(page)).toEqual(expectedStoredData);
+    });
+
+    test('「このブラウザのデータで置き換える」で、蔵書の本と、本棚・メモ・並び順・シリーズ設定・設定が、ブラウザにあったままデータベースに入る', async ({ page }) => {
+        await initializeDatabaseFromLibraryJson(page);
+        await openWithBrowserData(page, FULL_BROWSER_ITEMS, FIXTURE_BOOK_COUNT);
+
+        await page.locator('#legacy-data-replace').click();
+        // 置き換えた後は読み込み直す。読み込み直した画面が出てから読めば、置き換えも、その後の起動も終わっている
+        await waitForBookshelf(page, BROWSER_LIBRARY.books.length);
+
+        expect(await readStoredBooksAndUserData(page)).toEqual(expectedStoredData);
     });
 });
 
@@ -397,6 +480,32 @@ test.describe('「このブラウザのデータで置き換える」', () => {
         expect(dataItems).toEqual(BROWSER_ITEMS);
     });
 
+    test.describe('確認で「キャンセル」を押したとき', () => {
+        test('データベースも、ブラウザのデータも変わらず、取り込み済みの印も付かない', async ({ page }) => {
+            const storedBeforeCancel = await readStoredData(page);
+            await openWithBrowserData(page, BROWSER_ITEMS, FIXTURE_BOOK_COUNT);
+            acceptsDialogs = false;
+
+            await page.locator('#legacy-data-replace').click();
+            await waitForWritesAfterCancel(page);
+
+            expect({ stored: await readStoredData(page), browser: await readBrowserStorage(page) }).toEqual({
+                stored: storedBeforeCancel, browser: BROWSER_ITEMS
+            });
+        });
+
+        test('確かめた後は何も知らせず、知らせを出したままにする', async ({ page }) => {
+            await openWithBrowserData(page, BROWSER_ITEMS, FIXTURE_BOOK_COUNT);
+            acceptsDialogs = false;
+
+            await page.locator('#legacy-data-replace').click();
+            await waitForWritesAfterCancel(page);
+
+            await expect(legacyDataNotice(page)).toBeVisible();
+            expect(dialogMessages).toHaveLength(1);
+        });
+    });
+
     test.describe('ブラウザに残っているデータが壊れていて、置き換えられないとき', () => {
         const brokenItems = { ...BROWSER_ITEMS, [STORAGE_KEYS.library]: BROKEN_LIBRARY_TEXT };
 
@@ -527,6 +636,42 @@ test.describe('「取り込まない」', () => {
         const { [STORAGE_KEYS.importedToDatabaseAt]: dismissedAt, ...dataItems } = await readBrowserStorage(page);
         expect(dismissedAt).toEqual(expect.any(String));
         expect(dataItems).toEqual(BROWSER_ITEMS);
+    });
+
+    test.describe('確認で「キャンセル」を押したとき', () => {
+        // 「取り込まない」は、確認に答えた続きで、待たずに印を付けて知らせを消す。クリックが終わった時点で確かめれば足りる
+        test('データベースも、ブラウザのデータも変わらず、取り込み済みの印も付かない', async ({ page }) => {
+            const storedBeforeCancel = await readStoredData(page);
+            await openWithBrowserData(page, BROWSER_ITEMS, FIXTURE_BOOK_COUNT);
+            acceptsDialogs = false;
+
+            await page.locator('#legacy-data-dismiss').click();
+
+            expect({ stored: await readStoredData(page), browser: await readBrowserStorage(page) }).toEqual({
+                stored: storedBeforeCancel, browser: BROWSER_ITEMS
+            });
+        });
+
+        test('知らせを出したままにする', async ({ page }) => {
+            await openWithBrowserData(page, BROWSER_ITEMS, FIXTURE_BOOK_COUNT);
+            acceptsDialogs = false;
+
+            await page.locator('#legacy-data-dismiss').click();
+
+            await expect(legacyDataNotice(page)).toBeVisible();
+            expect(dialogMessages).toHaveLength(1);
+        });
+
+        test('開き直しても、知らせが出る', async ({ page }) => {
+            await openWithBrowserData(page, BROWSER_ITEMS, FIXTURE_BOOK_COUNT);
+            acceptsDialogs = false;
+            await page.locator('#legacy-data-dismiss').click();
+
+            await page.reload();
+            await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+
+            await expect(legacyDataNotice(page)).toBeVisible();
+        });
     });
 
     test('開き直しても、知らせを出さない', async ({ page }) => {
