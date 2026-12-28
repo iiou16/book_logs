@@ -288,6 +288,46 @@ python3 -m server --port 8000 --bind 127.0.0.1 \
 
 データベースのファイルがない場所を指定して起動すると、新しい空のデータベースを作り、そのことを端末に表示します。前から使っているデータベースがあるはずなのにこの表示が出たら、`BOOK_LOG_DB_PATH`の指定を確かめてください（そのまま開くと、ブラウザに残っている古いデータか`data/library.json`を取り込みます）。
 
+### PC の起動時に自動で起動する（オプション）
+
+毎回`./scripts/serve.sh`を実行する代わりに、systemd のユーザーサービスとして登録しておくと、起動時に自動で立ち上がります（Linux、または systemd を有効にした WSL）。
+
+`~/.config/systemd/user/book-logs.service`を、次の内容で作ります（パスは環境に合わせて書き換える。`%h`はホームディレクトリ）。
+
+```ini
+[Unit]
+Description=book_logs local server (scripts/serve.sh)
+
+[Service]
+Type=simple
+WorkingDirectory=%h/book_logs
+ExecStart=%h/book_logs/scripts/serve.sh
+# 起動直後は、同期フォルダ（BOOKSHELF_DATA_DIR）がまだ見えないことがあるため、落ちても間隔をあけて起動し直す
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now book-logs   # 登録して、すぐに起動する
+loginctl enable-linger "$USER"            # ログインしていなくても起動するようにする
+```
+
+| したいこと | コマンド |
+| --- | --- |
+| 動いているかを見る | `systemctl --user status book-logs` |
+| 起動時の表示や、失敗の理由を読む | `journalctl --user -u book-logs -e` |
+| 起動し直す | `systemctl --user restart book-logs` |
+| 止める | `systemctl --user stop book-logs` |
+
+- サービスは、そのときリポジトリのフォルダにある`scripts/serve.sh`と`.env`を使います。**リポジトリを更新した後や`.env`を変えた後は、起動し直すまで、前の内容のまま動き続けます**。`systemctl --user restart book-logs`で起動し直してください。
+- 止めるときと起動し直すときも、Ctrl+C で止めたときと同じく、データベースのバックアップを作ります。
+- サーバーが起動に失敗する（バックアップを作れない、ポートが使われている、など）と、10 秒おきに起動し直しを繰り返します。同期フォルダが見えるようになれば自動で起動しますが、ブラウザで開けない状態が続くときは、`journalctl`で理由を確かめてください。
+- WSL では、`/etc/wsl.conf`の`[boot]`に`systemd=true`が要ります。WSL 自体は、Windows の起動だけでは立ち上がりません（端末を開くなど、最初に WSL を使ったときに立ち上がります）。Windows の起動時から動かしたい場合は、タスクスケジューラで、ログオン時に`wsl.exe`を実行するように登録します。
+
 ### テスト
 
 ユニットテストは Node.js（22 以上）の組み込みテストランナーで実行します。依存パッケージのインストールは不要です。
