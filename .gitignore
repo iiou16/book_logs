@@ -46,6 +46,10 @@ backup/
 # Node modules
 node_modules/
 
+# Python
+__pycache__/
+.pytest_cache/
+
 # Playwright の E2E テストの結果
 test-results/
 playwright-report/
