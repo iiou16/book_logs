@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SeriesManager, InvalidSeriesOverrideError } from '../js/domain/series.js';
+import { SeriesManager, InvalidSeriesOverrideError, selectSeriesCoverBook } from '../js/domain/series.js';
 
 function createBook(bookId, title) {
     return { bookId, title, authors: '著者A' };
@@ -58,14 +58,13 @@ describe('detectAndGroupSeries: 手動のシリーズ設定', () => {
         assert.equal(seriesGroups[0].seriesName, '四季物語');
     });
 
-    test('巻は手動で設定した巻数の順に並び、いちばん小さい巻が代表になる', () => {
+    test('巻は手動で設定した巻数の順に並ぶ', () => {
         const books = [createBook('b1', '冒険譚 1'), createBook('b2', '冒険譚 2'), createBook('b3', '冒険譚 序章')];
         const seriesOverrides = { b3: { seriesName: '冒険譚', volumeNumber: 0 } };
 
         const { seriesGroups } = detect(books, seriesOverrides);
 
         assert.deepEqual(seriesGroups[0].volumes.map(volume => volume.volumeNumber), [0, 1, 2]);
-        assert.equal(seriesGroups[0].representativeBook.bookId, 'b3');
     });
 
     test('手動の設定は自動判定より優先される', () => {
@@ -264,5 +263,51 @@ describe('planSeriesAssignment: 「シリーズにまとめる」画面の選択
                 && ['冒険譚 外伝', '冒険譚 番外', '冒険譚 半端'].every(title => error.message.includes(title))
                 && !error.message.includes('冒険譚 1')
         );
+    });
+});
+
+describe('selectSeriesCoverBook', () => {
+    function createSeries(volumes) {
+        return { volumes: volumes.map(([bookId, volumeNumber]) => ({ book: { bookId }, volumeNumber })) };
+    }
+
+    test("'first' なら、巻数のいちばん小さい巻の本を返す", () => {
+        const series = createSeries([['b0', 0], ['b1', 1], ['b2', 2]]);
+
+        assert.equal(selectSeriesCoverBook(series, 'first').bookId, 'b0');
+    });
+
+    test("'latest' なら、巻数のいちばん大きい巻の本を返す", () => {
+        const series = createSeries([['b0', 0], ['b1', 1], ['b2', 2]]);
+
+        assert.equal(selectSeriesCoverBook(series, 'latest').bookId, 'b2');
+    });
+
+    test("'latest' でも、巻数のない巻は選ばない", () => {
+        const series = createSeries([['b1', 1], ['b2', 2], ['unknown', null]]);
+
+        assert.equal(selectSeriesCoverBook(series, 'latest').bookId, 'b2');
+    });
+
+    test('どの巻にも巻数がなければ、並びの最初か最後の巻の本を返す', () => {
+        const series = createSeries([['x', null], ['y', null]]);
+
+        assert.equal(selectSeriesCoverBook(series, 'first').bookId, 'x');
+        assert.equal(selectSeriesCoverBook(series, 'latest').bookId, 'y');
+    });
+
+    test('detectAndGroupSeries が返すシリーズから、設定に合った巻を選べる', () => {
+        const books = [createBook('b2', '冒険譚 2'), createBook('b3', '冒険譚 3'), createBook('b1', '冒険譚 1')];
+
+        const [series] = detect(books, {}).seriesGroups;
+
+        assert.equal(selectSeriesCoverBook(series, 'first').bookId, 'b1');
+        assert.equal(selectSeriesCoverBook(series, 'latest').bookId, 'b3');
+    });
+
+    test("'first' でも 'latest' でもない指定は、その値を含むエラーにする", () => {
+        const series = createSeries([['b1', 1], ['b2', 2]]);
+
+        assert.throws(() => selectSeriesCoverBook(series, 'newest'), error => error.message.includes('"newest"'));
     });
 });

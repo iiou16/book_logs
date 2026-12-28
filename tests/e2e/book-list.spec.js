@@ -251,6 +251,45 @@ test('表示している本棚を消すと、全ての本の一覧に戻る', as
     await expect(page.locator('#bookshelf .book-item')).toHaveCount(FIXTURE_BOOK_COUNT);
 });
 
+test('シリーズの表紙に出す巻を選ぶと、その巻の表紙に変わり、開き直しても残る', async ({ page }) => {
+    await serveModifiedLibrary(page, library => {
+        library.books.B000000011.productImage = 'https://covers.example/volume-1.jpg';
+        library.books.B000000013.productImage = 'https://covers.example/volume-3.jpg';
+    });
+    await page.route('https://covers.example/**', route => route.abort());
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+    const cover = page.locator('.series-item', { hasText: '星座の本' }).locator('img.book-cover');
+    await expect(page.locator('#series-cover-volume')).toHaveValue('first');
+    await expect(cover).toHaveAttribute('data-src', 'https://covers.example/volume-1.jpg');
+
+    await page.locator('#series-cover-volume').selectOption('latest');
+
+    await expect(cover).toHaveAttribute('data-src', 'https://covers.example/volume-3.jpg');
+    await expect.poll(async () => (await readStoredUserData(page)).settings.seriesCoverVolume).toBe('latest');
+    await page.reload();
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+    await expect(page.locator('#series-cover-volume')).toHaveValue('latest');
+    await expect(cover).toHaveAttribute('data-src', 'https://covers.example/volume-3.jpg');
+});
+
+test('設定ファイルに並び順がなければ、購入日の新しい順に並べる', async ({ page }) => {
+    await serveModifiedLibrary(page, library => {
+        library.books.B000000007.acquiredTime = 1800000000000;
+        library.books.B000000001.acquiredTime = 1600000000000;
+    });
+    await page.route('**/data/config.json', route => route.fulfill({ json: { enableSeriesGrouping: false } }));
+
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+
+    await expect(page.locator('#sort-order')).toHaveValue('acquiredTime');
+    await expect(page.locator('#sort-direction')).toHaveText('↓ 新しい順');
+    const listedBookIds = await readListedBookIds(page);
+    expect(listedBookIds[0]).toBe('B000000007');
+    expect(listedBookIds.at(-1)).toBe('B000000001');
+});
+
 test('保存されている表示の設定を、起動したときに一覧と操作部品に反映する', async ({ page }) => {
     await page.route('**/data/config.json', route => route.fulfill({
         json: {

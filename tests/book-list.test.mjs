@@ -12,7 +12,7 @@ function createBook(bookId, fields = {}) {
 function createSeries(seriesId, books) {
     return {
         seriesId, seriesName: `シリーズ ${seriesId}`, authors: '著者', totalVolumes: books.length,
-        representativeBook: books[0], volumes: books.map((book, index) => ({ book, volumeNumber: index + 1 }))
+        volumes: books.map((book, index) => ({ book, volumeNumber: index + 1 }))
     };
 }
 

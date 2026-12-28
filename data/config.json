@@ -5,6 +5,6 @@
   "booksPerPage": 100,
   "enableSeriesGrouping": true,
   "showImagesInOverview": true,
-  "sortOrder": "custom",
+  "sortOrder": "acquiredTime",
   "sortDirection": "desc"
 }

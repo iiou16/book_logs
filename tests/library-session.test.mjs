@@ -18,7 +18,8 @@ const SETTINGS = Object.freeze({
     booksPerPage: 50,
     enableSeriesGrouping: true,
     showImagesInOverview: true,
-    sortOrder: 'custom',
+    seriesCoverVolume: 'first',
+    sortOrder: 'acquiredTime',
     sortDirection: 'desc',
     affiliateId: ''
 });

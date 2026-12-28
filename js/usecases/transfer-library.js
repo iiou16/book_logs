@@ -7,7 +7,8 @@ import { clearBookData, createUserDataFromLibraryFile } from '../domain/user-dat
 
 /** 設定ファイルに書き出す、表示の設定の名前 */
 const CONFIG_FILE_SETTINGS = Object.freeze([
-    'defaultView', 'coverSize', 'booksPerPage', 'enableSeriesGrouping', 'showImagesInOverview', 'sortOrder', 'sortDirection'
+    'defaultView', 'coverSize', 'booksPerPage', 'enableSeriesGrouping', 'seriesCoverVolume', 'showImagesInOverview',
+    'sortOrder', 'sortDirection'
 ]);
 
 /**

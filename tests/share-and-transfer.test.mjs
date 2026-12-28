@@ -134,7 +134,8 @@ describe('createConfigFileData', () => {
     test('表示の設定だけを書き出し、アフィリエイト ID は入れない', () => {
         const settings = {
             affiliateId: 'someone-22', defaultView: 'list', coverSize: 'large', booksPerPage: 50,
-            enableSeriesGrouping: false, showImagesInOverview: false, sortOrder: 'title', sortDirection: 'asc'
+            enableSeriesGrouping: false, seriesCoverVolume: 'latest', showImagesInOverview: false,
+            sortOrder: 'title', sortDirection: 'asc'
         };
         const repository = { load: async () => ({ library: null, userData: null }), save: async () => {} };
         const session = new LibrarySession(repository, { library: createLibrary([], null), userData: { settings } });

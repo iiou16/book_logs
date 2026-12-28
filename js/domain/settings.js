@@ -10,6 +10,8 @@ const ALL_BOOKS_PER_PAGE = 'all';
  * @property {'small'|'medium'|'large'} coverSize - 表紙の大きさ
  * @property {number|'all'} booksPerPage - 1 ページに出す本の数。'all' は全部
  * @property {boolean} enableSeriesGrouping - 一覧でシリーズを 1 つにまとめるか
+ * @property {'first'|'latest'} seriesCoverVolume - シリーズのカードに表紙を出す巻。'first' は巻数のいちばん小さい巻、
+ *     'latest' は巻数のいちばん大きい巻
  * @property {boolean} showImagesInOverview - 本棚の一覧に表紙を出すか
  * @property {'custom'|'acquiredTime'|'title'|'authors'} sortOrder - 一覧の並び順
  * @property {'asc'|'desc'} sortDirection - 並び順の向き
@@ -93,7 +95,8 @@ const SETTINGS_SCHEMA = Object.freeze({
     booksPerPage: { defaultValue: 50, parse: parseBooksPerPage },
     enableSeriesGrouping: { defaultValue: true, parse: parseBoolean },
     showImagesInOverview: { defaultValue: true, parse: parseBoolean },
-    sortOrder: { defaultValue: 'custom', parse: oneOf(['custom', 'acquiredTime', 'title', 'authors']) },
+    seriesCoverVolume: { defaultValue: 'first', parse: oneOf(['first', 'latest']) },
+    sortOrder: { defaultValue: 'acquiredTime', parse: oneOf(['custom', 'acquiredTime', 'title', 'authors']) },
     sortDirection: { defaultValue: 'desc', parse: oneOf(['asc', 'desc']) },
     affiliateId: { defaultValue: '', parse: parseString }
 });

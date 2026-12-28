@@ -54,14 +54,19 @@
                             <input type="checkbox" id="series-grouping" value="1">
                             <label for="series-grouping">シリーズをまとめて表示</label>
                         </div>
+                        <label for="series-cover-volume">シリーズの表紙</label>
+                        <select id="series-cover-volume">
+                            <option value="first" selected>いちばん古い巻</option>
+                            <option value="latest">いちばん新しい巻</option>
+                        </select>
                         <button id="open-series-editor" class="btn btn-small">📚 シリーズにまとめる</button>
                     </div>
 
                     <div class="filter-group">
                         <label>並び順</label>
                         <select id="sort-order">
-                            <option value="custom" selected>カスタム順</option>
-                            <option value="acquiredTime">購入日</option>
+                            <option value="custom">カスタム順</option>
+                            <option value="acquiredTime" selected>購入日</option>
                             <option value="title">タイトル</option>
                             <option value="authors">著者</option>
 
