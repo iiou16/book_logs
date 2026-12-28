@@ -2,15 +2,16 @@
 
 import http.client
 import json
+import socket
 import threading
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Set
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import pytest
 
@@ -29,6 +30,10 @@ JSON_HEADERS = {"Content-Type": "application/json"}
 STATIC_FILE_CONTENT = "<!doctype html><title>本棚</title>"
 FILE_ABOVE_STATIC_ROOT_CONTENT = "配ってはいけない中身"
 INTERNAL_FAILURE_DETAIL = "internal-detail-that-must-not-leak"
+ONLY_LOOPBACK_ADDRESS = frozenset({LOOPBACK_HOST})
+LOOPBACK_HOST_NAMES = frozenset({LOOPBACK_HOST, "localhost", "::1"})
+"""この PC の中から開くときの名前とアドレス。Host の確かめのテストで、サーバーに許す。"""
+FORBIDDEN_HOST_NAME = "evil.example"
 
 
 @dataclass(frozen=True)
@@ -118,15 +123,20 @@ def _send_raw(
     path: str,
     headers: Mapping[str, str] | None = None,
     body: bytes | None = None,
+    *,
+    host: str | None = None,
 ) -> HttpResponse:
     """渡したヘッダーだけを付けて、要求をそのまま送る。
 
     urllib は、Content-Type と Content-Length を自動で足す。それらがない要求を確かめるために使う。
     本文を渡したときだけ、その長さの Content-Length を足す。
+    host を渡すと、Host ヘッダーを、接続先のアドレスの代わりにその値にする。
     """
     connection = http.client.HTTPConnection(address.host, address.port, timeout=REQUEST_TIMEOUT_SECONDS)
     try:
-        connection.putrequest(method, path)
+        connection.putrequest(method, path, skip_host=host is not None)
+        if host is not None:
+            connection.putheader("Host", host)
         for name, value in (headers or {}).items():
             connection.putheader(name, value)
         if body is not None:
@@ -138,6 +148,15 @@ def _send_raw(
         connection.close()
 
 
+def _send_without_host(address: ServerAddress, method: str, path: str) -> HttpResponse:
+    """Host ヘッダーのない要求を送る。Host を省けるのは HTTP/1.0 だけなので、要求の行を自分で書く。"""
+    with socket.create_connection((address.host, address.port), timeout=REQUEST_TIMEOUT_SECONDS) as connection:
+        connection.sendall(f"{method} {path} HTTP/1.0\r\n\r\n".encode("ascii"))
+        response = http.client.HTTPResponse(connection, method=method)
+        response.begin()
+        return HttpResponse(response.status, response.headers, response.read())
+
+
 def _assert_failure(response: HttpResponse, status: HTTPStatus, code: str) -> None:
     """失敗の応答が、決まった形（状態コード、code、空でない message、キャッシュさせない）であることを確かめる。"""
     assert response.status == status
@@ -146,6 +165,24 @@ def _assert_failure(response: HttpResponse, status: HTTPStatus, code: str) -> No
     assert isinstance(error["message"], str)
     assert error["message"] != ""
     assert response.headers["Cache-Control"] == "no-store"
+
+
+class StartServer(Protocol):
+    """サーバーを立てる関数の形。"""
+
+    def __call__(
+        self, library_store: LibraryStore, allowed_host_names: Set[str] = ONLY_LOOPBACK_ADDRESS
+    ) -> ServerAddress:
+        """別スレッドでサーバーを立てる。
+
+        Args:
+            library_store: API が読み書きする保存先。
+            allowed_host_names: 要求の Host に許す名前とアドレス。渡さなければ、待ち受けるアドレスだけを許す。
+
+        Returns:
+            待ち受け先。
+        """
+        ...
 
 
 @pytest.fixture
@@ -161,13 +198,13 @@ def static_root(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def start_server(static_root: Path) -> Iterator[Callable[[LibraryStore], ServerAddress]]:
+def start_server(static_root: Path) -> Iterator[StartServer]:
     """保存先を渡すと、別スレッドでサーバーを立てて待ち受け先を返す関数。テストの後で止める。"""
     running: list[tuple[ThreadingHTTPServer, threading.Thread]] = []
 
-    def start(library_store: LibraryStore) -> ServerAddress:
+    def start(library_store: LibraryStore, allowed_host_names: Set[str] = ONLY_LOOPBACK_ADDRESS) -> ServerAddress:
         http_server = ThreadingHTTPServer(
-            (LOOPBACK_HOST, 0), create_request_handler_class(library_store, static_root)
+            (LOOPBACK_HOST, 0), create_request_handler_class(library_store, static_root, allowed_host_names)
         )
         thread = threading.Thread(
             target=http_server.serve_forever, kwargs={"poll_interval": SHUTDOWN_POLL_INTERVAL_SECONDS}, daemon=True
@@ -521,6 +558,199 @@ class TestOrigin:
         )
 
         assert response.status == HTTPStatus.NO_CONTENT
+
+
+class TestHost:
+    """許していない名前で開かれた要求を断ること。"""
+
+    @pytest.fixture
+    def loopback_names_api(self, start_server: StartServer, store: SqliteLibraryStore) -> ServerAddress:
+        """この PC の中からの名前（127.0.0.1、localhost、::1）を許した、まだ何も取り込んでいないサーバー。"""
+        return start_server(store, LOOPBACK_HOST_NAMES)
+
+    @pytest.fixture
+    def initialized_loopback_names_api(
+        self, start_server: StartServer, initialized_store: SqliteLibraryStore
+    ) -> ServerAddress:
+        """この PC の中からの名前を許した、取り込み済みのサーバー。"""
+        return start_server(initialized_store, LOOPBACK_HOST_NAMES)
+
+    ALLOWED_HOST_CASES = pytest.mark.parametrize(
+        "host_template",
+        ["127.0.0.1:{port}", "localhost:{port}", "[::1]:{port}", "LOCALHOST:{port}"],
+        ids=["ipv4_address", "name", "ipv6_address", "upper_case_name"],
+    )
+    REJECTED_HOST_CASES = pytest.mark.parametrize(
+        "host_template",
+        [
+            "evil.example:{port}",
+            "localhost.evil.example:{port}",
+            "127.0.0.1:1",
+            "127.0.0.1",
+            "localhost",
+            "127.0.0.1:abc",
+            "",
+        ],
+        ids=[
+            "other_name",
+            "lookalike_name",
+            "other_port",
+            "address_without_port",
+            "name_without_port",
+            "broken_port",
+            "empty",
+        ],
+    )
+
+    @ALLOWED_HOST_CASES
+    def test_api_with_allowed_host_is_accepted(self, loopback_names_api: ServerAddress, host_template: str) -> None:
+        """許した名前とポートの Host なら、API は今までどおり答える。"""
+        host = host_template.format(port=loopback_names_api.port)
+
+        response = _send_raw(loopback_names_api, "GET", "/api/library", host=host)
+
+        assert response.status == HTTPStatus.OK
+        assert response.json() == {"initialized": False}
+
+    @ALLOWED_HOST_CASES
+    def test_static_file_with_allowed_host_is_served(
+        self, loopback_names_api: ServerAddress, host_template: str
+    ) -> None:
+        """許した名前とポートの Host なら、ファイルは今までどおり配る。"""
+        host = host_template.format(port=loopback_names_api.port)
+
+        response = _send_raw(loopback_names_api, "GET", "/index.html", host=host)
+
+        assert response.status == HTTPStatus.OK
+        assert response.body.decode("utf-8") == STATIC_FILE_CONTENT
+
+    def test_head_with_allowed_host_is_accepted(self, loopback_names_api: ServerAddress) -> None:
+        """許した名前の Host なら、ファイルへの HEAD は今までどおり通る。"""
+        response = _send_raw(loopback_names_api, "HEAD", "/index.html", host=f"localhost:{loopback_names_api.port}")
+
+        assert response.status == HTTPStatus.OK
+
+    def test_same_origin_write_with_allowed_name_is_accepted(
+        self, loopback_names_api: ServerAddress, store: SqliteLibraryStore
+    ) -> None:
+        """許した名前で開いたページからの書き込み（Origin が Host と同じ）は通り、保存される。"""
+        host = f"localhost:{loopback_names_api.port}"
+
+        response = _send_raw(
+            loopback_names_api,
+            "PUT",
+            "/api/known-kindle-book-ids",
+            {**JSON_HEADERS, "Origin": f"http://{host}"},
+            json.dumps({"bookIds": ["K-1"]}).encode("utf-8"),
+            host=host,
+        )
+
+        assert response.status == HTTPStatus.NO_CONTENT
+        assert store.load_known_kindle_book_ids_or_none() == ("K-1",)
+
+    @REJECTED_HOST_CASES
+    def test_api_with_rejected_host_is_forbidden(
+        self, initialized_loopback_names_api: ServerAddress, host_template: str
+    ) -> None:
+        """名前かポートが違う Host、形の壊れた Host の API の要求は、403 の forbidden_host を返す。"""
+        host = host_template.format(port=initialized_loopback_names_api.port)
+
+        response = _send_raw(initialized_loopback_names_api, "GET", "/api/library", host=host)
+
+        _assert_failure(response, HTTPStatus.FORBIDDEN, "forbidden_host")
+
+    @REJECTED_HOST_CASES
+    def test_static_file_with_rejected_host_is_forbidden(
+        self, loopback_names_api: ServerAddress, host_template: str
+    ) -> None:
+        """名前かポートが違う Host、形の壊れた Host には、ファイルを配らずに 403 を返す。"""
+        host = host_template.format(port=loopback_names_api.port)
+
+        response = _send_raw(loopback_names_api, "GET", "/index.html", host=host)
+
+        assert response.status == HTTPStatus.FORBIDDEN
+        assert STATIC_FILE_CONTENT not in response.body.decode("utf-8")
+
+    @REJECTED_HOST_CASES
+    def test_head_with_rejected_host_is_forbidden(self, loopback_names_api: ServerAddress, host_template: str) -> None:
+        """名前かポートが違う Host、形の壊れた Host のファイルへの HEAD は、403 を返す。"""
+        host = host_template.format(port=loopback_names_api.port)
+
+        response = _send_raw(loopback_names_api, "HEAD", "/index.html", host=host)
+
+        assert response.status == HTTPStatus.FORBIDDEN
+
+    def test_name_not_passed_as_allowed_is_forbidden(self, empty_api: ServerAddress) -> None:
+        """この PC を指す名前でも、サーバーに許す名前として渡していなければ断る。"""
+        response = _send_raw(empty_api, "GET", "/api/library", host=f"localhost:{empty_api.port}")
+
+        _assert_failure(response, HTTPStatus.FORBIDDEN, "forbidden_host")
+
+    def test_api_without_host_header_is_forbidden(self, loopback_names_api: ServerAddress) -> None:
+        """Host ヘッダーのない API の要求は、403 の forbidden_host を返す。"""
+        response = _send_without_host(loopback_names_api, "GET", "/api/library")
+
+        _assert_failure(response, HTTPStatus.FORBIDDEN, "forbidden_host")
+
+    @pytest.mark.parametrize("method", ["GET", "HEAD"])
+    def test_static_file_without_host_header_is_forbidden(self, loopback_names_api: ServerAddress, method: str) -> None:
+        """Host ヘッダーのない要求には、ファイルを配らずに 403 を返す。"""
+        response = _send_without_host(loopback_names_api, method, "/index.html")
+
+        assert response.status == HTTPStatus.FORBIDDEN
+        assert STATIC_FILE_CONTENT not in response.body.decode("utf-8")
+
+    def test_origin_matching_forbidden_host_is_still_forbidden(
+        self, initialized_loopback_names_api: ServerAddress
+    ) -> None:
+        """許していない名前のページからの要求は、Origin が Host と同じでも断る。"""
+        host = f"{FORBIDDEN_HOST_NAME}:{initialized_loopback_names_api.port}"
+
+        response = _send_raw(
+            initialized_loopback_names_api, "GET", "/api/library", {"Origin": f"http://{host}"}, host=host
+        )
+
+        _assert_failure(response, HTTPStatus.FORBIDDEN, "forbidden_host")
+
+    def test_save_with_forbidden_host_is_rejected_and_not_saved(
+        self,
+        initialized_loopback_names_api: ServerAddress,
+        initialized_store: SqliteLibraryStore,
+        sample_import: SnapshotImport,
+    ) -> None:
+        """許していない名前の Host からの保存は、403 で断り、データベースを変えない。"""
+        host = f"{FORBIDDEN_HOST_NAME}:{initialized_loopback_names_api.port}"
+        body = json.dumps({"library": {"books": [], "metadata": {"lastImportDate": None}}}).encode("utf-8")
+
+        response = _send_raw(
+            initialized_loopback_names_api,
+            "PUT",
+            "/api/library",
+            {**JSON_HEADERS, "Origin": f"http://{host}"},
+            body,
+            host=host,
+        )
+
+        _assert_failure(response, HTTPStatus.FORBIDDEN, "forbidden_host")
+        assert initialized_store.load_or_none() == sample_import.snapshot
+
+    def test_import_with_forbidden_host_is_rejected_and_not_imported(
+        self, loopback_names_api: ServerAddress, store: SqliteLibraryStore, import_body: dict[str, Any]
+    ) -> None:
+        """許していない名前の Host からの取り込みは、403 で断り、データベースは取り込み前のままになる。"""
+        host = f"{FORBIDDEN_HOST_NAME}:{loopback_names_api.port}"
+
+        response = _send_raw(
+            loopback_names_api,
+            "POST",
+            "/api/import",
+            {**JSON_HEADERS, "Origin": f"http://{host}"},
+            json.dumps(import_body).encode("utf-8"),
+            host=host,
+        )
+
+        _assert_failure(response, HTTPStatus.FORBIDDEN, "forbidden_host")
+        assert store.load_or_none() is None
 
 
 class TestRouting:

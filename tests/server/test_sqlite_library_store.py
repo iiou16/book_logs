@@ -30,6 +30,13 @@ def _ordered_text(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _read_revision(database_path: Path) -> str:
+    """データベースに付いている、最後の書き込みの印を読む。"""
+    with closing(sqlite3.connect(database_path)) as connection:
+        (revision,) = connection.execute("SELECT revision FROM store_state").fetchone()
+    return revision
+
+
 def _load(store: SqliteLibraryStore) -> StoredSnapshot:
     snapshot = store.load_or_none()
     assert snapshot is not None
@@ -429,6 +436,91 @@ class TestKnownKindleBookIds:
         initialized_store.save_known_kindle_book_ids(("K-9",))
 
         assert initialized_store.load_or_none() == sample_import.snapshot
+
+
+class TestRevision:
+    """書き込みの印。バックアップが、前の写しと同じ中身かを決めるのに使う。"""
+
+    @pytest.mark.parametrize(
+        "write",
+        [
+            lambda store, replacement: store.import_snapshot(replacement),
+            lambda store, replacement: store.save(
+                SnapshotChanges(library=replacement.snapshot.library, user_data=None)
+            ),
+            lambda store, replacement: store.save(
+                SnapshotChanges(library=None, user_data=replacement.snapshot.user_data)
+            ),
+            lambda store, replacement: store.save_known_kindle_book_ids(("K-9",)),
+        ],
+        ids=["import", "save_library", "save_user_data", "save_known_kindle_book_ids"],
+    )
+    def test_each_kind_of_write_changes_revision(
+        self,
+        initialized_store: SqliteLibraryStore,
+        database_path: Path,
+        replacement_import: SnapshotImport,
+        write: Callable[[SqliteLibraryStore, SnapshotImport], None],
+    ) -> None:
+        """取り込み、保存、確かめ済みの ID の保存のどれでも、印が別の値になる。"""
+        revision_before = _read_revision(database_path)
+
+        write(initialized_store, replacement_import)
+
+        assert _read_revision(database_path) != revision_before
+
+    def test_first_import_changes_revision(
+        self, store: SqliteLibraryStore, database_path: Path, sample_import: SnapshotImport
+    ) -> None:
+        """初めての取り込みで、印が、表を作っただけのときとは別の値になる。"""
+        revision_before = _read_revision(database_path)
+
+        store.import_snapshot(sample_import)
+
+        assert _read_revision(database_path) != revision_before
+
+    def test_repeated_writes_of_same_content_get_distinct_revisions(
+        self, initialized_store: SqliteLibraryStore, database_path: Path
+    ) -> None:
+        """同じ内容を続けて書き込んでも、書き込みのたびに、それまでのどれとも違う印になる。"""
+        revisions = [_read_revision(database_path)]
+
+        for _ in range(3):
+            initialized_store.save_known_kindle_book_ids(("K-9",))
+            revisions.append(_read_revision(database_path))
+
+        assert len(set(revisions)) == len(revisions)
+
+    def test_same_writes_on_two_databases_get_distinct_revisions(
+        self, tmp_path: Path, sample_import: SnapshotImport
+    ) -> None:
+        """別々のデータベースに同じ回数だけ同じ内容を書き込んでも、印は重ならない。"""
+        revisions = []
+        for name in ("first.sqlite3", "second.sqlite3"):
+            other_store = SqliteLibraryStore(tmp_path / name)
+            other_store.prepare()
+            other_store.import_snapshot(sample_import)
+            revisions.append(_read_revision(tmp_path / name))
+
+        assert revisions[0] != revisions[1]
+
+    def test_rejected_write_keeps_revision(self, initialized_store: SqliteLibraryStore, database_path: Path) -> None:
+        """断った書き込みでは、中身が変わらないので、印も変わらない。"""
+        revision_before = _read_revision(database_path)
+
+        with pytest.raises(InvalidStoredDataError):
+            initialized_store.save_known_kindle_book_ids(("K-9", "K-9"))
+
+        assert _read_revision(database_path) == revision_before
+
+    def test_reading_keeps_revision(self, initialized_store: SqliteLibraryStore, database_path: Path) -> None:
+        """読むだけでは、印は変わらない。"""
+        revision_before = _read_revision(database_path)
+
+        initialized_store.load_or_none()
+        initialized_store.load_known_kindle_book_ids_or_none()
+
+        assert _read_revision(database_path) == revision_before
 
 
 class TestPrepare:

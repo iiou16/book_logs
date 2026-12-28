@@ -1,5 +1,6 @@
 """入口のテスト。引数の読み取りと、プロセスを起動して止めたときの終了コード・バックアップを確かめる。"""
 
+import http.client
 import json
 import os
 import queue
@@ -31,6 +32,9 @@ LOOPBACK_HOST = "127.0.0.1"
 PORT_CHOSEN_BY_OS = "0"
 BACKUP_KEEP = "3"
 EXIT_CODE_SUCCESS = 0
+MAX_PORT = 65535
+EXTRA_HOST_NAME = "my-pc.example"
+"""ほかの端末から開くときに使う名前の例。--allow-host で渡したときだけ通る。"""
 STARTUP_TIMEOUT_SECONDS = 30
 EXIT_TIMEOUT_SECONDS = 30
 REQUEST_TIMEOUT_SECONDS = 10
@@ -68,10 +72,14 @@ class ServerProcess:
                 return "".join(lines)
             lines.append(line)
 
+    def stop_with_signal(self, signal_number: signal.Signals) -> int:
+        """シグナルを送り、終わるのを待って、終了コードを返す。"""
+        self.process.send_signal(signal_number)
+        return self.process.wait(timeout=EXIT_TIMEOUT_SECONDS)
+
     def stop_with_sigterm(self) -> int:
         """SIGTERM を送り、終わるのを待って、終了コードを返す。"""
-        self.process.send_signal(signal.SIGTERM)
-        return self.process.wait(timeout=EXIT_TIMEOUT_SECONDS)
+        return self.stop_with_signal(signal.SIGTERM)
 
 
 def _forward_lines(process: subprocess.Popen[str], output_lines: "queue.Queue[str | None]") -> None:
@@ -158,6 +166,20 @@ def _request(port: int, method: str, path: str, body: Any = None) -> tuple[int, 
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
         return response.status, response.read()
+
+
+def _request_status_with_host(port: int, host: str) -> int:
+    """Host ヘッダーを host にした API の読み込みを送り、状態コードを返す。"""
+    connection = http.client.HTTPConnection(LOOPBACK_HOST, port, timeout=REQUEST_TIMEOUT_SECONDS)
+    try:
+        connection.putrequest("GET", "/api/library", skip_host=True)
+        connection.putheader("Host", host)
+        connection.endheaders()
+        response = connection.getresponse()
+        response.read()
+        return response.status
+    finally:
+        connection.close()
 
 
 def _backup_files(backup_dir: Path) -> list[Path]:
@@ -275,6 +297,107 @@ class TestParseOptions:
             parse_options(arguments)
 
 
+    def test_allow_host_can_be_omitted(self, tmp_path: Path, static_root: Path) -> None:
+        """--allow-host を渡さなければ、足す名前は空になる。"""
+        options = parse_options(_server_arguments(tmp_path / "book_log.sqlite3", static_root, None))
+
+        assert options.allowed_host_names == frozenset()
+
+    def test_repeated_allow_host_values_are_all_read(self, tmp_path: Path, static_root: Path) -> None:
+        """--allow-host を何度か渡すと、すべての名前を持つ。"""
+        arguments = _server_arguments(tmp_path / "book_log.sqlite3", static_root, None)
+        arguments += ["--allow-host", EXTRA_HOST_NAME, "--allow-host", "192.168.0.10"]
+
+        options = parse_options(arguments)
+
+        assert options.allowed_host_names == frozenset({EXTRA_HOST_NAME, "192.168.0.10"})
+
+    @pytest.mark.parametrize(
+        ("allow_host", "expected_name"),
+        [("My-PC.Example", "my-pc.example"), ("[fe80::1]", "fe80::1"), ("[FE80::A]", "fe80::a"), ("::1", "::1")],
+        ids=["upper_case_name", "bracketed_ipv6", "bracketed_upper_case_ipv6", "bare_ipv6"],
+    )
+    def test_allow_host_is_normalized_for_host_comparison(
+        self, tmp_path: Path, static_root: Path, allow_host: str, expected_name: str
+    ) -> None:
+        """--allow-host の値は、要求の Host と比べられる形（小文字。IPv6 は角かっこなし）にして持つ。"""
+        arguments = _server_arguments(tmp_path / "book_log.sqlite3", static_root, None)
+        arguments += ["--allow-host", allow_host]
+
+        options = parse_options(arguments)
+
+        assert options.allowed_host_names == frozenset({expected_name})
+
+    @pytest.mark.parametrize("port", ["-1", str(MAX_PORT + 1)], ids=["negative", "above_max"])
+    def test_port_out_of_range_is_rejected(self, tmp_path: Path, static_root: Path, port: str) -> None:
+        """ポートが 0〜65535 の外なら断る。"""
+        arguments = _server_arguments(tmp_path / "book_log.sqlite3", static_root, None)
+        arguments[arguments.index("--port") + 1] = port
+
+        with pytest.raises(ServerStartError):
+            parse_options(arguments)
+
+    @pytest.mark.parametrize("port", [0, MAX_PORT], ids=["min", "max"])
+    def test_port_at_range_boundary_is_accepted(self, tmp_path: Path, static_root: Path, port: int) -> None:
+        """ポートは、範囲の端の 0 と 65535 も受け付ける。"""
+        arguments = _server_arguments(tmp_path / "book_log.sqlite3", static_root, None)
+        arguments[arguments.index("--port") + 1] = str(port)
+
+        options = parse_options(arguments)
+
+        assert options.port == port
+
+    @pytest.mark.parametrize(
+        "database_location",
+        ["book_log.sqlite3", "data/book_log.sqlite3", "js/../data/book_log.sqlite3"],
+        ids=["directly_inside", "in_subfolder", "with_parent_reference"],
+    )
+    def test_database_inside_static_root_is_rejected(
+        self, static_root: Path, backup_dir: Path, database_location: str
+    ) -> None:
+        """データベースが配るファイルの置き場所の中にあると、中身が配られてしまうので断る。"""
+        arguments = _server_arguments(static_root / database_location, static_root, backup_dir)
+
+        with pytest.raises(ServerStartError):
+            parse_options(arguments)
+
+    @pytest.mark.parametrize(
+        "backup_location",
+        [".", "db-backups", "data/db-backups"],
+        ids=["static_root_itself", "directly_inside", "in_subfolder"],
+    )
+    def test_backup_dir_inside_static_root_is_rejected(
+        self, tmp_path: Path, static_root: Path, backup_location: str
+    ) -> None:
+        """バックアップの置き場所が配るファイルの置き場所の中にあると、写しが配られてしまうので断る。"""
+        arguments = _server_arguments(tmp_path / "book_log.sqlite3", static_root, static_root / backup_location)
+
+        with pytest.raises(ServerStartError):
+            parse_options(arguments)
+
+    def test_relative_database_path_inside_static_root_is_rejected(
+        self, tmp_path: Path, static_root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """相対パスで渡しても、配るファイルの置き場所の中なら断る。"""
+        monkeypatch.chdir(static_root)
+        arguments = _server_arguments(Path("book_log.sqlite3"), static_root, None)
+
+        with pytest.raises(ServerStartError):
+            parse_options(arguments)
+
+    def test_paths_beside_static_root_with_same_name_prefix_are_accepted(
+        self, tmp_path: Path, static_root: Path
+    ) -> None:
+        """配るファイルの置き場所と名前の頭が同じだけの、外のフォルダは受け付ける。"""
+        database_path = tmp_path / f"{static_root.name}-data" / "book_log.sqlite3"
+        backup_dir = tmp_path / f"{static_root.name}-backups"
+
+        options = parse_options(_server_arguments(database_path, static_root, backup_dir))
+
+        assert options.database_path == database_path.resolve()
+        assert options.backup_dir == backup_dir.resolve()
+
+
 def test_main_returns_failure_code_for_invalid_arguments() -> None:
     """引数が正しくないとき、main は例外を外へ出さず、失敗の終了コードを返す。"""
     assert main([]) == EXIT_CODE_FAILURE
@@ -313,6 +436,43 @@ class TestServerProcess:
 
         assert exit_code == EXIT_CODE_SUCCESS
         assert len(_backup_files(backup_dir)) == 1
+
+    def test_sighup_exits_with_success_and_leaves_backup(
+        self,
+        launch_server: Callable[[list[str]], ServerProcess],
+        database_path: Path,
+        static_root: Path,
+        backup_dir: Path,
+        import_body: dict[str, Any],
+    ) -> None:
+        """端末を閉じられたとき（SIGHUP）も、SIGTERM と同じく、終了コード 0 で、写しが 1 つ残る。"""
+        server = launch_server(_server_arguments(database_path, static_root, backup_dir))
+        port = server.wait_for_started_port()
+        _request(port, "POST", "/api/import", import_body)
+
+        exit_code = server.stop_with_signal(signal.SIGHUP)
+
+        assert exit_code == EXIT_CODE_SUCCESS
+        assert len(_backup_files(backup_dir)) == 1
+
+    def test_backup_left_at_sighup_contains_imported_data(
+        self,
+        launch_server: Callable[[list[str]], ServerProcess],
+        database_path: Path,
+        static_root: Path,
+        backup_dir: Path,
+        import_body: dict[str, Any],
+        sample_import: SnapshotImport,
+    ) -> None:
+        """SIGHUP で止めたときに残る写しは、起動中に取り込んだ中身を持つ。"""
+        server = launch_server(_server_arguments(database_path, static_root, backup_dir))
+        port = server.wait_for_started_port()
+        _request(port, "POST", "/api/import", import_body)
+
+        server.stop_with_signal(signal.SIGHUP)
+
+        (backup_file,) = _backup_files(backup_dir)
+        assert SqliteLibraryStore(backup_file).load_or_none() == sample_import.snapshot
 
     def test_backup_left_at_exit_contains_imported_data(
         self,
@@ -432,3 +592,37 @@ class TestServerProcess:
 
         assert exit_code == EXIT_CODE_FAILURE
         assert STARTED_URL_PATTERN.search(server.read_remaining_output()) is None
+
+    def test_localhost_name_is_accepted_when_bound_to_loopback_address(
+        self, launch_server: Callable[[list[str]], ServerProcess], database_path: Path, static_root: Path
+    ) -> None:
+        """127.0.0.1 で待ち受けていても、localhost の名前で開いた要求は通る。"""
+        server = launch_server(_server_arguments(database_path, static_root, None))
+        port = server.wait_for_started_port()
+
+        status = _request_status_with_host(port, f"localhost:{port}")
+
+        assert status == HTTPStatus.OK
+
+    def test_name_passed_as_allow_host_is_accepted(
+        self, launch_server: Callable[[list[str]], ServerProcess], database_path: Path, static_root: Path
+    ) -> None:
+        """--allow-host で渡した名前で開いた要求は通る。"""
+        arguments = _server_arguments(database_path, static_root, None) + ["--allow-host", EXTRA_HOST_NAME]
+        server = launch_server(arguments)
+        port = server.wait_for_started_port()
+
+        status = _request_status_with_host(port, f"{EXTRA_HOST_NAME}:{port}")
+
+        assert status == HTTPStatus.OK
+
+    def test_name_not_passed_as_allow_host_is_forbidden(
+        self, launch_server: Callable[[list[str]], ServerProcess], database_path: Path, static_root: Path
+    ) -> None:
+        """--allow-host で渡していない名前で開いた要求は、403 で断る。"""
+        server = launch_server(_server_arguments(database_path, static_root, None))
+        port = server.wait_for_started_port()
+
+        status = _request_status_with_host(port, f"{EXTRA_HOST_NAME}:{port}")
+
+        assert status == HTTPStatus.FORBIDDEN

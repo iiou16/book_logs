@@ -2,7 +2,7 @@
 
 import sys
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
@@ -36,6 +36,12 @@ MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024
 """受け付ける本文の大きさの上限。数万冊の蔵書でも数 MiB なので、それより十分に大きくしてある。"""
 
 INVALID_REQUEST = "invalid_request"
+
+HTTP_DEFAULT_PORT = 80
+"""Host にポートが書かれていないときに、ブラウザが使っているポート。"""
+
+FORBIDDEN_HOST_MESSAGE = "This server does not accept requests for this host name"
+"""許していない名前で開かれたときの理由。ファイルの配信の応答にも使うので、ヘッダーに書ける文字だけにしてある。"""
 
 
 class ApiFailure(Exception):
@@ -74,13 +80,23 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
     """
 
     store: LibraryStore
+    allowed_host_names: Set[str]
 
     def do_GET(self) -> None:  # noqa: N802 - 親クラスが決めている名前
         """GET の要求を受ける。/api/ 以下は API、それ以外はファイルを返す。"""
         if self._is_api_request():
             self._handle_api("GET")
-        else:
+        elif self._is_allowed_host():
             super().do_GET()
+        else:
+            self.send_error(HTTPStatus.FORBIDDEN, FORBIDDEN_HOST_MESSAGE)
+
+    def do_HEAD(self) -> None:  # noqa: N802 - 親クラスが決めている名前
+        """HEAD の要求を受ける。ファイルの配信だけが受け付ける。"""
+        if self._is_allowed_host():
+            super().do_HEAD()
+        else:
+            self.send_error(HTTPStatus.FORBIDDEN, FORBIDDEN_HOST_MESSAGE)
 
     def do_PUT(self) -> None:  # noqa: N802 - 親クラスが決めている名前
         """PUT の要求を受ける。API だけが受け付ける。"""
@@ -135,6 +151,8 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
         Raises:
             ApiFailure: 要求を断るとき。
         """
+        if not self._is_allowed_host():
+            raise ApiFailure(HTTPStatus.FORBIDDEN, "forbidden_host", FORBIDDEN_HOST_MESSAGE)
         self._assert_same_origin()
         handlers: dict[str, dict[str, Callable[[], dict[str, Any] | None]]] = {
             LIBRARY_PATH: {"GET": self._get_library, "PUT": self._put_library},
@@ -167,6 +185,24 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
 
     def _put_known_kindle_book_ids(self) -> None:
         self.store.save_known_kindle_book_ids(parse_known_kindle_book_ids_body(self._read_json_body()))
+
+    def _is_allowed_host(self) -> bool:
+        """要求の Host が、このサーバーを開くときの名前とポートかを返す。
+
+        ほかのサイトが、自分の名前をこの PC のアドレスに向け直して、ブラウザにこのサーバーを呼ばせることがある。
+        そのときブラウザは、そのサイトの名前を Host に入れて送るので、名前を確かめれば断れる。
+        """
+        host = self.headers["Host"]
+        if host is None:
+            return False
+        try:
+            parsed = urlsplit(f"//{host}")
+            port = parsed.port
+        except ValueError:
+            return False
+        if parsed.hostname is None or parsed.hostname not in self.allowed_host_names:
+            return False
+        return (HTTP_DEFAULT_PORT if port is None else port) == self.server.server_address[1]
 
     def _assert_same_origin(self) -> None:
         """ほかのサイトのページからの要求を断る。
@@ -230,12 +266,16 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
         self.end_headers()
 
 
-def create_request_handler_class(store: LibraryStore, static_root: Path) -> type[BookLogRequestHandler]:
+def create_request_handler_class(
+    store: LibraryStore, static_root: Path, allowed_host_names: Set[str]
+) -> type[BookLogRequestHandler]:
     """保存先と、配るファイルの置き場所を決めた、要求の受け付けのクラスを作る。
 
     Args:
         store: API が読み書きする保存先。
         static_root: 配るファイルの置き場所。このフォルダより上のファイルは配らない。
+        allowed_host_names: このサーバーを開くときに使ってよい名前とアドレス（小文字。IPv6 は角かっこなし）。
+            要求の Host がこれ以外の名前なら断る。
 
     Returns:
         `http.server` のサーバーに渡すクラス。
@@ -246,4 +286,5 @@ def create_request_handler_class(store: LibraryStore, static_root: Path) -> type
             super().__init__(*args, directory=str(static_root), **kwargs)
 
     ConfiguredRequestHandler.store = store
+    ConfiguredRequestHandler.allowed_host_names = allowed_host_names
     return ConfiguredRequestHandler

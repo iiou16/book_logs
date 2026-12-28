@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from server.domain.errors import BackupError
 
@@ -17,14 +18,26 @@ BACKUP_FILE_NAME_FORMAT = "book_log-%Y%m%d-%H%M%S.sqlite3"
 TEMPORARY_SUFFIX = ".tmp"
 """写している途中のファイルの名前に付ける。"""
 
-_STATE_QUERY = "SELECT initialized, change_count FROM store_state"
+_STATE_QUERY = "SELECT initialized, revision FROM store_state"
 
 
-def _read_state(database_path: Path) -> tuple[bool, int]:
-    """データベースが取り込み済みかと、書き込んだ回数を読む。データベースは書き換えない。"""
+class _StoreState(NamedTuple):
+    """データベースの状態。
+
+    Attributes:
+        initialized: 取り込み済みか。
+        revision: 最後の書き込みの印。書き込みのたびに変わる。
+    """
+
+    initialized: bool
+    revision: str
+
+
+def _read_state(database_path: Path) -> _StoreState:
+    """データベースの状態を読む。データベースは書き換えない。"""
     with closing(sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)) as connection:
-        initialized, change_count = connection.execute(_STATE_QUERY).fetchone()
-    return bool(initialized), change_count
+        initialized, revision = connection.execute(_STATE_QUERY).fetchone()
+    return _StoreState(bool(initialized), revision)
 
 
 class SqliteBackup:
@@ -60,12 +73,12 @@ class SqliteBackup:
         """
         try:
             self._backup_dir.mkdir(parents=True, exist_ok=True)
-            initialized, change_count = _read_state(self._database_path)
-            if not initialized or self._latest_backup_has(change_count):
+            state = _read_state(self._database_path)
+            if not state.initialized or self._latest_backup_has(state.revision):
                 return None
             backup_path = self._backup_dir / now.strftime(BACKUP_FILE_NAME_FORMAT)
             self._copy_database(backup_path)
-            self._remove_old_backups()
+            self._remove_old_backups(backup_path)
         except (OSError, sqlite3.Error) as error:
             # どちらも「バックアップを残せなかった」という同じ失敗として、呼び出し元に伝える
             raise BackupError(
@@ -77,17 +90,17 @@ class SqliteBackup:
         """今ある写しを、古い順に返す。"""
         return sorted(path for path in self._backup_dir.iterdir() if BACKUP_FILE_PATTERN.match(path.name))
 
-    def _latest_backup_has(self, change_count: int) -> bool:
-        """いちばん新しい写しが、同じ書き込みの回数のものかを返す。写しがなければ False。"""
+    def _latest_backup_has(self, revision: str) -> bool:
+        """いちばん新しい写しが、同じ書き込みの印を持つ（同じ中身である）かを返す。写しがなければ False。"""
         backups = self._list_backups()
         if not backups:
             return False
         try:
-            _initialized, backup_change_count = _read_state(backups[-1])
+            backup_state = _read_state(backups[-1])
         except sqlite3.DatabaseError:
             # 写しが壊れていて読めないなら、同じ内容かを確かめられない。新しい写しを作らせるために、違うものとして扱う
             return False
-        return backup_change_count == change_count
+        return backup_state.revision == revision
 
     def _copy_database(self, backup_path: Path) -> None:
         """データベースを写す。別名で書き終えてから名前を付け替え、書いている途中のファイルが写しとして見えないようにする。"""
@@ -100,8 +113,11 @@ class SqliteBackup:
             source.backup(destination)
         temporary_path.replace(backup_path)
 
-    def _remove_old_backups(self) -> None:
-        """残す数を超えた写しを、古いものから消す。"""
-        backups = self._list_backups()
-        for old_backup in backups[: max(len(backups) - self._keep_count, 0)]:
+    def _remove_old_backups(self, created_backup: Path) -> None:
+        """残す数を超えた写しを、古いものから消す。
+
+        PC の時計が戻っていると、今作った写しの名前がいちばん古くなる。それを消さないように、今作った写しは数えずに残す。
+        """
+        older_backups = [path for path in self._list_backups() if path != created_backup]
+        for old_backup in older_backups[: max(len(older_backups) - (self._keep_count - 1), 0)]:
             old_backup.unlink()

@@ -3,6 +3,8 @@
 # - BOOKSHELF_DATA_DIR があれば、起動前に data/ のリンクをその保存先に合わせる
 # - 起動前にハイライトのインデックスを作り直す（KindleHighlights/ に足したファイルが再起動だけで反映される）
 # - PORT（既定 8000）と BIND（既定 127.0.0.1）で待ち受ける
+# - この PC の中からの名前（localhost など）と BIND のアドレスのほかの名前で開くなら、
+#   その名前を BOOK_LOG_ALLOWED_HOSTS に空白で区切って書く
 # - 蔵書・メモ・本棚などは BOOK_LOG_DB_PATH（既定 ~/.local/share/book_logs/book_log.sqlite3）のデータベースに保存する
 # - BOOKSHELF_DATA_DIR があれば、起動時と終了時に、データベースの写しを db-backups/ に残す
 #   （残す数は BOOK_LOG_BACKUP_KEEP、既定 30）
@@ -21,6 +23,11 @@ DB_PATH="${BOOK_LOG_DB_PATH:-$HOME/.local/share/book_logs/book_log.sqlite3}"
 BACKUP_KEEP="${BOOK_LOG_BACKUP_KEEP:-30}"
 
 SERVER_ARGS=(--port "$PORT" --bind "$BIND" --database "$DB_PATH" --static-root "$PWD")
+
+# 名前に空白は入らないので、空白で区切って 1 つずつ渡す
+for ALLOWED_HOST in ${BOOK_LOG_ALLOWED_HOSTS:-}; do
+    SERVER_ARGS+=(--allow-host "$ALLOWED_HOST")
+done
 
 if [ -n "${BOOKSHELF_DATA_DIR:-}" ]; then
     scripts/link-data-dir.sh "$BOOKSHELF_DATA_DIR"

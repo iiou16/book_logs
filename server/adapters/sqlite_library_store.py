@@ -1,5 +1,6 @@
 """蔵書・ユーザーデータ・確かめ済みの Kindle の本の ID を、SQLite のデータベースに読み書きする。"""
 
+import secrets
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -30,6 +31,9 @@ SCHEMA_VERSION = 1
 NEW_DATABASE_VERSION = 0
 """まだ表を作っていないデータベースが返す版。"""
 
+REVISION_TOKEN_BYTES = 16
+"""書き込みごとに付け替える印の長さ。別々の書き込みの印が重ならない長さにしてある。"""
+
 BUSY_TIMEOUT_SECONDS = 10
 """ほかの書き込みが終わるのを待つ秒数。過ぎたら、書き込みを失敗にする。"""
 
@@ -39,11 +43,12 @@ _SCHEMA_STATEMENTS = (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         initialized INTEGER NOT NULL CHECK (initialized IN (0, 1)),
         change_count INTEGER NOT NULL,
+        revision TEXT NOT NULL,
         last_import_date_json TEXT NOT NULL,
         known_kindle_book_ids_saved INTEGER NOT NULL CHECK (known_kindle_book_ids_saved IN (0, 1))
     )
     """,
-    "INSERT INTO store_state VALUES (1, 0, 0, 'null', 0)",
+    "INSERT INTO store_state VALUES (1, 0, 0, '', 'null', 0)",
     "CREATE TABLE books (book_id TEXT PRIMARY KEY, position INTEGER NOT NULL UNIQUE, record_json TEXT NOT NULL)",
     "CREATE TABLE book_notes (book_id TEXT PRIMARY KEY, position INTEGER NOT NULL UNIQUE, note_json TEXT NOT NULL)",
     """
@@ -133,7 +138,15 @@ def _is_initialized(connection: sqlite3.Connection) -> bool:
 
 
 def _count_change(connection: sqlite3.Connection) -> None:
-    connection.execute("UPDATE store_state SET change_count = change_count + 1")
+    """書き込んだことを記録する。
+
+    回数だけでは、写しから戻した後や、作り直した後に、中身の違うデータベースが同じ値になる。
+    バックアップが「前の写しと同じ中身か」を取り違えないように、書き込みごとに重ならない印も付け替える。
+    """
+    connection.execute(
+        "UPDATE store_state SET change_count = change_count + 1, revision = ?",
+        (secrets.token_hex(REVISION_TOKEN_BYTES),),
+    )
 
 
 class SqliteLibraryStore:
