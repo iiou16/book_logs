@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planKindleAutoImport } from '../js/domain/kindle-auto-import.js';
 import { createLibrary } from '../js/domain/library.js';
-import { CorruptStoredDataError, StoredDataWriteError } from '../js/adapters/errors.js';
+import { StoredDataReadError, StoredDataWriteError } from '../js/adapters/errors.js';
 import { KnownKindleBooksStore } from '../js/adapters/known-kindle-books-store.js';
 import { autoImportKindleBooks } from '../js/usecases/import-books.js';
 import { LibrarySession } from '../js/usecases/library-session.js';
@@ -159,12 +159,12 @@ describe('planKindleAutoImport: 初めて自動で取り込むとき（確かめ
  * @param {string[]|null} knownBookIdsOrNull - 保存されている、確かめ済みの ID。まだ保存していなければ null
  */
 function createStores(libraryBooks, knownBookIdsOrNull) {
-    const repository = { saved: [], load: async () => ({ library: null, userData: null }), save: async (snapshot, previous) => {
+    const repository = { saved: [], save: async (snapshot, previous) => {
         repository.saved.push({ snapshot, previous });
     } };
     const userData = { notes: { A: { memo: 'メモ' } }, bookshelves: [{ id: 'shelf', books: ['A'] }] };
     const session = new LibrarySession(repository, { library: createLibrary(libraryBooks, null), userData });
-    const knownBooksStore = { saved: [], loadOrNull: () => knownBookIdsOrNull, save: bookIds => {
+    const knownBooksStore = { saved: [], loadOrNull: async () => knownBookIdsOrNull, save: async bookIds => {
         knownBooksStore.saved.push(bookIds);
     } };
     return { session, knownBooksStore, repository };
@@ -237,6 +237,54 @@ describe('autoImportKindleBooks', () => {
         assert.deepEqual(stores.knownBooksStore.saved, []);
     });
 
+    test('確かめ済みの ID を読めなかったら、その例外で拒否し、蔵書も確かめ済みの ID も保存しない（まだ保存していないとみなすと、利用者が消した本が戻る）', async () => {
+        const stores = createStores([createLibraryBook('A', OLD_TIME)], ['A', 'DELETED']);
+        const readError = new StoredDataReadError('読めませんでした');
+        stores.knownBooksStore.loadOrNull = async () => {
+            throw readError;
+        };
+
+        // DELETED は、確かめ済みの ID を null とみなすと、蔵書のどの本より後に買った新しい本として足される
+        await assert.rejects(
+            autoImportKindleBooks(stores, [createKindleBook('DELETED', NEW_TIME)], IMPORTED_AT), error => error === readError
+        );
+
+        assert.deepEqual(stores.session.books.map(book => book.bookId), ['A']);
+        assert.deepEqual(stores.repository.saved, []);
+        assert.deepEqual(stores.knownBooksStore.saved, []);
+    });
+
+    test('蔵書を保存した後で、確かめ済みの ID を保存できなかったら、その例外で拒否する（足した本は蔵書に残る）', async () => {
+        const stores = createStores([createLibraryBook('A', OLD_TIME)], ['A']);
+        const writeError = new StoredDataWriteError('保存できませんでした');
+        stores.knownBooksStore.save = async () => {
+            throw writeError;
+        };
+
+        await assert.rejects(
+            autoImportKindleBooks(stores, [createKindleBook('NEW', NEW_TIME)], IMPORTED_AT), error => error === writeError
+        );
+
+        assert.deepEqual(stores.session.books.map(book => book.bookId), ['A', 'NEW']);
+    });
+
+    test('確かめ済みの ID を保存できなかった後で、もう一度実行すると、本を重ねて足さず、確かめ済みの ID を保存する', async () => {
+        const stores = createStores([createLibraryBook('A', OLD_TIME)], ['A']);
+        const kindleBooks = [createKindleBook('NEW', NEW_TIME)];
+        const saveKnownBookIds = stores.knownBooksStore.save;
+        stores.knownBooksStore.save = async () => {
+            throw new StoredDataWriteError('保存できませんでした');
+        };
+        await assert.rejects(autoImportKindleBooks(stores, kindleBooks, IMPORTED_AT), StoredDataWriteError);
+        stores.knownBooksStore.save = saveKnownBookIds;
+
+        const addedBooks = await autoImportKindleBooks(stores, kindleBooks, IMPORTED_AT);
+
+        assert.deepEqual(addedBooks, []);
+        assert.deepEqual(stores.session.books.map(book => book.bookId), ['A', 'NEW']);
+        assert.deepEqual(stores.knownBooksStore.saved, [['A', 'NEW']]);
+    });
+
     test('順番を待っていた変更が先に足した本は、重ねて足さない', async () => {
         const stores = createStores([], []);
         const queued = stores.session.addBooks([createLibraryBook('NEW', NEW_TIME)], null);
@@ -250,51 +298,68 @@ describe('autoImportKindleBooks', () => {
 });
 
 describe('KnownKindleBooksStore', () => {
-    const KEY = 'bookLog_knownKindleBookIds';
+    const API_PATH = 'api/known-kindle-book-ids';
 
     /**
-     * 値を覚えておくだけの保存先を作る。
-     * @param {Object<string, string>} items - 最初に入っている値
+     * 決まった応答を返し、受けた要求を覚えておく、fetch の代わりの関数を作る。
+     * @param {number} status - 応答の状態コード
+     * @param {Object|null} payload - 応答の本文。本文のない応答なら null
      */
-    function createStorage(items) {
-        const stored = new Map(Object.entries(items));
-        return {
-            getItem: key => stored.get(key) ?? null,
-            setItem: (key, value) => {
-                stored.set(key, value);
-            }
+    function createFetch(status, payload) {
+        const fetchFunction = async (url, init) => {
+            fetchFunction.requests.push({ url, init });
+            return new Response(payload === null ? null : JSON.stringify(payload), { status });
         };
+        fetchFunction.requests = [];
+        return fetchFunction;
     }
 
-    test('まだ保存していなければ null を返す', () => {
-        assert.equal(new KnownKindleBooksStore(createStorage({})).loadOrNull(), null);
+    test('サーバーがまだ保存していないと答えたら null を返す', async () => {
+        const store = new KnownKindleBooksStore(createFetch(200, { bookIds: null }));
+
+        assert.equal(await store.loadOrNull(), null);
     });
 
-    test('保存した ID を、ユーザーデータとは別のキーに書き、読み出せる', () => {
-        const storage = createStorage({});
-        const store = new KnownKindleBooksStore(storage);
+    test('サーバーが返した ID を、そのまま返す', async () => {
+        const fetchFunction = createFetch(200, { bookIds: ['A', 'B'] });
 
-        store.save(['A', 'B']);
+        const bookIds = await new KnownKindleBooksStore(fetchFunction).loadOrNull();
 
-        assert.deepEqual(store.loadOrNull(), ['A', 'B']);
-        assert.equal(storage.getItem(KEY), '["A","B"]');
+        assert.deepEqual(bookIds, ['A', 'B']);
+        assert.equal(fetchFunction.requests[0].url, API_PATH);
+        assert.equal(fetchFunction.requests[0].init.method, 'GET');
     });
 
-    for (const [label, text] of [['JSON として読めない', '{"壊れた": '], ['配列でない', '{}'], ['文字列でない値を含む', '[1]']]) {
-        test(`保存されている値が${label}なら、キーの名前を含む CorruptStoredDataError を投げる`, () => {
-            const store = new KnownKindleBooksStore(createStorage({ [KEY]: text }));
+    for (const [label, payload] of [['配列でない', { bookIds: {} }], ['文字列でない値を含む', { bookIds: [1] }], ['bookIds がない', {}]]) {
+        test(`サーバーの応答が${label}なら、StoredDataReadError で拒否する`, async () => {
+            const store = new KnownKindleBooksStore(createFetch(200, payload));
 
-            assert.throws(() => store.loadOrNull(), error =>
-                error instanceof CorruptStoredDataError && error.message.includes(KEY));
+            await assert.rejects(store.loadOrNull(), StoredDataReadError);
         });
     }
 
-    test('保存先が書き込みを断ったら、StoredDataWriteError を投げる', () => {
-        const storage = createStorage({});
-        storage.setItem = () => {
-            throw new DOMException('容量の上限です', 'QuotaExceededError');
-        };
+    test('サーバーが失敗を返したら、読み込みは StoredDataReadError で拒否する', async () => {
+        const store = new KnownKindleBooksStore(createFetch(500, { error: { code: 'database_error', message: '読めません' } }));
 
-        assert.throws(() => new KnownKindleBooksStore(storage).save(['A']), StoredDataWriteError);
+        await assert.rejects(store.loadOrNull(), error =>
+            error instanceof StoredDataReadError && error.message.includes('読めません'));
+    });
+
+    test('ID を、JSON の本文にして PUT で送る（R-保存-5）', async () => {
+        const fetchFunction = createFetch(204, null);
+
+        await new KnownKindleBooksStore(fetchFunction).save(['A', 'B']);
+
+        const [{ url, init }] = fetchFunction.requests;
+        assert.equal(url, API_PATH);
+        assert.equal(init.method, 'PUT');
+        assert.deepEqual(JSON.parse(init.body), { bookIds: ['A', 'B'] });
+    });
+
+    test('サーバーが保存を断ったら、StoredDataWriteError で拒否する', async () => {
+        const store = new KnownKindleBooksStore(createFetch(500, { error: { code: 'database_error', message: '書けません' } }));
+
+        await assert.rejects(store.save(['A']), error =>
+            error instanceof StoredDataWriteError && error.message.includes('書けません'));
     });
 });

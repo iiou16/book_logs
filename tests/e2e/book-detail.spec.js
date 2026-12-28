@@ -1,15 +1,14 @@
 // @ts-check
 // 本の詳細画面（表示、編集、メモ、ハイライト）を、画面から操作して確かめる E2E テスト
 const fs = require('node:fs');
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./app-test');
 const {
     FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf,
-    readAppData
+    readAppData, failLibrarySaves, SAVE_FAILURE_MESSAGE
 } = require('./fixture-data');
 
 const BOOK_ID = 'B000000006';
 const OTHER_BOOK_ID = 'B000000007';
-const USER_DATA_KEY = 'bookLog_userData';
 
 /** @type {string[]} テストの中で出た、通知と確認の文面 */
 let dialogMessages;
@@ -327,28 +326,16 @@ test('購入日を空にして保存すると、購入日時を書き換えな�
     expect((await readBook(page, BOOK_ID)).acquiredTime).toBe(acquiredTime);
 });
 
-/**
- * これ以降の、ブラウザへの保存を失敗させる。
- * @param {import('@playwright/test').Page} page
- */
-async function failStorageWrites(page) {
-    await page.evaluate(() => {
-        Storage.prototype.setItem = () => {
-            throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
-        };
-    });
-}
-
 test('本の情報を保存できなかったら、保存できなかったことを知らせて、編集を続けさせる', async ({ page }) => {
     await openLibrary(page);
     const detail = await openBookDetailForEdit(page, BOOK_ID);
-    await failStorageWrites(page);
+    await failLibrarySaves(page);
 
     await detail.locator('.edit-title').fill('保存できない本');
     await detail.locator('.save-book-changes').click();
 
     await expect.poll(() => dialogMessages.length).toBe(1);
-    expect(dialogMessages[0]).toContain('保存できませんでした');
+    expect(dialogMessages[0]).toContain(`データベースに保存できませんでした: ${SAVE_FAILURE_MESSAGE}`);
     await expect(detail.locator('.book-edit-section')).toBeVisible();
     expect((await readBook(page, BOOK_ID)).title).toBe('単発の本');
 });
@@ -356,12 +343,12 @@ test('本の情報を保存できなかったら、保存できなかったこ�
 test('本を消せなかったら、保存できなかったことを知らせて、本を残す', async ({ page }) => {
     await openLibrary(page);
     const detail = await openBookDetailForEdit(page, BOOK_ID);
-    await failStorageWrites(page);
+    await failLibrarySaves(page);
 
     await detail.locator('.delete-btn').click();
 
     await expect.poll(() => dialogMessages.length).toBe(2);
-    expect(dialogMessages[1]).toContain('保存できませんでした');
+    expect(dialogMessages[1]).toContain(`データベースに保存できませんでした: ${SAVE_FAILURE_MESSAGE}`);
     await expect(page.locator(`.book-item[data-book-id="${BOOK_ID}"]`)).toHaveCount(1);
     expect(await readBook(page, BOOK_ID)).toBeDefined();
 });
@@ -369,13 +356,13 @@ test('本を消せなかったら、保存できなかったことを知らせ�
 test('メモを保存できなかったら、保存できなかったことを知らせて、メモを残さない', async ({ page }) => {
     await openLibrary(page);
     const detail = await openBookDetailForEdit(page, BOOK_ID);
-    await failStorageWrites(page);
+    await failLibrarySaves(page);
 
     await detail.locator('.note-textarea').fill('読み終えた');
     await detail.locator('.note-textarea').blur();
 
     await expect.poll(() => dialogMessages.length).toBe(1);
-    expect(dialogMessages[0]).toContain('保存できませんでした');
+    expect(dialogMessages[0]).toContain(`データベースに保存できませんでした: ${SAVE_FAILURE_MESSAGE}`);
     expect((await readAppData(page)).notes).toEqual({});
 });
 

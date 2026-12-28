@@ -1,7 +1,7 @@
 // @ts-check
 // 本棚の管理（作成、編集、削除）と、本棚の一覧（プレビュー、切り替え、表紙の表示）を、画面から操作して確かめる E2E テスト
 const fs = require('node:fs');
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./app-test');
 const {
     FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf,
     readAppData, countEventListeners, reloadWithConfig

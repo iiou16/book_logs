@@ -226,7 +226,7 @@ body {
 }
 
 /* Kindle の自動の取り込みの知らせ */
-.kindle-auto-import-notice {
+.notice-banner {
     align-items: flex-start;
     justify-content: space-between;
     gap: 1rem;
@@ -239,15 +239,25 @@ body {
 }
 
 /* .btn-secondary は暗い背景に置く前提で文字が白いので、白地の知らせの中では見える色にする */
-.kindle-auto-import-notice .btn-secondary {
+.notice-banner .btn-secondary {
     color: var(--text-color);
     border-color: var(--border-color);
 }
 
-.kindle-auto-import-notice ul {
+.notice-banner ul {
     margin: 0;
     padding: 0;
     list-style: none;
+}
+
+.notice-banner p {
+    margin: 0;
+}
+
+.notice-banner-actions {
+    display: flex;
+    flex-shrink: 0;
+    gap: 0.5rem;
 }
 
 /* Bookshelf Grid */

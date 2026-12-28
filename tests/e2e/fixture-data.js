@@ -34,8 +34,19 @@ async function serveFixtureData(page) {
     });
 }
 
-/** アプリがブラウザ（localStorage）にデータを保存するときのキー名 */
-const STORAGE_KEYS = Object.freeze({ library: 'bookLog_library', userData: 'bookLog_userData' });
+/** データをブラウザ（localStorage）に保存していたころのキー名と、データベースへ取り込んだ印のキー名 */
+const STORAGE_KEYS = Object.freeze({
+    library: 'bookLog_library',
+    userData: 'bookLog_userData',
+    knownKindleBookIds: 'bookLog_knownKindleBookIds',
+    importedToDatabaseAt: 'bookLog_importedToDatabaseAt'
+});
+
+/** アプリを動かさずに、サーバーと同じ出どころのページを開くためのファイル */
+const BLANK_PAGE_PATH = 'css/bookshelf.css';
+
+/** 蔵書とユーザーデータを読み書きする API の場所 */
+const LIBRARY_API_PATH = 'api/library';
 
 /**
  * アプリの起動が終わり、指定した冊数の蔵書を読み込むまで待つ。
@@ -52,22 +63,94 @@ async function waitForBookshelf(page, expectedBookCount) {
 }
 
 /**
- * ブラウザに保存されている蔵書の本を読む。起動しただけでは保存されず、蔵書を変える操作をすると保存される。
+ * データベースに保存されている蔵書とユーザーデータを、API で読む。
+ * @param {import('@playwright/test').Page} page
+ * @returns {Promise<{revision: string, library: {books: Object[], metadata: Object}, userData: any}>}
+ *     revision は、蔵書とユーザーデータの版。どちらかが書き換わるたびに変わる
+ */
+async function readStoredData(page) {
+    const response = await page.request.get(LIBRARY_API_PATH);
+    const stored = await response.json();
+    if (!stored.initialized) {
+        throw new Error('データベースには、まだ何も取り込まれていません');
+    }
+    return stored;
+}
+
+/**
+ * データベースに保存されている蔵書の本を読む。
  * @param {import('@playwright/test').Page} page
  * @returns {Promise<Object[]>}
  */
 async function readStoredBooks(page) {
-    return page.evaluate(key => JSON.parse(localStorage.getItem(key)).books, STORAGE_KEYS.library);
+    return (await readStoredData(page)).library.books;
 }
 
 /**
- * ブラウザに保存されているユーザーデータ（本棚、メモ、並び順、シリーズ設定、設定）を読む。
- * 起動しただけでは保存されず、ユーザーデータを変える操作をすると保存される。
+ * データベースに保存されているユーザーデータ（本棚、メモ、並び順、シリーズ設定、設定）を読む。
  * @param {import('@playwright/test').Page} page
  * @returns {Promise<any>}
  */
 async function readStoredUserData(page) {
-    return page.evaluate(key => JSON.parse(localStorage.getItem(key)), STORAGE_KEYS.userData);
+    return (await readStoredData(page)).userData;
+}
+
+/**
+ * データベースに保存されているユーザーデータの一部を、画面を通さずに書き換える。
+ * 画面からは作れない状態（古い版が保存したデータなど）を用意するときに使う。書き換えた後は、ページを開き直すこと。
+ * @param {import('@playwright/test').Page} page
+ * @param {Object} userDataChanges - 書き換える項目と値
+ */
+async function writeStoredUserData(page, userDataChanges) {
+    const stored = await readStoredData(page);
+    const userData = { ...stored.userData, ...userDataChanges };
+    // サーバーは、読んだ後にほかから書き換えられていないことを、読んだときの版で確かめる
+    const response = await page.request.put(LIBRARY_API_PATH, { data: { baseRevision: stored.revision, userData } });
+    if (!response.ok()) {
+        throw new Error(`ユーザーデータを書き換えられませんでした: ${await response.text()}`);
+    }
+}
+
+/** 保存を失敗させるときに、サーバーの代わりに返す失敗の理由 */
+const SAVE_FAILURE_MESSAGE = 'データベースを読み書きできません（テスト用の失敗）';
+
+/**
+ * これ以降の、蔵書とユーザーデータの保存（PUT api/library）を、サーバーの失敗にする。読み込みは通す。
+ * @param {import('@playwright/test').Page} page
+ */
+async function failLibrarySaves(page) {
+    await page.route(`**/${LIBRARY_API_PATH}`, route => {
+        if (route.request().method() !== 'PUT') {
+            return route.fallback();
+        }
+        return route.fulfill({
+            status: 500, json: { error: { code: 'database_error', message: SAVE_FAILURE_MESSAGE } }
+        });
+    });
+}
+
+/**
+ * アプリを開く前に、ブラウザ（localStorage）を、指定した中身だけにする。
+ * データをブラウザに保存していたころのデータを用意するときに使う。この後に page.goto('/') でアプリを開くこと。
+ * @param {import('@playwright/test').Page} page
+ * @param {Object<string, string>} items - キーと、保存する文字列
+ */
+async function seedBrowserStorage(page, items) {
+    // localStorage は、同じサーバーのページを開いていないと触れない。アプリが動かず、ブラウザがページとして開けるファイルを開いて書く
+    await page.goto(BLANK_PAGE_PATH);
+    await page.evaluate(storedItems => {
+        localStorage.clear();
+        Object.entries(storedItems).forEach(([key, value]) => localStorage.setItem(key, value));
+    }, items);
+}
+
+/**
+ * ブラウザ（localStorage）に今ある中身を、キーと値のまま返す。
+ * @param {import('@playwright/test').Page} page
+ * @returns {Promise<Object<string, string>>}
+ */
+async function readBrowserStorage(page) {
+    return page.evaluate(() => ({ ...localStorage }));
 }
 
 /**
@@ -116,7 +199,7 @@ async function exportLibrary(page) {
 
 /**
  * アプリが今持っているデータを、「💾 データエクスポート」で書き出して読む。
- * ブラウザに保存する前のデータや、保存に失敗した後のデータを確かめるときに使う。
+ * 保存に失敗した後に、画面の側が持っているデータを確かめるときなどに使う。
  * 書き出したことの通知は出さず、詳細画面などを開いたままでも呼べる。
  * @param {import('@playwright/test').Page} page
  * @returns {Promise<{books: Object<string, any>, bookshelves: any[], bookOrder: Object, seriesOverrides: Object, settings: Object,
@@ -169,18 +252,20 @@ async function countEventListeners(page, selector, eventType) {
 }
 
 /**
- * localStorage を空にして開き直し、data/library.json から蔵書を読み込ませる。
+ * データベースを、まだ何も取り込んでいない状態に戻して開き直し、data/library.json から蔵書を取り込ませる。
  * @param {import('@playwright/test').Page} page
+ * @param {import('./app-test').AppServer} appServer
  * @param {number} expectedBookCount - 読み込まれるはずの冊数
  */
-async function reloadFromLibraryJson(page, expectedBookCount) {
-    await page.evaluate(() => localStorage.clear());
+async function reloadFromLibraryJson(page, appServer, expectedBookCount) {
+    await appServer.restartWithEmptyDatabase();
     await page.reload();
     await waitForBookshelf(page, expectedBookCount);
 }
 
 module.exports = {
     FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, STORAGE_KEYS, serveFixtureData, waitForBookshelf,
-    serveLibraryJson, exportLibrary, reloadFromLibraryJson, readStoredBooks, readStoredUserData, readShownBookCount,
+    serveLibraryJson, exportLibrary, reloadFromLibraryJson, readStoredBooks, readStoredUserData, writeStoredUserData,
+    readStoredData, failLibrarySaves, SAVE_FAILURE_MESSAGE, seedBrowserStorage, readBrowserStorage, readShownBookCount,
     reloadWithConfig, readAppData, countEventListeners
 };

@@ -245,7 +245,7 @@ class SeriesManager {
     /**
      * bookId をキーにした手動のシリーズ設定全体が、正しい形かを確かめる。
      *
-     * 読み込んだデータ（localStorage・library.json）を使ったり保存したりする前に呼ぶ。
+     * 読み込んだデータを使ったり保存したりする前に呼ぶ。
      *
      * @param {*} seriesOverrides - 確かめる値。bookId をキー、SeriesOverride を値にしたオブジェクトであること
      * @throws {InvalidSeriesOverrideError} オブジェクトでない（null・配列を含む）、

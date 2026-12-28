@@ -1,14 +1,15 @@
 // @ts-check
 // 起動時に、定期的に取得した Kindle の本の一覧（data/kindle.json）から新しい本を取り込むことを確かめる E2E テスト
 const fs = require('node:fs');
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./app-test');
 const {
-    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf, readAppData
+    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf, readAppData,
+    readStoredBooks, readBrowserStorage, failLibrarySaves, SAVE_FAILURE_MESSAGE
 } = require('./fixture-data');
 
-const LIBRARY_KEY = 'bookLog_library';
-const USER_DATA_KEY = 'bookLog_userData';
-const KNOWN_KINDLE_BOOK_IDS_KEY = 'bookLog_knownKindleBookIds';
+/** 蔵書とユーザーデータを保存する API と、確かめ済みの Kindle の本の ID を読み書きする API の場所 */
+const LIBRARY_API_PATH = 'api/library';
+const KNOWN_KINDLE_BOOK_IDS_API_PATH = 'api/known-kindle-book-ids';
 const FAILED_STATUS = JSON.stringify({
     attemptedAt: '2026-12-24T04:00:00.000Z', succeeded: false, bookCount: null,
     errorMessage: 'Amazon にサインインしていないか、サインインの期限が切れています。'
@@ -107,6 +108,31 @@ async function openAndWaitForAutoImport(page, navigate, expectedBookCount) {
 }
 
 /**
+ * データベースに保存されている、確かめ済みの Kindle の本の ID を読む。
+ * @param {import('@playwright/test').Page} page
+ * @returns {Promise<string[]|null>} まだ保存していなければ null
+ */
+async function readKnownKindleBookIds(page) {
+    const response = await page.request.get(KNOWN_KINDLE_BOOK_IDS_API_PATH);
+    return (await response.json()).bookIds;
+}
+
+/**
+ * 蔵書とユーザーデータの保存（PUT api/library）が送られた回数を、数え始める。
+ * @param {import('@playwright/test').Page} page
+ * @returns {{count: number}} 送られるたびに count が増えるオブジェクト
+ */
+function countLibrarySaves(page) {
+    const saves = { count: 0 };
+    page.on('request', request => {
+        if (request.method() === 'PUT' && new URL(request.url()).pathname.endsWith(`/${LIBRARY_API_PATH}`)) {
+            saves.count += 1;
+        }
+    });
+    return saves;
+}
+
+/**
  * 一覧のカードから本の詳細を開き、編集モードにして、本を消す。
  * @param {import('@playwright/test').Page} page
  * @param {string} bookId
@@ -162,25 +188,21 @@ test('2 回目からは、前の一覧になかった本を、購入日が古く
 
     await expect(page.locator(`.book-item[data-book-id="${LATER_LISTED_BOOK.asin}"]`)).toHaveCount(1);
     await expect(page.locator(`.book-item[data-book-id="${OLDER_BOOK.asin}"]`)).toHaveCount(0);
-    const knownBookIds = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), KNOWN_KINDLE_BOOK_IDS_KEY);
+    const knownBookIds = await readKnownKindleBookIds(page);
     expect(knownBookIds.sort()).toEqual([NEW_BOOK.asin, LIBRARY_KINDLE_BOOK_ID, OLDER_BOOK.asin, LATER_LISTED_BOOK.asin].sort());
 });
 
-test('足す本がなければ、開いただけでは蔵書もユーザーデータもブラウザに保存せず、蔵書ファイルを読み続ける', async ({ page }) => {
+test('足す本がなければ、自動の取り込みは蔵書もユーザーデータも保存し直さず、ブラウザにも何も書かない', async ({ page }) => {
     await serveKindleJson(page, [LIBRARY_KINDLE_BOOK, OLDER_BOOK]);
-    await openAndWaitForAutoImport(page, () => page.goto('/'), FIXTURE_BOOK_COUNT);
-    const stored = await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), [LIBRARY_KEY, USER_DATA_KEY]);
-    // 蔵書ファイルのメモを、ほかのブラウザで書き換えて書き出したものに置き換える
-    const library = JSON.parse(fs.readFileSync(FIXTURE_LIBRARY_PATH, 'utf8'));
-    library.books[LIBRARY_KINDLE_BOOK_ID].source = 'kindle_import';
-    library.books[LIBRARY_KINDLE_BOOK_ID].memo = 'ほかのブラウザで書き換えたメモ';
-    await serveLibraryJson(page, library);
+    const librarySaves = countLibrarySaves(page);
 
+    // データベースへ取り込む最初の起動と、取り込み済みの 2 度目の起動の、どちらでも保存し直さないことを見る
+    await openAndWaitForAutoImport(page, () => page.goto('/'), FIXTURE_BOOK_COUNT);
     await openAndWaitForAutoImport(page, () => page.reload(), FIXTURE_BOOK_COUNT);
 
-    expect(stored).toEqual([null, null]);
-    const { notes } = await readAppData(page);
-    expect(notes[LIBRARY_KINDLE_BOOK_ID]).toEqual({ memo: 'ほかのブラウザで書き換えたメモ' });
+    expect(librarySaves.count).toBe(0);
+    expect(await readStoredBooks(page)).toHaveLength(FIXTURE_BOOK_COUNT);
+    expect(await readBrowserStorage(page)).toEqual({});
 });
 
 test('最後の取得が失敗していれば、日時と理由を知らせる。知らせは閉じられる', async ({ page }) => {
@@ -236,18 +258,17 @@ test('取得が成功した記録の冊数と、読んだ一覧の冊数が違�
 test('取り込んだ本を保存できなくても、蔵書は表示したまま、取得の失敗と、取り込みの失敗を知らせる', async ({ page }) => {
     await serveKindleJson(page, [NEW_BOOK, LIBRARY_KINDLE_BOOK]);
     await serveFetchStatus(page, FAILED_STATUS);
-    await page.addInitScript(() => {
-        Storage.prototype.setItem = () => {
-            throw new DOMException('容量の上限です', 'QuotaExceededError');
-        };
-    });
+    await failLibrarySaves(page);
 
     await openAndWaitForAutoImport(page, () => page.goto('/'), FIXTURE_BOOK_COUNT);
 
     await expect(notice(page)).toContainText('Kindle の本の一覧を取得できませんでした');
     await expect(notice(page)).toContainText('Kindle の本の自動の取り込みに失敗しました');
     await expect(page.locator(`.book-item[data-book-id="${NEW_BOOK.asin}"]`)).toHaveCount(0);
-    await expect.poll(() => dialogMessages).toEqual([expect.stringContaining('保存できませんでした')]);
+    await expect.poll(() => dialogMessages).toEqual([
+        expect.stringContaining(`データベースに保存できませんでした: ${SAVE_FAILURE_MESSAGE}`)
+    ]);
+    expect((await readStoredBooks(page)).map(book => book.bookId)).not.toContain(NEW_BOOK.asin);
 });
 
 test('一覧を本の配列として読めなければ、蔵書は表示したまま、取り込んでいないことと理由を知らせる', async ({ page }) => {
@@ -272,5 +293,5 @@ test('一覧も取得の記録も置かれていなければ、何も取り込�
     await openAndWaitForAutoImport(page, () => page.goto('/'), FIXTURE_BOOK_COUNT);
 
     await expect(notice(page)).toBeHidden();
-    expect(await page.evaluate(() => ({ ...localStorage }))).toEqual({});
+    expect(await readBrowserStorage(page)).toEqual({});
 });

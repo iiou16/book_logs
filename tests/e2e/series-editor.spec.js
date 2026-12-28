@@ -1,6 +1,6 @@
 // @ts-check
 // 「シリーズにまとめる」画面を、ブラウザで実際に操作して確かめる E2E テスト
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./app-test');
 const {
     FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf, readAppData, readStoredUserData
 } = require('./fixture-data');
@@ -32,7 +32,7 @@ async function readSeriesVolumeTitles(page, seriesName) {
 }
 
 /**
- * localStorage に保存された手動のシリーズ設定を返す。
+ * データベースに保存された手動のシリーズ設定を返す。
  * @param {import('@playwright/test').Page} page
  */
 async function readStoredSeriesOverrides(page) {

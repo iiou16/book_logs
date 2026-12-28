@@ -1,7 +1,7 @@
 // @ts-check
 // 一覧の検索、絞り込み、並び替え、表示モード、カード、ページ送り、ドラッグでの並べ替えを、画面から操作して確かめる E2E テスト
 const fs = require('node:fs');
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./app-test');
 const {
     FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf,
     readStoredUserData, reloadWithConfig

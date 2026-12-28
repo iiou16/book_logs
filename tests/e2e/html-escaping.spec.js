@@ -1,8 +1,8 @@
 // @ts-check
 // HTML を含むデータを読み込んでも、スクリプトが動かず、書かれた文字のまま表示されるかを確かめる E2E テスト
 const fs = require('node:fs');
-const { test, expect } = require('@playwright/test');
-const { serveFixtureData, serveLibraryJson, waitForBookshelf } = require('./fixture-data');
+const { test, expect } = require('./app-test');
+const { serveFixtureData, serveLibraryJson, waitForBookshelf, reloadFromLibraryJson } = require('./fixture-data');
 
 /**
  * 読み込まれて HTML として解釈されると、window.__injected に名前を残す値を作る。
@@ -237,11 +237,12 @@ test('取り込む本の一覧と取り込みの結果は、タイトルと著�
     await expectNothingInjected(page);
 });
 
-test('タイトルが文字列でない本があると、起動を止めて、どの本かを表示する', async ({ page }) => {
+test('タイトルが文字列でない本があると、起動を止めて、どの本かを表示する', async ({ page, appServer }) => {
     const brokenLibrary = structuredClone(HTML_LIBRARY);
     brokenLibrary.books[BOOK_ID].title = { text: '題' };
     await serveLibraryJson(page, brokenLibrary);
-    await page.evaluate(() => localStorage.clear());
+    // 蔵書ファイルは、データベースにまだ何も取り込んでいないときにだけ読まれる
+    await appServer.restartWithEmptyDatabase();
 
     await page.reload();
 
@@ -249,7 +250,7 @@ test('タイトルが文字列でない本があると、起動を止めて、�
     await expect(page.locator('#bookshelf .error-message')).toContainText('title が文字列ではありません');
 });
 
-test('HTML に埋め込めない値で画面を表示できなかったら、そのことを知らせる', async ({ page }) => {
+test('HTML に埋め込めない値で画面を表示できなかったら、そのことを知らせる', async ({ page, appServer }) => {
     const messages = [];
     page.removeAllListeners('dialog');
     page.on('dialog', dialog => {
@@ -262,8 +263,7 @@ test('HTML に埋め込めない値で画面を表示できなかったら、そ
     await serveLibraryJson(page, {
         ...HTML_LIBRARY, books: { ...HTML_LIBRARY.books, [bookId]: { ...HTML_LIBRARY.books[bookId], updatedBookId: true } }
     });
-    await page.reload();
-    await waitForBookshelf(page, Object.keys(HTML_LIBRARY.books).length);
+    await reloadFromLibraryJson(page, appServer, Object.keys(HTML_LIBRARY.books).length);
     await page.locator(`.book-item[data-book-id="${bookId}"] .detail-link`).first().click();
 
     await expect.poll(() => messages).toHaveLength(1);

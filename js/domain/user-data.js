@@ -1,6 +1,7 @@
 // ユーザーデータ（本棚・メモ・並び順・シリーズ設定・表示の設定）の形と、それを変える操作。
 // どの操作も元のユーザーデータを書き換えず、新しいユーザーデータを返す
 import { BookshelfNotFoundError, InvalidUserDataError } from './errors.js';
+import { isPlainObject } from './plain-object.js';
 
 /** 書き出すユーザーデータの形式の版 */
 const USER_DATA_VERSION = '2.0';
@@ -30,15 +31,6 @@ const USER_DATA_VERSION = '2.0';
  * @property {{totalBooks: number, notesCount: number}} stats - 蔵書ファイルに書かれていた冊数とメモの数
  * @property {string} version - 形式の版
  */
-
-/**
- * 値が、キーと値を持つふつうのオブジェクトかどうかを返す。
- * @param {*} value
- * @returns {boolean} null と配列は false
- */
-function isPlainObject(value) {
-    return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 /**
  * まだ何も持たないユーザーデータを作る。

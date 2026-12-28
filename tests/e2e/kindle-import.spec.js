@@ -1,8 +1,9 @@
 // @ts-check
 // Kindle のファイルから本を選んで取り込む画面を、ブラウザで実際に操作して確かめる E2E テスト
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./app-test');
 const {
-    FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf, readAppData, countEventListeners
+    FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf, readAppData, countEventListeners, failLibrarySaves,
+    SAVE_FAILURE_MESSAGE
 } = require('./fixture-data');
 
 /*
@@ -318,16 +319,12 @@ test('取り込んだ本を保存できなかったら、保存できなかっ�
     const messages = collectDialogMessages(page);
     await openBookSelection(page, FIRST_FILE_BOOKS);
     await page.locator('#select-all-books').click();
-    await page.evaluate(() => {
-        Storage.prototype.setItem = () => {
-            throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
-        };
-    });
+    await failLibrarySaves(page);
 
     await page.locator('#import-selected-books').click();
 
     await expect.poll(() => messages).toHaveLength(1);
-    expect(messages[0]).toContain('保存できませんでした');
+    expect(messages[0]).toContain(`データベースに保存できませんでした: ${SAVE_FAILURE_MESSAGE}`);
     await expect(page.locator('#import-results')).toBeHidden();
     await expect(page.locator('#import-selected-books')).toBeEnabled();
 });

@@ -1,8 +1,9 @@
 // 蔵書とユーザーデータを 1 つの状態として持ち、操作を受けて、保存し、購読者に知らせる
-import { addBooks, createEmptyLibrary, createLibraryFromFile, removeBook, updateBook } from '../domain/library.js';
+import { addBooks, removeBook, updateBook } from '../domain/library.js';
 import { normalizeSettings } from '../domain/settings.js';
 import { SeriesManager } from '../domain/series.js';
 import * as userDataOperations from '../domain/user-data.js';
+import { importLegacyData } from './legacy-data.js';
 
 /**
  * @typedef {Object} LibrarySnapshot
@@ -12,11 +13,15 @@ import * as userDataOperations from '../domain/user-data.js';
 
 /**
  * @typedef {Object} LibraryRepository
- * @property {() => Promise<{library: import('../domain/library.js').Library|null, userData: Object|null}>} load -
- *     保存済みのデータ。蔵書とユーザーデータのそれぞれについて、まだ保存していなければ null。壊れていれば例外
+ * @property {() => Promise<{library: import('../domain/library.js').Library, userData: Object}|null>} loadOrNull -
+ *     保存済みの蔵書とユーザーデータ。保存先に、まだ何も取り込んでいなければ null。読めなければ例外
  * @property {(snapshot: LibrarySnapshot, previous: LibrarySnapshot) => Promise<void>} save -
  *     snapshot を保存する。previous は直前の状態で、変わった部分だけを書くために使ってよい。
- *     保存できなければ例外を投げ、保存先を previous の内容のままにする
+ *     保存できなければ例外を投げる。保存先が断ったときは、保存先は previous の内容のままである
+ * @property {(data: import('./legacy-data.js').LegacyData, options: {replaceExisting: boolean}) => Promise<void>} importData -
+ *     蔵書・ユーザーデータ・確かめ済みの Kindle の本の ID を、まとめて保存先へ取り込む。
+ *     replaceExisting が false なら、取り込み済みのときに例外を投げる。取り込めなければ例外を投げる。
+ *     保存先が断ったときは、保存先は変わらない
  */
 
 /**
@@ -299,57 +304,35 @@ class LibrarySession {
 /**
  * @typedef {Object} LibrarySources
  * @property {LibraryRepository} repository - 保存先
+ * @property {import('./legacy-data.js').LegacyStorage} legacyStorage - データをブラウザに保存していたころのデータ
  * @property {(options: {useCache: boolean}) => Promise<import('../domain/library-file.js').ParsedLibraryFile|null>} fetchLibraryFileOrNull -
  *     蔵書ファイルを読む関数。ファイルがなければ null
  * @property {() => Promise<Object>} fetchConfig - 設定ファイルを読む関数
  */
 
 /**
- * 保存済みのデータ、蔵書ファイル、設定ファイルから最初の状態を作り、セッションを始める。
+ * 保存先の蔵書とユーザーデータ、設定ファイルから最初の状態を作り、セッションを始める。
  *
- * 蔵書とユーザーデータは、保存済みのデータを使う。保存していないほうだけを蔵書ファイルから補い、
- * 蔵書ファイルもなければ空から始める。設定は、既定値、保存済みの設定、設定ファイルの順に重ね、後のものを優先する。
- * 保存先には何も書かない。
+ * 保存先に、まだ何も取り込んでいなければ、先に、ブラウザに残っているデータと蔵書ファイルを取り込む。
+ * 取り込み済みなら、保存先には何も書かず、ブラウザに残っているデータも蔵書ファイルも読まない。
+ * 設定は、既定値、保存済みの設定、設定ファイルの順に重ね、後のものを優先する。
  *
  * @param {LibrarySources} sources
- * @param {Date} openedAt - 新しく作るユーザーデータに書く、作った日時
+ * @param {Date} openedAt - 新しく作るユーザーデータに書く、作った日時。取り込んだ日時にも使う
  * @returns {Promise<LibrarySession>}
- * @throws 保存済みのデータ、蔵書ファイル、設定ファイルが読めないとき、または形や値が不正なとき、読んだ側の例外をそのまま投げる
+ * @throws 保存先、ブラウザに残っているデータ、蔵書ファイル、設定ファイルが読めないとき、形や値が不正なとき、
+ *     取り込めなかったときに、読んだ側・書いた側の例外をそのまま投げる。読めなかったとき、形や値が不正だったとき、
+ *     保存先が取り込みを断ったときは、保存先は取り込み前のままである
  */
-async function openLibrarySession({ repository, fetchLibraryFileOrNull, fetchConfig }, openedAt) {
-    const stored = await repository.load();
-    // 蔵書ファイルは、まだ保存していないデータを補うときだけ読む
-    const needsLibraryFile = stored.library === null || stored.userData === null;
-    const libraryFile = needsLibraryFile ? await fetchLibraryFileOrNull({ useCache: true }) : null;
+async function openLibrarySession({ repository, legacyStorage, fetchLibraryFileOrNull, fetchConfig }, openedAt) {
+    const legacySources = { repository, legacyStorage, fetchLibraryFileOrNull, fetchConfig };
+    const stored = await repository.loadOrNull()
+        ?? await importLegacyData(legacySources, openedAt, { replaceExisting: false });
     const config = await fetchConfig();
 
-    const library = stored.library ?? createInitialLibrary(libraryFile);
-    const userData = stored.userData === null
-        ? createInitialUserData(libraryFile, openedAt)
-        : userDataOperations.readStoredUserData(stored.userData);
+    const userData = userDataOperations.readStoredUserData(stored.userData);
     const settings = normalizeSettings({ ...userData.settings, ...config });
-    return new LibrarySession(repository, { library, userData: { ...userData, settings } });
-}
-
-/**
- * 蔵書を保存していないときの、最初の蔵書を作る。
- * @param {import('../domain/library-file.js').ParsedLibraryFile|null} libraryFile
- * @returns {import('../domain/library.js').Library} 蔵書ファイルの蔵書。なければ空の蔵書
- */
-function createInitialLibrary(libraryFile) {
-    return libraryFile === null ? createEmptyLibrary() : createLibraryFromFile(libraryFile);
-}
-
-/**
- * ユーザーデータを保存していないときの、最初のユーザーデータを作る。
- * @param {import('../domain/library-file.js').ParsedLibraryFile|null} libraryFile
- * @param {Date} createdAt
- * @returns {import('../domain/user-data.js').UserData} 蔵書ファイルに書かれたユーザーデータ。なければ空のユーザーデータ
- */
-function createInitialUserData(libraryFile, createdAt) {
-    return libraryFile === null
-        ? userDataOperations.createDefaultUserData(createdAt)
-        : userDataOperations.createUserDataFromLibraryFile(libraryFile, createdAt);
+    return new LibrarySession(repository, { library: stored.library, userData: { ...userData, settings } });
 }
 
 export { LibrarySession, SnapshotListenerError, openLibrarySession };

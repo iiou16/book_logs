@@ -1,68 +1,67 @@
-// 自動の取り込みで確かめ済みの、Kindle の本の ID を、ブラウザ（localStorage）に保存し、読み込む
-import { CorruptStoredDataError, StoredDataWriteError } from './errors.js';
-import { STORAGE_KEYS } from './storage-keys.js';
+// 自動の取り込みで確かめ済みの、Kindle の本の ID を、サーバーのデータベースに保存し、読み込む
+import { ServerRequestError, StoredDataReadError, StoredDataWriteError } from './errors.js';
+import { requestServerApi } from './server-api.js';
+
+const KNOWN_KINDLE_BOOK_IDS_API_PATH = 'api/known-kindle-book-ids';
 
 /**
  * 確かめ済みの Kindle の本の ID の保存先。
  *
- * ユーザーデータとは別のキーに持つ。ユーザーデータに入れると、本を 1 冊も足さない起動でもユーザーデータが保存され、
- * それまでブラウザに何も保存していなかった利用者が、以後、蔵書ファイルのメモや本棚を読めなくなるためである。
+ * 蔵書・ユーザーデータとは別に読み書きする。本を 1 冊も足さない起動でも、確かめた本は覚える必要があり、
+ * そのたびに蔵書やユーザーデータまで送り直さないためである。
  */
 class KnownKindleBooksStore {
     /**
-     * @param {Storage} storage - 読み書きする保存先。ブラウザでは localStorage を渡す
+     * @param {(url: string, init: RequestInit) => Promise<Response>} fetchFunction - 要求を送る関数。ブラウザでは fetch を包んで渡す
      */
-    constructor(storage) {
-        this.storage = storage;
+    constructor(fetchFunction) {
+        this.fetchFunction = fetchFunction;
     }
 
     /**
      * 確かめ済みの本の ID を読む。
-     * @returns {string[]|null} 確かめ済みの本の ID。蔵書にない本も含む。まだ保存していなければ null
-     * @throws {CorruptStoredDataError} 保存されているデータが JSON として読めないとき、文字列の配列でないとき
+     * @returns {Promise<string[]|null>} 確かめ済みの本の ID。蔵書にない本も含む。まだ保存していなければ null
+     * @throws {StoredDataReadError} サーバーに届かないとき、サーバーが失敗を返したとき、応答が JSON でないか、ID が文字列の配列でも null でもないとき
      */
-    loadOrNull() {
-        const key = STORAGE_KEYS.knownKindleBookIds;
-        const text = this.storage.getItem(key);
-        if (text === null) {
-            return null;
-        }
-        let bookIds;
+    async loadOrNull() {
+        let payload;
         try {
-            bookIds = JSON.parse(text);
+            payload = await requestServerApi(this.fetchFunction, { method: 'GET', path: KNOWN_KINDLE_BOOK_IDS_API_PATH });
         } catch (error) {
-            if (!(error instanceof SyntaxError)) {
+            if (!(error instanceof ServerRequestError)) {
                 throw error;
             }
-            throw new CorruptStoredDataError(
-                `ブラウザに保存されている、確かめ済みの Kindle の本の ID（${key}）が壊れていて読めません: ${error.message}`,
-                { cause: error }
+            throw new StoredDataReadError(
+                `確かめ済みの Kindle の本の ID を、データベースから読み込めませんでした: ${error.message}`, { cause: error }
             );
         }
+        const bookIds = payload?.bookIds;
+        if (bookIds === null) {
+            return null;
+        }
         if (!Array.isArray(bookIds) || !bookIds.every(bookId => typeof bookId === 'string')) {
-            throw new CorruptStoredDataError(
-                `ブラウザに保存されている、確かめ済みの Kindle の本の ID（${key}）が、文字列の配列ではありません`
-            );
+            throw new StoredDataReadError('サーバーが返した、確かめ済みの Kindle の本の ID が、文字列の配列ではありません');
         }
         return bookIds;
     }
 
     /**
      * 確かめ済みの本の ID を保存する。前に保存していた ID は置き換える。
-     * @param {readonly string[]} bookIds - 確かめ済みの本の ID
-     * @throws {StoredDataWriteError} 保存先が書き込みを受け付けなかったとき（容量の上限など）
+     * @param {readonly string[]} bookIds - 確かめ済みの本の ID。同じ ID は 1 度だけ
+     * @returns {Promise<void>}
+     * @throws {StoredDataWriteError} サーバーに届かないとき、サーバーが保存を断ったとき
      */
-    save(bookIds) {
-        const key = STORAGE_KEYS.knownKindleBookIds;
+    async save(bookIds) {
         try {
-            this.storage.setItem(key, JSON.stringify(bookIds));
+            await requestServerApi(this.fetchFunction, {
+                method: 'PUT', path: KNOWN_KINDLE_BOOK_IDS_API_PATH, body: { bookIds }
+            });
         } catch (error) {
-            // 保存先は、容量の上限などで書き込みを断るときに DOMException を投げる
-            if (!(error instanceof DOMException)) {
+            if (!(error instanceof ServerRequestError)) {
                 throw error;
             }
             throw new StoredDataWriteError(
-                `確かめ済みの Kindle の本の ID をブラウザに保存できませんでした（${key}）: ${error.message}`, { cause: error }
+                `確かめ済みの Kindle の本の ID を、データベースに保存できませんでした: ${error.message}`, { cause: error }
             );
         }
     }

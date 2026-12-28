@@ -5,11 +5,12 @@ import {
 } from './adapters/data-file-source.js';
 import { GoogleBooksClient } from './adapters/google-books-client.js';
 import { KnownKindleBooksStore } from './adapters/known-kindle-books-store.js';
-import { LocalStorageLibraryRepository } from './adapters/local-storage-repository.js';
-import { migrateLegacyStorageKeys } from './adapters/storage-keys.js';
+import { LegacyBrowserStorage } from './adapters/legacy-browser-storage.js';
+import { ServerLibraryRepository } from './adapters/server-library-repository.js';
 import { isAmazonProductCode } from './domain/book.js';
 import { SeriesManager } from './domain/series.js';
 import { HighlightsLoader } from './usecases/highlights-loader.js';
+import { importLegacyData } from './usecases/legacy-data.js';
 import { openLibrarySession } from './usecases/library-session.js';
 import { SeriesCatalog } from './usecases/series-catalog.js';
 import { AddBookView } from './ui/add-book-view.js';
@@ -27,6 +28,7 @@ import { DataTransferView } from './ui/data-transfer-view.js';
 import { ImportView } from './ui/import-view.js';
 import { KindleAutoImportView } from './ui/kindle-auto-import-view.js';
 import { LazyImageLoader } from './ui/lazy-image-loader.js';
+import { LegacyDataNoticeView } from './ui/legacy-data-notice-view.js';
 import { notifyIfOperationFailed } from './ui/operation-failure-notice.js';
 import { SeriesDetailView } from './ui/series-detail-view.js';
 import { SeriesEditorView } from './ui/series-editor-view.js';
@@ -38,6 +40,7 @@ import { hideLoading, showStartupError } from './ui/startup-view.js';
  * 画面は互いを呼び合うため、後から作る画面も、呼ばれる時点でここから引けるようにする。
  * @typedef {Object} AppParts
  * @property {import('./usecases/library-session.js').LibrarySession} session
+ * @property {import('./usecases/legacy-data.js').LegacyImportSources} legacySources - ブラウザに残っているデータの読み取り元と、取り込み先
  * @property {SeriesManager} seriesManager
  * @property {SeriesCatalog} seriesCatalog
  * @property {LazyImageLoader} lazyImageLoader
@@ -57,20 +60,33 @@ import { hideLoading, showStartupError } from './ui/startup-view.js';
  * @property {DataTransferView} [dataTransferView]
  * @property {ImportView} [importView]
  * @property {KindleAutoImportView} [kindleAutoImportView]
+ * @property {LegacyDataNoticeView} [legacyDataNoticeView]
  * @property {AddBookView} [addBookView]
  */
 
 /**
+ * サーバーへ要求を送る。window.fetch は、window から切り離して呼ぶと失敗するので、包んで渡す。
+ * @param {string} url
+ * @param {RequestInit} init
+ * @returns {Promise<Response>}
+ */
+function fetchFromServer(url, init) {
+    return fetch(url, init);
+}
+
+/**
  * 画面より先に要る部品と、画面どうしが共通に使う処理を作る。
  * @param {import('./usecases/library-session.js').LibrarySession} session - 開き終えたセッション
+ * @param {import('./usecases/legacy-data.js').LegacyImportSources} legacySources - ブラウザに残っているデータの読み取り元と、取り込み先
  * @param {LazyImageLoader} lazyImageLoader - 本の一覧の場所を見張り始めたもの
  * @returns {AppParts} 画面はまだ入っていない
  */
-function createSharedParts(session, lazyImageLoader) {
+function createSharedParts(session, legacySources, lazyImageLoader) {
     const seriesManager = new SeriesManager();
     /** @type {AppParts} */
     const parts = {
         session,
+        legacySources,
         seriesManager,
         seriesCatalog: new SeriesCatalog(session, seriesManager),
         lazyImageLoader,
@@ -184,12 +200,13 @@ function createBookshelfViews(parts) {
 }
 
 /**
- * 共有ページ、データの出し入れ、Kindle の取り込み（手で選ぶ画面と、起動時の自動の取り込み）、本を手で足す画面を作る。
+ * 共有ページ、データの出し入れ、Kindle の取り込み（手で選ぶ画面と、起動時の自動の取り込み）、
+ * ブラウザに残っているデータの知らせ、本を手で足す画面を作る。
  * 前提: createBookViews を呼び終えていること。
  * @param {AppParts} parts
  */
 function createTransferViews(parts) {
-    const { session, getNow, refreshBookList } = parts;
+    const { session, legacySources, getNow, refreshBookList } = parts;
     parts.shareView = new ShareView({
         session,
         describeSharedBook: book => describeSharedBookLinks(book, session.userData.settings.affiliateId),
@@ -207,11 +224,22 @@ function createTransferViews(parts) {
     parts.importView = new ImportView({ session, getNow, onImported: refreshBookList });
     parts.kindleAutoImportView = new KindleAutoImportView({
         session,
-        knownBooksStore: new KnownKindleBooksStore(localStorage),
+        knownBooksStore: new KnownKindleBooksStore(fetchFromServer),
         fetchKindleBooksOrNull,
         fetchKindleFetchStatusOrNull,
         getNow,
         onImported: refreshBookList
+    });
+    parts.legacyDataNoticeView = new LegacyDataNoticeView({
+        legacyStorage: legacySources.legacyStorage,
+        replaceWithLegacyData: async () => {
+            // 画面のセッションとは別の保存先で置き換える。セッションの保存先は、置き換える前の版を持ったままになるので、
+            // 読み込み直すまでの間にセッションが古い内容を保存しようとしても、サーバーが断る
+            const sources = { ...legacySources, repository: new ServerLibraryRepository(fetchFromServer) };
+            await importLegacyData(sources, getNow(), { replaceExisting: true });
+        },
+        getNow,
+        reloadPage: () => window.location.reload()
     });
     parts.addBookView = new AddBookView({
         session,
@@ -234,29 +262,31 @@ function bindControls(parts) {
     parts.dataTransferView.bindControls();
     parts.importView.bindControls();
     parts.kindleAutoImportView.bindControls();
+    parts.legacyDataNoticeView.bindControls();
     parts.addBookView.bindControls();
     parts.bookshelfSelectorView.bindControls();
     document.getElementById('open-series-editor').addEventListener('click', () => parts.seriesEditorView.open(null));
 }
 
 /**
- * 保存されているデータを読み、画面を作ってつなぎ、最初の表示を出す。
- * @throws {Error} 保存されているデータやデータファイルを読めなかったとき、設定の値が不正なとき
+ * データベースのデータを読み（まだ何も取り込んでいなければ、ブラウザに残っているデータと蔵書ファイルを取り込み）、
+ * 画面を作ってつなぎ、最初の表示を出す。
+ * @throws {Error} データベースやデータファイルを読めなかったとき、取り込めなかったとき、設定の値が不正なとき
  */
 async function startApp() {
     const lazyImageLoader = new LazyImageLoader();
     // 本のカードは後から足されるため、足されるたびに遅延読み込みの対象に加える
     lazyImageLoader.watch(document.getElementById('bookshelf'));
 
-    // セッションが蔵書とユーザーデータを localStorage から読むため、その前に移す
-    migrateLegacyStorageKeys(localStorage);
-    const session = await openLibrarySession({
-        repository: new LocalStorageLibraryRepository(localStorage),
+    const legacySources = {
+        repository: new ServerLibraryRepository(fetchFromServer),
+        legacyStorage: new LegacyBrowserStorage(localStorage),
         fetchLibraryFileOrNull,
         fetchConfig
-    }, new Date());
+    };
+    const session = await openLibrarySession(legacySources, new Date());
 
-    const parts = createSharedParts(session, lazyImageLoader);
+    const parts = createSharedParts(session, legacySources, lazyImageLoader);
     createBookViews(parts);
     createBookshelfViews(parts);
     createTransferViews(parts);
@@ -264,6 +294,7 @@ async function startApp() {
     bindControls(parts);
     parts.bookshelfSelectorView.render();
     parts.bookshelfOverviewView.render();
+    parts.legacyDataNoticeView.showIfNeeded();
     // 自動の取り込みに失敗しても、読み込めた蔵書は見られるように、終わるのを待たずに起動を終える。
     // 失敗は、自動の取り込みが知らせの欄に出したうえで、window の unhandledrejection に届く
     parts.kindleAutoImportView.run();

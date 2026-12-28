@@ -1,7 +1,7 @@
 // @ts-check
 // 詳細画面で入れる「変更後商品コード」が、表示・エクスポート・復元を通して残るかを確かめる E2E テスト
 const fs = require('node:fs');
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./app-test');
 const {
     FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, waitForBookshelf,
     serveLibraryJson, exportLibrary, reloadFromLibraryJson
@@ -122,37 +122,37 @@ test('変更後商品コードのない本は、エクスポートに updatedBoo
     expect(exported.books[TARGET_BOOK_ID]).not.toHaveProperty('updatedBookId');
 });
 
-test('エクスポートした library.json から復元しても、変更後商品コードが残る', async ({ page }) => {
+test('エクスポートした library.json から復元しても、変更後商品コードが残る', async ({ page, appServer }) => {
     await openBookDetail(page, TARGET_BOOK_ID);
     await saveUpdatedBookId(page, UPDATED_BOOK_ID);
     await closeBookDetail(page);
     const exported = await exportLibrary(page);
     await serveLibraryJson(page, exported);
 
-    await reloadFromLibraryJson(page, FIXTURE_BOOK_COUNT);
+    await reloadFromLibraryJson(page, appServer, FIXTURE_BOOK_COUNT);
     await openBookDetail(page, TARGET_BOOK_ID);
 
     await expect(page.locator('#book-modal h2')).toHaveText(TARGET_BOOK_TITLE);
     await expect(updatedBookIdLine(page)).toHaveText(`変更後商品コード: ${UPDATED_BOOK_ID}`);
 });
 
-test('以前の形式の updatedAsin で書かれた library.json も読み込み、変更後商品コードとして表示する', async ({ page }) => {
+test('以前の形式の updatedAsin で書かれた library.json も読み込み、変更後商品コードとして表示する', async ({ page, appServer }) => {
     const legacyLibrary = JSON.parse(fs.readFileSync(FIXTURE_LIBRARY_PATH, 'utf8'));
     legacyLibrary.books[TARGET_BOOK_ID].updatedAsin = UPDATED_BOOK_ID;
     await serveLibraryJson(page, legacyLibrary);
 
-    await reloadFromLibraryJson(page, FIXTURE_BOOK_COUNT);
+    await reloadFromLibraryJson(page, appServer, FIXTURE_BOOK_COUNT);
     await openBookDetail(page, TARGET_BOOK_ID);
 
     await expect(updatedBookIdLine(page)).toHaveText(`変更後商品コード: ${UPDATED_BOOK_ID}`);
 });
 
-test('HTML を含む変更後商品コードを読み込んでも、文字のまま表示し、埋め込まれたスクリプトは動かない', async ({ page }) => {
+test('HTML を含む変更後商品コードを読み込んでも、文字のまま表示し、埋め込まれたスクリプトは動かない', async ({ page, appServer }) => {
     const injectedBookId = '"><img src=x onerror="window.injectedScriptRan=true">';
     const library = JSON.parse(fs.readFileSync(FIXTURE_LIBRARY_PATH, 'utf8'));
     library.books[TARGET_BOOK_ID].updatedBookId = injectedBookId;
     await serveLibraryJson(page, library);
-    await reloadFromLibraryJson(page, FIXTURE_BOOK_COUNT);
+    await reloadFromLibraryJson(page, appServer, FIXTURE_BOOK_COUNT);
 
     await openBookDetail(page, TARGET_BOOK_ID);
     await expect(updatedBookIdLine(page)).toHaveText(`変更後商品コード: ${injectedBookId}`);

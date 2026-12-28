@@ -1,31 +1,33 @@
 // @ts-check
 // 本・本棚・メモ・設定を画面から変えたときに、保存されて、開き直しても残るかを確かめる E2E テスト
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./app-test');
 const {
-    FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf, reloadWithConfig
+    FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf, reloadWithConfig, readStoredBooks, readStoredUserData,
+    writeStoredUserData
 } = require('./fixture-data');
 
-const LIBRARY_KEY = 'bookLog_library';
-const USER_DATA_KEY = 'bookLog_userData';
 const BOOK_ID = 'B000000006';
 const OTHER_BOOK_ID = 'B000000007';
 const RENAMED_BOOK_ID = 'B0RENAMED1';
 
 /**
- * ブラウザに保存されているユーザーデータを読む。
- * @param {import('@playwright/test').Page} page
- */
-async function readStoredUserData(page) {
-    return page.evaluate(key => JSON.parse(localStorage.getItem(key)), USER_DATA_KEY);
-}
-
-/**
- * ブラウザに保存されている蔵書の、本の ID を読む。
+ * データベースに保存されている蔵書の、本の ID を読む。
  * @param {import('@playwright/test').Page} page
  * @returns {Promise<string[]>}
  */
 async function readStoredBookIds(page) {
-    return page.evaluate(key => JSON.parse(localStorage.getItem(key)).books.map(book => book.bookId), LIBRARY_KEY);
+    return (await readStoredBooks(page)).map(book => book.bookId);
+}
+
+/**
+ * データベースに保存されている本棚を、名前で探す。
+ * @param {import('@playwright/test').Page} page
+ * @param {string} name - 本棚の名前
+ * @returns {Promise<{id: string, name: string, books: string[]}|null>} その名前の本棚が保存されていなければ null
+ */
+async function findStoredBookshelfOrNull(page, name) {
+    const { bookshelves } = await readStoredUserData(page);
+    return bookshelves.find(bookshelf => bookshelf.name === name) ?? null;
 }
 
 /**
@@ -41,6 +43,16 @@ async function openBookDetailForEdit(page, bookId) {
 }
 
 /**
+ * 一覧に本のカードが出て、動かなくなるまで待つ。
+ * カードは、描かれた直後にアニメーションで動く。動いている間にドラッグを始めると、つかむ位置がずれて、ドラッグにならないことがある。
+ * @param {import('@playwright/test').Locator} card - 本のカード
+ */
+async function waitForRenderedCard(card) {
+    await expect(card).toBeVisible();
+    await expect.poll(() => card.evaluate(element => element.getAnimations().length)).toBe(0);
+}
+
+/**
  * 本棚管理の画面から、本棚を作る。
  * @param {import('@playwright/test').Page} page
  * @param {string} name - 本棚の名前
@@ -53,8 +65,9 @@ async function createBookshelf(page, name) {
     await page.locator('#save-bookshelf-form').click();
     await expect(page.locator('#bookshelves-list')).toContainText(name);
     await page.locator('#bookshelf-modal-close').click();
-    const { bookshelves } = await readStoredUserData(page);
-    return bookshelves.find(bookshelf => bookshelf.name === name).id;
+    // 画面に本棚が出ても、データベースへの保存はまだ終わっていないことがある
+    await expect.poll(() => findStoredBookshelfOrNull(page, name)).not.toBeNull();
+    return (await findStoredBookshelfOrNull(page, name)).id;
 }
 
 /**
@@ -72,15 +85,12 @@ async function addBookToBookshelf(page, bookId, bookshelfId) {
 }
 
 /**
- * ブラウザに保存されているユーザーデータの一部を書き換えてから、開き直す。
+ * データベースに保存されているユーザーデータの一部を書き換えてから、開き直す。
  * @param {import('@playwright/test').Page} page
  * @param {Object} changes - 書き換える項目と値
  */
 async function reloadWithStoredUserData(page, changes) {
-    await page.evaluate(([key, userDataChanges]) => {
-        const userData = { ...JSON.parse(localStorage.getItem(key)), ...userDataChanges };
-        localStorage.setItem(key, JSON.stringify(userData));
-    }, [USER_DATA_KEY, changes]);
+    await writeStoredUserData(page, changes);
     await page.reload();
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
 }
@@ -103,7 +113,8 @@ test('メモを書いて欄から離れると保存され、開き直しても�
     await expect.poll(async () => (await readStoredUserData(page)).notes[BOOK_ID]).toEqual({ memo: '読み終えた' });
     await page.reload();
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
-    expect((await readStoredUserData(page)).notes[BOOK_ID].memo).toBe('読み終えた');
+    await openBookDetailForEdit(page, BOOK_ID);
+    await expect(page.locator('#book-modal .note-textarea')).toHaveValue('読み終えた');
 });
 
 test('本棚を作り、名前を変え、消せる', async ({ page }) => {
@@ -147,7 +158,7 @@ test('本を消すと、蔵書・メモ・本棚・並び順・シリーズ設�
     await page.locator('#book-modal .delete-btn').click();
     await expect(page.locator(`.book-item[data-book-id="${BOOK_ID}"]`)).toHaveCount(0);
 
-    expect(await readStoredBookIds(page)).not.toContain(BOOK_ID);
+    await expect.poll(() => readStoredBookIds(page)).not.toContain(BOOK_ID);
     const userData = await readStoredUserData(page);
     expect(userData.notes).toEqual({});
     expect(userData.bookshelves[0].books).toEqual([]);
@@ -169,7 +180,7 @@ test('オリジナル商品コードを変えると、メモ・本棚・並び�
     await page.locator('#book-modal .save-book-changes').click();
     await expect(page.locator(`.book-item[data-book-id="${RENAMED_BOOK_ID}"]`).first()).toBeVisible();
 
-    expect(await readStoredBookIds(page)).toContain(RENAMED_BOOK_ID);
+    await expect.poll(() => readStoredBookIds(page)).toContain(RENAMED_BOOK_ID);
     expect(await readStoredBookIds(page)).not.toContain(BOOK_ID);
     const userData = await readStoredUserData(page);
     expect(userData.notes).toEqual({ [RENAMED_BOOK_ID]: { memo: 'メモ' } });
@@ -182,6 +193,10 @@ test('本をドラッグして別の本の前に動かすと、その並び順�
     await page.locator('#series-grouping').uncheck();
     const dragged = page.locator('.book-item[data-book-id="B000000007"]');
     const target = page.locator('.book-item[data-book-id="B000000001"]');
+    // まとめを外した一覧は、設定の保存が終わってから描き直される。動かす先の本は、まとめている間はシリーズの中にあって
+    // 一覧に出ないので、先にこちらを待てば、動かす本も描き直した後のカードになっている
+    await waitForRenderedCard(target);
+    await waitForRenderedCard(dragged);
 
     await dragged.dragTo(target);
 
@@ -274,7 +289,7 @@ test('蔵書をクリアすると、本・本棚・メモは消え、表示の�
     await waitForBookshelf(page, 0);
 
     await expect(page.locator('#bookshelf .book-item')).toHaveCount(0);
-    expect(await readStoredBookIds(page)).toEqual([]);
+    await expect.poll(() => readStoredBookIds(page)).toEqual([]);
     const userData = await readStoredUserData(page);
     expect({ bookshelves: userData.bookshelves, notes: userData.notes, bookOrder: userData.bookOrder }).toEqual({
         bookshelves: [], notes: {}, bookOrder: {}
@@ -293,7 +308,7 @@ test('商品コードを入れて本を手で足すと、蔵書に入って保�
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT + 1);
     await expect(page.locator('#add-book-results')).toContainText('タイトル: 足した本');
     await expect(page.locator('#add-book-results')).toContainText('商品コード: B0NEWBOOK1');
-    expect(await readStoredBookIds(page)).toContain('B0NEWBOOK1');
+    await expect.poll(() => readStoredBookIds(page)).toContain('B0NEWBOOK1');
 });
 
 test('Google Play Books の本を足すと、蔵書に入って保存される', async ({ page }) => {
@@ -305,7 +320,7 @@ test('Google Play Books の本を足すと、蔵書に入って保存される',
     await page.locator('#add-from-google').click();
 
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT + 1);
-    expect(await readStoredBookIds(page)).toContain('-DFzEAAAQBAJ');
+    await expect.poll(() => readStoredBookIds(page)).toContain('-DFzEAAAQBAJ');
 });
 
 test('操作を反映できなかったら、その理由を知らせる', async ({ page }) => {

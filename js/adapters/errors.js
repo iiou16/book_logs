@@ -15,7 +15,21 @@ class CorruptStoredDataError extends Error {
 }
 
 /**
- * ブラウザへの保存に失敗したことを表す。
+ * サーバーのデータベースからの読み込みに失敗したことを表す。サーバーに届かない、サーバーが失敗を返した、応答が読める形でない、のいずれか。
+ */
+class StoredDataReadError extends Error {
+    /**
+     * @param {string} message - どのデータの読み込みに、なぜ失敗したかを含むメッセージ
+     * @param {{cause?: unknown}} [options] - 別の例外から変換したときに、元の例外を cause に渡す
+     */
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'StoredDataReadError';
+    }
+}
+
+/**
+ * データの保存に失敗したことを表す。サーバーのデータベースへの保存と、ブラウザへの書き込みの、どちらの失敗も表す。
  */
 class StoredDataWriteError extends Error {
     /**
@@ -25,6 +39,23 @@ class StoredDataWriteError extends Error {
     constructor(message, options) {
         super(message, options);
         this.name = 'StoredDataWriteError';
+    }
+}
+
+/**
+ * サーバーの API への要求が失敗したことを表す。サーバーに届かない、サーバーが失敗を返した、応答が JSON でない、のいずれか。
+ * アダプターの中で受けて、読み込みか保存の失敗を表す例外に変える。
+ */
+class ServerRequestError extends Error {
+    /**
+     * @param {string} message - どの要求が、なぜ失敗したかを含むメッセージ
+     * @param {{code: string|null, cause?: unknown}} options - code は、サーバーが返した失敗の種類。
+     *     サーバーの応答を読めなかったときは null。別の例外から変換したときは、元の例外を cause に渡す
+     */
+    constructor(message, { code, cause }) {
+        super(message, { cause });
+        this.name = 'ServerRequestError';
+        this.code = code;
     }
 }
 
@@ -71,5 +102,6 @@ class GoogleBooksRequestError extends Error {
 }
 
 export {
-    CorruptStoredDataError, StoredDataWriteError, DataFileReadError, KindleFileFormatError, GoogleBooksRequestError
+    CorruptStoredDataError, StoredDataReadError, StoredDataWriteError, ServerRequestError, DataFileReadError,
+    KindleFileFormatError, GoogleBooksRequestError
 };

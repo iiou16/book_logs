@@ -23,11 +23,11 @@ const APPLY_FAILURE_ERRORS = [
 const APPLY_CONFIRM_MESSAGE = `🔄 サーバーデータを適用しますか？
 
 この操作により以下が行われます：
-• library.json の内容でローカルデータを上書き
-• 現在のブラウザに保存されている変更は失われます
+• data/library.json の内容でデータベースを上書き
+• 今データベースに保存されている内容は失われます
 
-別の端末で編集・エクスポートしたデータを
-このブラウザに反映する場合に使用してください。`;
+エクスポートしておいた library.json の内容に
+戻す場合に使用してください。`;
 
 const CLEAR_CONFIRM_MESSAGE = `🗑️ 全データを完全にクリアしますか？
 
