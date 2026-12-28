@@ -64,6 +64,7 @@ scripts/serve.sh
 | 状態コード | `code` | 起きるとき |
 | --- | --- | --- |
 | 400 | `invalid_request` | 本文が JSON として読めない、形が違う、本の ID が重なる、など |
+| 403 | `forbidden_host` | 要求の `Host` が、このサーバーを開くときの名前とポートでない |
 | 403 | `forbidden_origin` | `Origin` が、要求の `Host` と違う |
 | 404 | `unknown_endpoint` | `/api/` 以下の、知らない場所 |
 | 405 | `method_not_allowed` | その場所で受け付けていない方法 |
@@ -72,7 +73,11 @@ scripts/serve.sh
 | 411 / 413 / 415 | `invalid_request` | 本文の長さがない、大きすぎる（64 MiB を超える）、`Content-Type` が `application/json` でない |
 | 500 | `database_error` / `internal_error` | データベースを読み書きできない、想定していない失敗 |
 
-ほかのサイトのページからの要求は、`Origin` の確かめと、`Content-Type` の確かめで断る（R-サーバー-3）。
+ほかのサイトのページからの要求は、`Host` の確かめ、`Origin` の確かめ、`Content-Type` の確かめで断る（R-サーバー-3）。
+`Host` は、`localhost`・`127.0.0.1`・`::1`、`--bind` のアドレス、`--allow-host` の名前のどれかで、ポートが待ち受けているポートのときだけ受ける。
+ほかのサイトが自分の名前をこの PC のアドレスに向け直すと、ブラウザはそのサイトのページからの要求を同じ出どころとして送るので、
+`Origin` だけでは断れないためである。この確かめは、ファイルの配信にも掛ける。
+データベースとバックアップの置き場所が、配るファイルの置き場所の中にあるときは、中身が配られてしまうので、起動しない。
 `application/json` の本文は、ブラウザが先に確かめの要求（preflight）を送る。サーバーはそれに答えないので、本体の要求は送られない。
 
 ## 4. データベース
@@ -85,7 +90,7 @@ ID で引けるまとまり（本、メモ、シリーズ設定、本棚）は 1
 
 | 表 | 1 行が表すもの | 列 |
 | --- | --- | --- |
-| `store_state` | データベース全体の状態（いつも 1 行） | `initialized`（取り込み済みか）、`change_count`（書き込んだ回数）、`last_import_date_json`、`known_kindle_book_ids_saved`（確かめ済みの ID を保存したことがあるか） |
+| `store_state` | データベース全体の状態（いつも 1 行） | `initialized`（取り込み済みか）、`change_count`（書き込んだ回数）、`revision`（最後の書き込みの印）、`last_import_date_json`、`known_kindle_book_ids_saved`（確かめ済みの ID を保存したことがあるか） |
 | `books` | 本 1 冊 | `book_id`（主キー）、`position`、`record_json` |
 | `book_notes` | 本 1 冊のメモ | `book_id`（主キー）、`position`、`note_json` |
 | `series_overrides` | 本 1 冊の、手動のシリーズ設定 | `book_id`（主キー）、`position`、`override_json` |
@@ -96,7 +101,8 @@ ID で引けるまとまり（本、メモ、シリーズ設定、本棚）は 1
 - メモ・シリーズ設定は、蔵書にない本の ID を持つことがある（今のデータでも起こる）ので、`books` への外部キーは張らない
 - 「確かめ済みの ID を 1 つも保存していない」と「空の一覧を保存した」は、自動の取り込みで意味が違う
   （前者は「初めての取り込み」になる）。行の数では見分けられないので、`store_state` に印を持つ
-- `change_count` は、書き込みのたびに 1 増やす。バックアップが要るかどうかを、写しの `change_count` と比べて決める
+- 書き込みのたびに、`change_count` を 1 増やし、`revision` を重ならない値に付け替える。バックアップが要るかどうかは、
+  写しの `revision` と比べて決める。回数だけで比べると、写しから戻した後や、作り直した後に、中身の違うデータベースが同じ値になる
 
 ### 4.2 版
 
@@ -127,7 +133,7 @@ ID で引けるまとまり（本、メモ、シリーズ設定、本棚）は 1
 | `server/adapters/json_payload.py` | Interface Adapters | 要求の JSON を型に変える（形の確かめ）、型を応答の JSON に変える |
 | `server/adapters/sqlite_library_store.py` | Interface Adapters | SQLite への読み書き（`LibraryStore` の実装）。`sqlite3` の例外を、このアプリの例外に変える |
 | `server/adapters/sqlite_backup.py` | Interface Adapters | バックアップ（写す、要るかを決める、古い写しを消す） |
-| `server/web/http_handler.py` | Frameworks & Drivers | 要求の受け付け、`Origin` と本文の確かめ、例外を状態コードに変える、ファイルの配信 |
+| `server/web/http_handler.py` | Frameworks & Drivers | 要求の受け付け、`Host`・`Origin`・本文の確かめ、例外を状態コードに変える、ファイルの配信 |
 | `server/__main__.py` | Frameworks & Drivers | 入口。引数を読み、部品を作ってつなぎ、起動する。例外を表示と終了コードに変える |
 
 ユースケースの層には、保存先のインターフェースだけを置く。サーバーがすることは「受け取ったものを、形を確かめて、
@@ -141,6 +147,7 @@ ID で引けるまとまり（本、メモ、シリーズ設定、本棚）は 1
 | `--port` / `--bind` | 待ち受け | `PORT`（既定 8000）、`BIND`（既定 127.0.0.1） |
 | `--database` | データベースのファイル | `BOOK_LOG_DB_PATH`（既定 `~/.local/share/book_logs/book_log.sqlite3`） |
 | `--static-root` | 配るファイルの置き場所 | リポジトリのフォルダ |
+| `--allow-host`（いくつでも） | この PC の中からの名前と `--bind` のアドレスのほかに、開くときに使ってよい名前 | `BOOK_LOG_ALLOWED_HOSTS`（空白で区切る。既定はなし） |
 | `--backup-dir` / `--backup-keep` | バックアップの置き場所と、残す数。渡さなければバックアップしない | `BOOKSHELF_DATA_DIR/db-backups`、`BOOK_LOG_BACKUP_KEEP`（既定 30） |
 
 ## 6. バックアップ
@@ -148,8 +155,10 @@ ID で引けるまとまり（本、メモ、シリーズ設定、本棚）は 1
 - 写しの名前は `book_log-YYYYMMDD-HHMMSS.sqlite3`（その PC の時刻）
 - SQLite のバックアップの仕組み（`Connection.backup`）で、別名のファイルに写してから、名前を付け替える（R-バックアップ-2）。
   同期フォルダが、書いている途中のファイルを拾わないようにするためである
-- いちばん新しい写しの `change_count` が、今のデータベースと同じなら写さない。取り込み前のデータベースも写さない
-- 写した後、上の名前の形に合うファイルを数え、残す数を超えた分を古いものから消す（R-バックアップ-3）
+- いちばん新しい写しの `revision` が、今のデータベースと同じなら写さない。取り込み前のデータベースも写さない
+- 写した後、上の名前の形に合うファイルを数え、残す数を超えた分を古いものから消す（R-バックアップ-3）。
+  今作った写しは、名前がいちばん古くても消さない（PC の時計が戻っていることがある）
+- 止められ方は、Ctrl+C、`SIGTERM`、端末を閉じたときの `SIGHUP` を同じに扱い、どれでも終了時の写しまで進む
 
 ## 7. 画面の側
 
@@ -161,7 +170,7 @@ ID で引けるまとまり（本、メモ、シリーズ設定、本棚）は 1
 | `js/adapters/server-library-repository.js` | 新規 | 蔵書とユーザーデータの読み込み・保存・取り込み（`LibraryRepository` の実装） |
 | `js/adapters/known-kindle-books-store.js` | 書き換え | 確かめ済みの ID を、API で読み書きする |
 | `js/adapters/legacy-browser-storage.js` | `local-storage-repository.js` を置き換え | localStorage に残っているデータを読む（書くのは、取り込み済みの印だけ） |
-| `js/usecases/legacy-data.js` | 新規 | localStorage と `library.json` から、取り込むデータを組み立てる。データベースを置き換える |
+| `js/usecases/legacy-data.js` | 新規 | localStorage と `library.json` から、取り込むデータを組み立てる。localStorage のデータだけで、データベースを置き換える |
 | `js/usecases/library-session.js` | 変更 | 起動時に、取り込み前なら取り込んでから、データベースの内容でセッションを始める |
 | `js/ui/legacy-data-notice-view.js` | 新規 | 取り込んでいないデータがあることの知らせと、置き換える・取り込まないのボタン |
 
@@ -172,14 +181,19 @@ ID で引けるまとまり（本、メモ、シリーズ設定、本棚）は 1
 2. 取り込み前なら:
    a. localStorage の旧いキーを今のキーへ移す（今までと同じ。両方にあれば止まる）
    b. localStorage と data/library.json から、取り込むデータを組み立てる（今までの起動と同じ決まり）
-   c. POST /api/import（replaceExisting: false）
-   d. localStorage にデータがあったなら、取り込み済みの印を書く
-   e. GET /api/library をもう一度呼ぶ
-3. 読んだ内容でセッションを始める（設定は、既定値・保存済み・data/config.json の順に重ねる）
-4. 取り込み済みで、localStorage に、印のないデータが残っていれば、知らせを出す
+   c. localStorage に蔵書かユーザーデータがあったなら、取り込み済みの印を書く
+   d. POST /api/import（replaceExisting: false）。失敗したら、c の印を消す
+3. 読んだ内容（2 を通ったなら、取り込んだ内容）でセッションを始める（設定は、既定値・保存済み・data/config.json の順に重ねる）
+4. 取り込み済みで、localStorage に、印のない蔵書かユーザーデータが残っていれば、知らせを出す
 ```
 
 2 の途中で失敗したら、起動を止めて理由を出す。データベースは取り込み前のままなので、直してから開き直せば、もう一度取り込む（R-移行-3）。
+
+印を取り込みより先に書くのは、取り込めたのに印を書けなかったときに、データベースが変わったことを画面が知らないまま動き続けるのを避けるためである。
+
+知らせの「置き換える」は、localStorage に蔵書とユーザーデータの両方が残っているときだけ受け付け、`library.json` からは補わない。
+補うと、「このブラウザのデータ」で置き換えたつもりの利用者のデータベースが、`library.json` の内容や空のデータになる。
+確かめ済みの ID だけが残っているブラウザには、知らせを出さない（何も変えていないブラウザにも書かれていたためである）。
 
 ### 7.3 失敗の表し方
 

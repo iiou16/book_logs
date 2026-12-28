@@ -32,7 +32,7 @@ async function readSeriesVolumeTitles(page, seriesName) {
 }
 
 /**
- * localStorage に保存された手動のシリーズ設定を返す。
+ * データベースに保存された手動のシリーズ設定を返す。
  * @param {import('@playwright/test').Page} page
  */
 async function readStoredSeriesOverrides(page) {
