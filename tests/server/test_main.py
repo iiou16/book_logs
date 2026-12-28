@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import threading
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -19,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from server.__main__ import EXIT_CODE_FAILURE, BackupOptions, main, parse_options
+from server.__main__ import EXIT_CODE_FAILURE, BackupOptions, KindleFetchOptions, main, parse_options
 from server.adapters.sqlite_backup import BACKUP_FILE_PATTERN, TEMPORARY_SUFFIX
 from server.adapters.sqlite_library_store import SqliteLibraryStore
 from server.domain.errors import ServerStartError
@@ -42,6 +43,11 @@ EXIT_TIMEOUT_SECONDS = 30
 REQUEST_TIMEOUT_SECONDS = 10
 STARTED_URL_PATTERN = re.compile(r"http://localhost:(\d+)")
 """起動したときに標準出力へ出る、開く先のアドレス。"""
+FAKE_KINDLE_FETCH_COMMAND = Path(__file__).resolve().parents[1] / "fixtures" / "fake-kindle-fetch.sh"
+"""Kindle の本の一覧を取得するスクリプトの代わり。Amazon には問い合わせない。"""
+FAKE_KINDLE_FETCH_DIR_VARIABLE = "FAKE_KINDLE_FETCH_DIR"
+"""代わりのスクリプトが、呼ばれた記録と終了コードのファイルを置くフォルダを読む環境変数。"""
+KINDLE_FETCH_MIN_INTERVAL_SECONDS = "60"
 NEW_DATABASE_NOTICE = "新しく作ります"
 """データベースのファイルがない状態で起動したときに、標準出力へ出る知らせの一部。"""
 REACHABLE_FROM_OUTSIDE_WARNING = "この PC の外からも接続できる"
@@ -168,6 +174,10 @@ def _server_arguments(
         str(database_path),
         "--static-root",
         str(static_root),
+        "--kindle-fetch-command",
+        str(FAKE_KINDLE_FETCH_COMMAND),
+        "--kindle-fetch-min-interval-seconds",
+        KINDLE_FETCH_MIN_INTERVAL_SECONDS,
     ]
     if backup_dir is not None:
         arguments += ["--backup-dir", str(backup_dir), "--backup-keep", BACKUP_KEEP]
@@ -233,6 +243,9 @@ class TestParseOptions:
         assert options.database_path == database_path.resolve()
         assert options.static_root == static_root.resolve()
         assert options.backup == BackupOptions(directory=backup_dir.resolve(), keep_count=int(BACKUP_KEEP))
+        assert options.kindle_fetch == KindleFetchOptions(
+            command_path=FAKE_KINDLE_FETCH_COMMAND, min_interval_seconds=int(KINDLE_FETCH_MIN_INTERVAL_SECONDS)
+        )
 
     def test_backup_options_can_be_omitted_together(self, tmp_path: Path, static_root: Path) -> None:
         """バックアップの置き場所と残す数は、両方とも省ける（バックアップしない）。"""
@@ -245,18 +258,28 @@ class TestParseOptions:
     ) -> None:
         """相対パスは、今のフォルダを起点にした絶対パスにする。"""
         monkeypatch.chdir(tmp_path)
+        (tmp_path / "fetch.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        arguments = ["--port", PORT_CHOSEN_BY_OS, "--bind", LOOPBACK_HOST, "--database", "db.sqlite3"]
+        arguments += ["--static-root", "static", "--kindle-fetch-command", "fetch.sh"]
+        arguments += ["--kindle-fetch-min-interval-seconds", KINDLE_FETCH_MIN_INTERVAL_SECONDS]
 
-        options = parse_options(
-            ["--port", PORT_CHOSEN_BY_OS, "--bind", LOOPBACK_HOST, "--database", "db.sqlite3", "--static-root", "static"]
-        )
+        options = parse_options(arguments)
 
         assert options.database_path == (tmp_path / "db.sqlite3").resolve()
         assert options.static_root == static_root.resolve()
+        assert options.kindle_fetch.command_path == (tmp_path / "fetch.sh").resolve()
 
     @pytest.mark.parametrize(
         "missing_option",
-        ["--port", "--bind", "--database", "--static-root"],
-        ids=["port", "bind", "database", "static_root"],
+        [
+            "--port",
+            "--bind",
+            "--database",
+            "--static-root",
+            "--kindle-fetch-command",
+            "--kindle-fetch-min-interval-seconds",
+        ],
+        ids=["port", "bind", "database", "static_root", "kindle_fetch_command", "kindle_fetch_min_interval_seconds"],
     )
     def test_missing_required_option_is_rejected(
         self, tmp_path: Path, static_root: Path, missing_option: str
@@ -308,8 +331,8 @@ class TestParseOptions:
 
     @pytest.mark.parametrize(
         ("option", "value"),
-        [("--port", "http"), ("--backup-keep", "many")],
-        ids=["port", "backup_keep"],
+        [("--port", "http"), ("--backup-keep", "many"), ("--kindle-fetch-min-interval-seconds", "soon")],
+        ids=["port", "backup_keep", "kindle_fetch_min_interval_seconds"],
     )
     def test_non_integer_value_is_rejected(
         self, tmp_path: Path, static_root: Path, backup_dir: Path, option: str, value: str
@@ -321,6 +344,29 @@ class TestParseOptions:
         with pytest.raises(ServerStartError):
             parse_options(arguments)
 
+
+    def test_missing_kindle_fetch_command_file_is_rejected(self, tmp_path: Path, static_root: Path) -> None:
+        """Kindle の本の一覧を取得するスクリプトのファイルがなければ断る。"""
+        arguments = _server_arguments(tmp_path / "book_log.sqlite3", static_root, None)
+        arguments[arguments.index("--kindle-fetch-command") + 1] = str(tmp_path / "missing-fetch.sh")
+
+        with pytest.raises(ServerStartError):
+            parse_options(arguments)
+
+    def test_negative_kindle_fetch_interval_is_rejected(self, tmp_path: Path, static_root: Path) -> None:
+        """取得と取得の間隔が 0 未満なら断る。"""
+        arguments = _server_arguments(tmp_path / "book_log.sqlite3", static_root, None)
+        arguments[arguments.index("--kindle-fetch-min-interval-seconds") + 1] = "-1"
+
+        with pytest.raises(ServerStartError):
+            parse_options(arguments)
+
+    def test_zero_kindle_fetch_interval_is_accepted(self, tmp_path: Path, static_root: Path) -> None:
+        """取得と取得の間隔は 0 にできる（間隔を空けない）。"""
+        arguments = _server_arguments(tmp_path / "book_log.sqlite3", static_root, None)
+        arguments[arguments.index("--kindle-fetch-min-interval-seconds") + 1] = "0"
+
+        assert parse_options(arguments).kindle_fetch.min_interval_seconds == 0
 
     def test_allow_host_can_be_omitted(self, tmp_path: Path, static_root: Path) -> None:
         """--allow-host を渡さなければ、足す名前は空になる。"""
@@ -444,6 +490,30 @@ class TestServerProcess:
 
         assert (static_status, static_body) == (HTTPStatus.OK, b"<!doctype html>")
         assert (api_status, json.loads(api_body)) == (HTTPStatus.OK, {"initialized": False})
+
+    def test_kindle_fetch_request_runs_the_fetch_command_once(
+        self,
+        launch_server: Callable[[list[str]], ServerProcess],
+        database_path: Path,
+        static_root: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """取得の求めを受けると、引数で渡したスクリプトを fetch で 1 度起動し、その結果を返す。続く求めは、間隔が空くまで断る（R-即時-1、R-即時-4）。"""
+        fake_command_dir = tmp_path / "fake-kindle-fetch"
+        fake_command_dir.mkdir()
+        (fake_command_dir / "exit-code").write_text("0", encoding="utf-8")
+        monkeypatch.setenv(FAKE_KINDLE_FETCH_DIR_VARIABLE, str(fake_command_dir))
+        server = launch_server(_server_arguments(database_path, static_root, None))
+        port = server.wait_for_started_port()
+
+        status, body = _request(port, "POST", "/api/kindle-fetch", {})
+        with pytest.raises(urllib.error.HTTPError) as second_request:
+            _request(port, "POST", "/api/kindle-fetch", {})
+
+        assert (status, json.loads(body)) == (HTTPStatus.OK, {"succeeded": True})
+        assert second_request.value.code == HTTPStatus.TOO_MANY_REQUESTS
+        assert (fake_command_dir / "calls").read_text(encoding="utf-8").splitlines() == ["fetch"]
 
     def test_sigterm_exits_with_success_and_leaves_backup(
         self,

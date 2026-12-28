@@ -1,4 +1,4 @@
-"""保存先のインターフェース。HTTP の層はこの形だけを知り、SQLite を直接は知らない。"""
+"""外の仕組み（保存先、取得のスクリプト）のインターフェース。内側の層はこの形だけを知り、SQLite やプロセスを直接は知らない。"""
 
 from typing import Protocol
 
@@ -70,5 +70,20 @@ class LibraryStore(Protocol):
         Raises:
             InvalidStoredDataError: 同じ ID が 2 回以上あるとき。
             DatabaseAccessError: 保存先に書けないとき。
+        """
+        ...
+
+
+class KindleFetchCommand(Protocol):
+    """Kindle の購入済みの本の一覧を、Amazon から取得する処理。"""
+
+    def run(self) -> bool:
+        """一覧を取得し、終わるまで待つ。取得した一覧と、成功か失敗かの記録は、処理の側がファイルに書く。
+
+        Returns:
+            取得に成功したら True、失敗したら False。
+
+        Raises:
+            KindleFetchLaunchError: 取得の処理を起動できなかったとき。
         """
         ...

@@ -1,0 +1,170 @@
+"""画面からの求めに応じた Kindle の本の一覧の取得（1 度に 1 つだけ、間隔を空けて動かす）のテスト。"""
+
+import threading
+
+import pytest
+
+from server.domain.errors import KindleFetchInProgressError, KindleFetchLaunchError, KindleFetchTooSoonError
+from server.usecases.kindle_fetch import KindleFetchService
+
+MIN_INTERVAL_SECONDS = 60
+NO_INTERVAL = 0
+WAIT_TIMEOUT_SECONDS = 10
+"""別スレッドの取得が、始まるのと終わるのを待つ時間の上限。"""
+
+
+class FakeClock:
+    """テストが進める時計。"""
+
+    def __init__(self) -> None:
+        self.seconds = 1000.0
+
+    def now(self) -> float:
+        return self.seconds
+
+
+class RecordingCommand:
+    """呼ばれた回数を数え、決めた結果を返す取得の処理。"""
+
+    def __init__(self, succeeded: bool) -> None:
+        self._succeeded = succeeded
+        self.run_count = 0
+
+    def run(self) -> bool:
+        self.run_count += 1
+        return self._succeeded
+
+
+class FailingToLaunchCommand:
+    """起動できない取得の処理。"""
+
+    def __init__(self) -> None:
+        self.run_count = 0
+
+    def run(self) -> bool:
+        self.run_count += 1
+        raise KindleFetchLaunchError("取得のスクリプトを起動できません")
+
+
+class BlockingCommand:
+    """止められるまで終わらない取得の処理。取得の途中の状態を作るのに使う。"""
+
+    def __init__(self) -> None:
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.run_count = 0
+
+    def run(self) -> bool:
+        self.run_count += 1
+        self.started.set()
+        assert self.release.wait(timeout=WAIT_TIMEOUT_SECONDS)
+        return True
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    return FakeClock()
+
+
+@pytest.mark.parametrize("succeeded", [True, False], ids=["succeeded", "failed"])
+def test_fetch_now_returns_the_result_of_the_command(clock: FakeClock, succeeded: bool) -> None:
+    """取得の処理の結果（成功か失敗か）を、そのまま返す。"""
+    command = RecordingCommand(succeeded)
+    service = KindleFetchService(command, MIN_INTERVAL_SECONDS, clock.now)
+
+    assert service.fetch_now() is succeeded
+    assert command.run_count == 1
+
+
+def test_fetch_during_another_fetch_is_rejected_without_running_the_command(clock: FakeClock) -> None:
+    """取得の途中に呼ぶと、KindleFetchInProgressError で断り、取得の処理をもう 1 度は動かさない。"""
+    command = BlockingCommand()
+    service = KindleFetchService(command, MIN_INTERVAL_SECONDS, clock.now)
+    first_fetch = threading.Thread(target=service.fetch_now)
+    first_fetch.start()
+    try:
+        assert command.started.wait(timeout=WAIT_TIMEOUT_SECONDS)
+
+        with pytest.raises(KindleFetchInProgressError):
+            service.fetch_now()
+    finally:
+        command.release.set()
+        first_fetch.join(timeout=WAIT_TIMEOUT_SECONDS)
+
+    assert command.run_count == 1
+
+
+def test_fetch_before_the_interval_passes_is_rejected_with_the_remaining_seconds(clock: FakeClock) -> None:
+    """前の取得が終わってから間隔が空いていなければ、KindleFetchTooSoonError で断り、あと何秒かを知らせる。"""
+    command = RecordingCommand(succeeded=True)
+    service = KindleFetchService(command, MIN_INTERVAL_SECONDS, clock.now)
+    service.fetch_now()
+    clock.seconds += MIN_INTERVAL_SECONDS - 12.5
+
+    with pytest.raises(KindleFetchTooSoonError, match="あと 13 秒"):
+        service.fetch_now()
+
+    assert command.run_count == 1
+
+
+def test_interval_is_measured_from_the_end_of_the_previous_fetch(clock: FakeClock) -> None:
+    """間隔は、前の取得が終わった時刻から測る。取得にかかった時間は、間隔に数えない。"""
+
+    class SlowCommand:
+        def run(self) -> bool:
+            clock.seconds += MIN_INTERVAL_SECONDS
+            return True
+
+    service = KindleFetchService(SlowCommand(), MIN_INTERVAL_SECONDS, clock.now)
+    service.fetch_now()
+
+    with pytest.raises(KindleFetchTooSoonError):
+        service.fetch_now()
+
+
+def test_fetch_after_the_interval_passes_runs_the_command_again(clock: FakeClock) -> None:
+    """前の取得が終わってから間隔が空けば、もう 1 度取得する。"""
+    command = RecordingCommand(succeeded=True)
+    service = KindleFetchService(command, MIN_INTERVAL_SECONDS, clock.now)
+    service.fetch_now()
+    clock.seconds += MIN_INTERVAL_SECONDS
+
+    assert service.fetch_now() is True
+    assert command.run_count == 2
+
+
+def test_failed_fetch_also_starts_the_interval(clock: FakeClock) -> None:
+    """失敗した取得も Amazon に問い合わせているので、その後も間隔を空けさせる。"""
+    command = RecordingCommand(succeeded=False)
+    service = KindleFetchService(command, MIN_INTERVAL_SECONDS, clock.now)
+    service.fetch_now()
+
+    with pytest.raises(KindleFetchTooSoonError):
+        service.fetch_now()
+
+    assert command.run_count == 1
+
+
+def test_zero_interval_allows_consecutive_fetches(clock: FakeClock) -> None:
+    """間隔が 0 なら、続けて取得できる。"""
+    command = RecordingCommand(succeeded=True)
+    service = KindleFetchService(command, NO_INTERVAL, clock.now)
+
+    service.fetch_now()
+    service.fetch_now()
+
+    assert command.run_count == 2
+
+
+def test_launch_failure_is_passed_on_and_does_not_leave_the_fetch_in_progress(clock: FakeClock) -> None:
+    """取得の処理を起動できなければ、その例外をそのまま伝える。取得の途中のままにはせず、間隔が空けば、もう 1 度試せる。"""
+    command = FailingToLaunchCommand()
+    service = KindleFetchService(command, MIN_INTERVAL_SECONDS, clock.now)
+
+    with pytest.raises(KindleFetchLaunchError):
+        service.fetch_now()
+    clock.seconds += MIN_INTERVAL_SECONDS
+    with pytest.raises(KindleFetchLaunchError):
+        service.fetch_now()
+
+    assert command.run_count == 2

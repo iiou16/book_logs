@@ -14,6 +14,13 @@ const ANY_FREE_PORT = 0;
 const SERVER_START_TIMEOUT_MS = 15000;
 /** サーバーが起動したときに標準出力へ書く行から、待ち受けているポートを読み取る */
 const SERVER_STARTED_PATTERN = /http:\/\/localhost:(\d+)/;
+/** Kindle の本の一覧を取得するスクリプトの代わり。Amazon には問い合わせず、呼ばれた記録を残して、決められた終了コードで終わる */
+const FAKE_KINDLE_FETCH_COMMAND = path.join(REPOSITORY_ROOT, 'tests', 'fixtures', 'fake-kindle-fetch.sh');
+/** 代わりのスクリプトが、呼ばれた記録と終了コードを置くフォルダの中の、ファイルの名前 */
+const FAKE_KINDLE_FETCH_CALLS_FILE = 'calls';
+const FAKE_KINDLE_FETCH_EXIT_CODE_FILE = 'exit-code';
+/** 取得と取得の間に空ける秒数。1 つのテストの間には過ぎない長さにして、続けて押した 2 回目が断られることを確かめられるようにする */
+const KINDLE_FETCH_MIN_INTERVAL_SECONDS = 3600;
 
 /**
  * テスト用のサーバー。
@@ -21,19 +28,29 @@ const SERVER_STARTED_PATTERN = /http:\/\/localhost:(\d+)/;
  * @property {string} url - アプリを開くアドレス（末尾は /）
  * @property {() => Promise<void>} restartWithEmptyDatabase - サーバーを止め、同じアドレスで、空のデータベースを使って起動し直す。
  *     「データベースに、まだ何も取り込んでいない」状態に戻したいときに使う
+ * @property {(exitCode: number) => void} setKindleFetchExitCode - 画面からの求めでサーバーが起動する、
+ *     取得のスクリプトの代わりの、終了コードを決める。決めなければ 0（成功）
+ * @property {() => string[]} readKindleFetchCalls - 取得のスクリプトの代わりが呼ばれたときの引数を、呼ばれた順に返す
  */
 
 /**
  * サーバーを起動し、待ち受けを始めるまで待つ。
  * @param {string} databasePath - 使うデータベースのファイル。なければサーバーが作る
  * @param {number} port - 待ち受けるポート。ANY_FREE_PORT なら、空いているポートをサーバーが選ぶ
+ * @param {string} fakeKindleFetchDirectory - 取得のスクリプトの代わりが、呼ばれた記録と終了コードを置くフォルダ
  * @returns {Promise<{serverProcess: import('node:child_process').ChildProcess, port: number}>}
  */
-function startServer(databasePath, port) {
+function startServer(databasePath, port, fakeKindleFetchDirectory) {
     const serverProcess = spawn('python3', [
         '-m', 'server', '--port', String(port), '--bind', SERVER_BIND_ADDRESS,
-        '--database', databasePath, '--static-root', REPOSITORY_ROOT
-    ], { cwd: REPOSITORY_ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+        '--database', databasePath, '--static-root', REPOSITORY_ROOT,
+        '--kindle-fetch-command', FAKE_KINDLE_FETCH_COMMAND,
+        '--kindle-fetch-min-interval-seconds', String(KINDLE_FETCH_MIN_INTERVAL_SECONDS)
+    ], {
+        cwd: REPOSITORY_ROOT,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, FAKE_KINDLE_FETCH_DIR: fakeKindleFetchDirectory }
+    });
 
     return new Promise((resolve, reject) => {
         let output = '';
@@ -87,14 +104,22 @@ const test = baseTest.extend({
             databaseCount += 1;
             return path.join(directory, `book_log-${databaseCount}.sqlite3`);
         };
-        let { serverProcess, port } = await startServer(nextDatabasePath(), ANY_FREE_PORT);
+        const callsFile = path.join(directory, FAKE_KINDLE_FETCH_CALLS_FILE);
+        const setKindleFetchExitCode = exitCode => {
+            fs.writeFileSync(path.join(directory, FAKE_KINDLE_FETCH_EXIT_CODE_FILE), String(exitCode));
+        };
+        setKindleFetchExitCode(0);
+        let { serverProcess, port } = await startServer(nextDatabasePath(), ANY_FREE_PORT, directory);
 
         await use({
             url: `http://${SERVER_BIND_ADDRESS}:${port}/`,
             restartWithEmptyDatabase: async () => {
                 await stopServer(serverProcess);
-                ({ serverProcess } = await startServer(nextDatabasePath(), port));
-            }
+                ({ serverProcess } = await startServer(nextDatabasePath(), port, directory));
+            },
+            setKindleFetchExitCode,
+            readKindleFetchCalls: () =>
+                (fs.existsSync(callsFile) ? fs.readFileSync(callsFile, 'utf8').split('\n').filter(line => line !== '') : [])
         });
 
         await stopServer(serverProcess);

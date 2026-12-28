@@ -8,6 +8,8 @@
 # - 蔵書・メモ・本棚などは BOOK_LOG_DB_PATH（既定 ~/.local/share/book_logs/book_log.sqlite3）のデータベースに保存する
 # - BOOKSHELF_DATA_DIR があれば、起動時と終了時に、データベースが前の写しから変わっていれば、写しを db-backups/ に残す
 #   （残す数は BOOK_LOG_BACKUP_KEEP、既定 30）
+# - 画面の「今すぐ取得」のボタンが押されたら、scripts/fetch-kindle-library.sh fetch を動かす。
+#   前の取得から KINDLE_FETCH_MIN_INTERVAL_SECONDS 秒（既定 60）が空くまでは、次の取得を断る
 # 各値は環境変数で指定すれば .env より優先される（例: PORT=9000 scripts/serve.sh）
 
 set -euo pipefail
@@ -21,8 +23,12 @@ BIND="${BIND:-127.0.0.1}"
 # 同期フォルダに置くと、同期の途中でデータベースが壊れることがあるため、既定はこの PC のディスクにする
 DB_PATH="${BOOK_LOG_DB_PATH:-$HOME/.local/share/book_logs/book_log.sqlite3}"
 BACKUP_KEEP="${BOOK_LOG_BACKUP_KEEP:-30}"
+# ボタンを続けて押しても Amazon へ続けて問い合わせないように、取得と取得の間を空ける
+KINDLE_FETCH_MIN_INTERVAL="${KINDLE_FETCH_MIN_INTERVAL_SECONDS:-60}"
 
 SERVER_ARGS=(--port "$PORT" --bind "$BIND" --database "$DB_PATH" --static-root "$PWD")
+SERVER_ARGS+=(--kindle-fetch-command "$PWD/scripts/fetch-kindle-library.sh")
+SERVER_ARGS+=(--kindle-fetch-min-interval-seconds "$KINDLE_FETCH_MIN_INTERVAL")
 
 # 名前に空白は入らないので、空白で区切って 1 つずつ渡す
 for ALLOWED_HOST in ${BOOK_LOG_ALLOWED_HOSTS:-}; do

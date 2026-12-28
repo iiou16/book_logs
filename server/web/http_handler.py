@@ -1,8 +1,10 @@
-"""HTTP の要求を受け付ける。/api/ 以下は保存の API、それ以外はファイルの配信。"""
+"""HTTP の要求を受け付ける。/api/ 以下は保存と Kindle の本の一覧の取得の API、それ以外はファイルの配信。"""
 
+import ipaddress
 import sys
 import traceback
 from collections.abc import Callable, Set
+from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
@@ -10,6 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from server.adapters.json_payload import (
+    kindle_fetch_result_to_json,
     known_kindle_book_ids_to_json,
     loaded_snapshot_to_json,
     parse_known_kindle_book_ids_body,
@@ -21,16 +24,21 @@ from server.adapters.json_text import JsonTextError, parse_json_text, to_json_te
 from server.domain.errors import (
     DatabaseAccessError,
     InvalidStoredDataError,
+    KindleFetchInProgressError,
+    KindleFetchLaunchError,
+    KindleFetchTooSoonError,
     StoreAlreadyInitializedError,
     StoreConflictError,
     StoreNotInitializedError,
 )
+from server.usecases.kindle_fetch import KindleFetchService
 from server.usecases.ports import LibraryStore
 
 API_PATH_PREFIX = "/api/"
 LIBRARY_PATH = "/api/library"
 IMPORT_PATH = "/api/import"
 KNOWN_KINDLE_BOOK_IDS_PATH = "/api/known-kindle-book-ids"
+KINDLE_FETCH_PATH = "/api/kindle-fetch"
 
 JSON_CONTENT_TYPE = "application/json"
 
@@ -62,8 +70,39 @@ class ApiFailure(Exception):
         self.message = message
 
 
+@dataclass(frozen=True)
+class ApiServices:
+    """API が使う処理。
+
+    Attributes:
+        store: 蔵書・ユーザーデータ・確かめ済みの Kindle の本の ID の保存先。
+        kindle_fetch: Kindle の本の一覧の取得。
+    """
+
+    store: LibraryStore
+    kindle_fetch: KindleFetchService
+
+
+def is_loopback_address(address: str) -> bool:
+    """アドレスが、この PC 自身を指すかを返す。
+
+    Args:
+        address: IPv4 か IPv6 のアドレス。IPv6 の形で書いた IPv4（`::ffff:127.0.0.1`）も受け付ける。
+
+    Returns:
+        この PC 自身を指すアドレス（`127.0.0.1`、`::1` など）なら True。
+
+    Raises:
+        ValueError: アドレスとして読めないとき。
+    """
+    parsed = ipaddress.ip_address(address)
+    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
+        return parsed.ipv4_mapped.is_loopback
+    return parsed.is_loopback
+
+
 def _to_api_failure(error: Exception) -> ApiFailure | None:
-    """保存の処理が投げた例外を、応答の内容に変える。想定していない例外なら None。"""
+    """API の処理が投げた例外を、応答の内容に変える。想定していない例外なら None。"""
     if isinstance(error, InvalidStoredDataError):
         return ApiFailure(HTTPStatus.BAD_REQUEST, INVALID_REQUEST, str(error))
     if isinstance(error, StoreNotInitializedError):
@@ -74,16 +113,22 @@ def _to_api_failure(error: Exception) -> ApiFailure | None:
         return ApiFailure(HTTPStatus.CONFLICT, "conflict", str(error))
     if isinstance(error, DatabaseAccessError):
         return ApiFailure(HTTPStatus.INTERNAL_SERVER_ERROR, "database_error", str(error))
+    if isinstance(error, KindleFetchInProgressError):
+        return ApiFailure(HTTPStatus.CONFLICT, "kindle_fetch_in_progress", str(error))
+    if isinstance(error, KindleFetchTooSoonError):
+        return ApiFailure(HTTPStatus.TOO_MANY_REQUESTS, "kindle_fetch_too_soon", str(error))
+    if isinstance(error, KindleFetchLaunchError):
+        return ApiFailure(HTTPStatus.INTERNAL_SERVER_ERROR, "kindle_fetch_launch_error", str(error))
     return None
 
 
 class BookLogRequestHandler(SimpleHTTPRequestHandler):
-    """ファイルの配信に、保存の API を足した要求の受け付け。
+    """ファイルの配信に、API を足した要求の受け付け。
 
-    `create_request_handler_class` が作る子クラスを使うこと。このクラスは保存先を持たない。
+    `create_request_handler_class` が作る子クラスを使うこと。このクラスは、API が使う処理を持たない。
     """
 
-    store: LibraryStore
+    services: ApiServices
     allowed_host_names: Set[str]
 
     def do_GET(self) -> None:  # noqa: N802 - 親クラスが決めている名前
@@ -172,6 +217,7 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
                 "GET": self._get_known_kindle_book_ids,
                 "PUT": self._put_known_kindle_book_ids,
             },
+            KINDLE_FETCH_PATH: {"POST": self._post_kindle_fetch},
         }
         path = self._request_path()
         if path not in handlers:
@@ -183,19 +229,39 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
         return handlers[path][method]()
 
     def _get_library(self) -> dict[str, Any]:
-        return loaded_snapshot_to_json(self.store.load_or_none())
+        return loaded_snapshot_to_json(self.services.store.load_or_none())
 
     def _put_library(self) -> dict[str, Any]:
-        return revision_to_json(self.store.save(parse_snapshot_changes(self._read_json_body())))
+        return revision_to_json(self.services.store.save(parse_snapshot_changes(self._read_json_body())))
 
     def _post_import(self) -> dict[str, Any]:
-        return revision_to_json(self.store.import_snapshot(parse_snapshot_import(self._read_json_body())))
+        return revision_to_json(self.services.store.import_snapshot(parse_snapshot_import(self._read_json_body())))
 
     def _get_known_kindle_book_ids(self) -> dict[str, Any]:
-        return known_kindle_book_ids_to_json(self.store.load_known_kindle_book_ids_or_none())
+        return known_kindle_book_ids_to_json(self.services.store.load_known_kindle_book_ids_or_none())
 
     def _put_known_kindle_book_ids(self) -> None:
-        self.store.save_known_kindle_book_ids(parse_known_kindle_book_ids_body(self._read_json_body()))
+        self.services.store.save_known_kindle_book_ids(parse_known_kindle_book_ids_body(self._read_json_body()))
+
+    def _post_kindle_fetch(self) -> dict[str, Any]:
+        """Kindle の本の一覧を取得し、終わってから結果を返す。
+
+        Raises:
+            ApiFailure: この PC の外からの要求のとき、本文が JSON でないとき。
+            KindleFetchInProgressError: 取得の途中のとき。
+            KindleFetchTooSoonError: 前の取得から間隔が空いていないとき。
+            KindleFetchLaunchError: 取得のスクリプトを起動できなかったとき。
+        """
+        # ほかの端末から開けるように待ち受けていても、この PC の利用者の Amazon のサインインを使う取得は、ほかの端末に起動させない
+        if not is_loopback_address(self.client_address[0]):
+            raise ApiFailure(
+                HTTPStatus.FORBIDDEN,
+                "forbidden_remote_client",
+                "Kindle の本の一覧の取得は、サーバーを動かしている PC で開いたページからだけ始められます",
+            )
+        # 本文の中身は使わない。ほかのサイトのページが、確かめの要求（preflight）なしには送れない形の要求だけを受け付けるために読む
+        self._read_json_body()
+        return kindle_fetch_result_to_json(self.services.kindle_fetch.fetch_now())
 
     def _is_allowed_host(self) -> bool:
         """要求の Host が、このサーバーを開くときの名前とポートかを返す。
@@ -278,12 +344,12 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
 
 
 def create_request_handler_class(
-    store: LibraryStore, static_root: Path, allowed_host_names: Set[str]
+    services: ApiServices, static_root: Path, allowed_host_names: Set[str]
 ) -> type[BookLogRequestHandler]:
-    """保存先と、配るファイルの置き場所を決めた、要求の受け付けのクラスを作る。
+    """API が使う処理と、配るファイルの置き場所を決めた、要求の受け付けのクラスを作る。
 
     Args:
-        store: API が読み書きする保存先。
+        services: API が使う処理。
         static_root: 配るファイルの置き場所。このフォルダより上のファイルは配らない。
         allowed_host_names: このサーバーを開くときに使ってよい名前とアドレス（小文字。IPv6 は角かっこなし）。
             要求の Host がこれ以外の名前なら断る。
@@ -296,6 +362,6 @@ def create_request_handler_class(
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, directory=str(static_root), **kwargs)
 
-    ConfiguredRequestHandler.store = store
+    ConfiguredRequestHandler.services = services
     ConfiguredRequestHandler.allowed_host_names = allowed_host_names
     return ConfiguredRequestHandler
