@@ -1,15 +1,21 @@
-// 蔵書とユーザーデータを、ブラウザ（localStorage）に保存し、読み込む
+// データをブラウザ（localStorage）に保存していたころのデータを読む。サーバーのデータベースへ移すときにだけ使う
 import { createBookRecord } from '../domain/book.js';
 import { createLibrary } from '../domain/library.js';
 import { InvalidBookRecordError } from '../domain/errors.js';
 import { CorruptStoredDataError, StoredDataWriteError } from './errors.js';
-import { STORAGE_KEYS } from './storage-keys.js';
+import { LEGACY_STORAGE_KEYS, STORAGE_KEYS, migrateLegacyStorageKeys } from './storage-keys.js';
+
+/** データを保存していたキー。さらに旧い名前のキーも含む */
+const DATA_KEYS = Object.freeze([
+    STORAGE_KEYS.library, STORAGE_KEYS.userData, STORAGE_KEYS.knownKindleBookIds, ...Object.values(LEGACY_STORAGE_KEYS)
+]);
 
 /**
- * @typedef {Object} StoredData
- * @property {import('../domain/library.js').Library|null} library - 保存されている蔵書。まだ保存していなければ null
+ * @typedef {Object} LegacyStoredData
+ * @property {import('../domain/library.js').Library|null} library - 保存されている蔵書。保存していなければ null
  * @property {Object|null} userData - 保存されているユーザーデータ（本棚・メモ・並び順・シリーズ設定・表示設定）。
- *     まだ保存していなければ null。項目の形は確かめていない
+ *     保存していなければ null。項目の形は確かめていない
+ * @property {string[]|null} knownKindleBookIds - 自動の取り込みで確かめ済みの、Kindle の本の ID。保存していなければ null
  */
 
 /**
@@ -21,84 +27,58 @@ function isPlainObject(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-class LocalStorageLibraryRepository {
+class LegacyBrowserStorage {
     /**
-     * @param {Storage} storage - 読み書きする保存先。ブラウザでは localStorage を渡す
+     * @param {Storage} storage - データを保存していた場所。ブラウザでは localStorage を渡す
      */
     constructor(storage) {
         this.storage = storage;
     }
 
     /**
-     * 保存されている蔵書とユーザーデータを読む。
-     * @returns {Promise<StoredData>}
-     * @throws {CorruptStoredDataError} 保存されているデータが JSON として読めないとき、形が違うとき、本として扱えないデータを含むとき
+     * データベースへ取り込んでいないデータが、ブラウザに残っているかを返す。
+     * @returns {boolean} データのキーが 1 つでもあり、取り込み済みの印がなければ true
      */
-    async load() {
-        return {
-            library: this.loadLibraryOrNull(),
-            userData: this.readItemOrNull(STORAGE_KEYS.userData, 'ユーザーデータ')
-        };
+    hasUnimportedData() {
+        return this.storage.getItem(STORAGE_KEYS.importedToDatabaseAt) === null
+            && DATA_KEYS.some(key => this.storage.getItem(key) !== null);
     }
 
     /**
-     * 蔵書とユーザーデータのうち、直前の状態から変わったほうを保存する。
-     *
-     * 2 つをまとめて書く手段がないため、両方が変わったときは、蔵書、ユーザーデータの順に書く。
-     * ユーザーデータを書けなかったときは、蔵書を保存する前の内容に戻し、新しい蔵書と古いユーザーデータの組が残らないようにする。
-     *
-     * @param {import('../usecases/library-session.js').LibrarySnapshot} snapshot - 保存する状態
-     * @param {import('../usecases/library-session.js').LibrarySnapshot} previous - 直前の状態。
-     *     これと同じオブジェクトのままの蔵書・ユーザーデータは、変わっていないものとして書かない
-     * @returns {Promise<void>}
-     * @throws {StoredDataWriteError} 保存先が書き込みを受け付けなかったとき（容量の上限など）。保存先は呼ぶ前の内容のままである。
-     *     蔵書を元に戻すこともできなかったときは、新しい蔵書と古いユーザーデータが残っていることをメッセージに含める
+     * ブラウザに残っているデータを、取り込み済み（または、取り込まないと決めたもの）として印を付ける。データは消さない。
+     * @param {Date} markedAt - 印として書く日時
+     * @throws {StoredDataWriteError} ブラウザが書き込みを受け付けなかったとき（容量の上限など）
      */
-    async save(snapshot, previous) {
-        const libraryChanged = snapshot.library !== previous.library;
-        const userDataChanged = snapshot.userData !== previous.userData;
-        const previousLibraryText = this.storage.getItem(STORAGE_KEYS.library);
-        if (libraryChanged) {
-            this.writeItem(STORAGE_KEYS.library, '蔵書', snapshot.library);
-        }
-        if (!userDataChanged) {
-            return;
-        }
+    markImported(markedAt) {
+        const key = STORAGE_KEYS.importedToDatabaseAt;
         try {
-            this.writeItem(STORAGE_KEYS.userData, 'ユーザーデータ', snapshot.userData);
+            this.storage.setItem(key, markedAt.toISOString());
         } catch (error) {
-            if (!(error instanceof StoredDataWriteError)) {
-                throw error;
-            }
-            if (libraryChanged) {
-                this.restoreLibraryText(previousLibraryText, error);
-            }
-            throw error;
-        }
-    }
-
-    /**
-     * 蔵書を、保存する前の内容に戻す。
-     * @param {string|null} previousLibraryText - 保存する前に入っていた文字列。何も保存していなかったなら null
-     * @param {StoredDataWriteError} saveError - 元に戻すきっかけになった、保存の失敗
-     * @throws {StoredDataWriteError} 元に戻せなかったとき
-     */
-    restoreLibraryText(previousLibraryText, saveError) {
-        try {
-            if (previousLibraryText === null) {
-                this.storage.removeItem(STORAGE_KEYS.library);
-            } else {
-                this.storage.setItem(STORAGE_KEYS.library, previousLibraryText);
-            }
-        } catch (error) {
+            // 保存先は、容量の上限などで書き込みを断るときに DOMException を投げる
             if (!(error instanceof DOMException)) {
                 throw error;
             }
             throw new StoredDataWriteError(
-                `${saveError.message}。蔵書を元に戻すこともできなかったため、ブラウザには新しい蔵書と古いユーザーデータが保存されています`,
-                { cause: saveError }
+                `データベースへ取り込んだことを、ブラウザに記録できませんでした（${key}）: ${error.message}`, { cause: error }
             );
         }
+    }
+
+    /**
+     * ブラウザに残っている蔵書・ユーザーデータ・確かめ済みの Kindle の本の ID を読む。
+     * さらに旧い名前のキーで保存されたデータは、先に今の名前のキーへ移す。
+     *
+     * @returns {LegacyStoredData}
+     * @throws {import('./storage-keys.js').StorageKeyConflictError} 旧い名前のキーと今の名前のキーの両方にデータがあるとき
+     * @throws {CorruptStoredDataError} データが JSON として読めないとき、形が違うとき、本として扱えないデータを含むとき
+     */
+    load() {
+        migrateLegacyStorageKeys(this.storage);
+        return {
+            library: this.loadLibraryOrNull(),
+            userData: this.readObjectOrNull(STORAGE_KEYS.userData, 'ユーザーデータ'),
+            knownKindleBookIds: this.loadKnownKindleBookIdsOrNull()
+        };
     }
 
     /**
@@ -106,7 +86,7 @@ class LocalStorageLibraryRepository {
      * @throws {CorruptStoredDataError}
      */
     loadLibraryOrNull() {
-        const stored = this.readItemOrNull(STORAGE_KEYS.library, '蔵書');
+        const stored = this.readObjectOrNull(STORAGE_KEYS.library, '蔵書');
         if (stored === null) {
             return null;
         }
@@ -131,20 +111,54 @@ class LocalStorageLibraryRepository {
     }
 
     /**
-     * 保存されている値を JSON として読む。
-     * @param {string} key - 保存先のキー
-     * @param {string} label - メッセージに出す、データの呼び名
-     * @returns {Object|null} まだ保存していなければ null
-     * @throws {CorruptStoredDataError} JSON として読めないとき、オブジェクトでないとき
+     * @returns {string[]|null}
+     * @throws {CorruptStoredDataError} JSON として読めないとき、文字列の配列でないとき
      */
-    readItemOrNull(key, label) {
+    loadKnownKindleBookIdsOrNull() {
+        const key = STORAGE_KEYS.knownKindleBookIds;
         const text = this.storage.getItem(key);
         if (text === null) {
             return null;
         }
-        let value;
+        const bookIds = this.parseStoredJson(key, '確かめ済みの Kindle の本の ID', text);
+        if (!Array.isArray(bookIds) || !bookIds.every(bookId => typeof bookId === 'string')) {
+            throw new CorruptStoredDataError(
+                `ブラウザに保存されている、確かめ済みの Kindle の本の ID（${key}）が、文字列の配列ではありません`
+            );
+        }
+        return bookIds;
+    }
+
+    /**
+     * 保存されている値を、オブジェクトとして読む。
+     * @param {string} key - 保存先のキー
+     * @param {string} label - メッセージに出す、データの呼び名
+     * @returns {Object|null} 保存していなければ null
+     * @throws {CorruptStoredDataError} JSON として読めないとき、オブジェクトでないとき
+     */
+    readObjectOrNull(key, label) {
+        const text = this.storage.getItem(key);
+        if (text === null) {
+            return null;
+        }
+        const value = this.parseStoredJson(key, label, text);
+        if (!isPlainObject(value)) {
+            throw new CorruptStoredDataError(`ブラウザに保存されている${label}（${key}）がオブジェクトではありません`);
+        }
+        return value;
+    }
+
+    /**
+     * 保存されていた文字列を JSON として読む。
+     * @param {string} key - 保存先のキー
+     * @param {string} label - メッセージに出す、データの呼び名
+     * @param {string} text - 保存されていた文字列
+     * @returns {*}
+     * @throws {CorruptStoredDataError} JSON として読めないとき
+     */
+    parseStoredJson(key, label, text) {
         try {
-            value = JSON.parse(text);
+            return JSON.parse(text);
         } catch (error) {
             if (!(error instanceof SyntaxError)) {
                 throw error;
@@ -153,33 +167,7 @@ class LocalStorageLibraryRepository {
                 `ブラウザに保存されている${label}（${key}）が壊れていて読めません: ${error.message}`, { cause: error }
             );
         }
-        if (!isPlainObject(value)) {
-            throw new CorruptStoredDataError(`ブラウザに保存されている${label}（${key}）がオブジェクトではありません`);
-        }
-        return value;
-    }
-
-    /**
-     * 値を JSON にして保存する。
-     * @param {string} key - 保存先のキー
-     * @param {string} label - メッセージに出す、データの呼び名
-     * @param {Object} value
-     * @throws {StoredDataWriteError}
-     */
-    writeItem(key, label, value) {
-        const text = JSON.stringify(value);
-        try {
-            this.storage.setItem(key, text);
-        } catch (error) {
-            // 保存先は、容量の上限などで書き込みを断るときに DOMException を投げる
-            if (!(error instanceof DOMException)) {
-                throw error;
-            }
-            throw new StoredDataWriteError(
-                `${label}をブラウザに保存できませんでした（${key}）: ${error.message}`, { cause: error }
-            );
-        }
     }
 }
 
-export { LocalStorageLibraryRepository };
+export { LegacyBrowserStorage };

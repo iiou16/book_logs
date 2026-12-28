@@ -47,8 +47,8 @@ async function importKindleBooks(session, selectedBooks, importedAt) {
 /**
  * 確かめ済みの Kindle の本の ID の保存先。
  * @typedef {Object} KnownKindleBooksStore
- * @property {function(): (string[]|null)} loadOrNull - 確かめ済みの本の ID を読む。まだ保存していなければ null
- * @property {function(readonly string[]): void} save - 確かめ済みの本の ID を保存する
+ * @property {function(): Promise<string[]|null>} loadOrNull - 確かめ済みの本の ID を読む。まだ保存していなければ null
+ * @property {function(readonly string[]): Promise<void>} save - 確かめ済みの本の ID を保存する
  */
 
 /**
@@ -62,10 +62,10 @@ async function importKindleBooks(session, selectedBooks, importedAt) {
  * @param {readonly import('../domain/book.js').BookRecord[]} kindleBooks - 取得した一覧の本
  * @param {number} importedAt - 取り込んだ日時（1970 年からのミリ秒）
  * @returns {Promise<import('../domain/book.js').BookRecord[]>} 蔵書に足した本。足した本がなければ空
- * @throws {Error} 蔵書か、確かめ済みの ID を、保存できなかったとき。保存先の例外をそのまま投げる
+ * @throws {Error} 確かめ済みの ID を読めなかったとき、蔵書か、確かめ済みの ID を、保存できなかったとき。保存先の例外をそのまま投げる
  */
 async function autoImportKindleBooks({ session, knownBooksStore }, kindleBooks, importedAt) {
-    const knownBookIdsOrNull = knownBooksStore.loadOrNull();
+    const knownBookIdsOrNull = await knownBooksStore.loadOrNull();
     let plan;
     let addedBooks = [];
     // 順番を待っている変更が先に蔵書を変えることがあるので、足す本は、変更を適用する時点の蔵書から決める
@@ -78,7 +78,7 @@ async function autoImportKindleBooks({ session, knownBooksStore }, kindleBooks, 
         };
     });
     if (plan.knownBookIds !== knownBookIdsOrNull) {
-        knownBooksStore.save(plan.knownBookIds);
+        await knownBooksStore.save(plan.knownBookIds);
     }
     return addedBooks;
 }

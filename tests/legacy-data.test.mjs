@@ -1,0 +1,169 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createLibrary } from '../js/domain/library.js';
+import { parseLibraryFile } from '../js/domain/library-file.js';
+import { InvalidUserDataError } from '../js/domain/errors.js';
+import { importLegacyData, readLegacyData } from '../js/usecases/legacy-data.js';
+
+const READ_AT = new Date('2026-12-01T00:00:00.000Z');
+const BOOK_A = Object.freeze({ bookId: 'A', title: '本 A', authors: '著者', source: 'kindle_import' });
+const STORED_LIBRARY = createLibrary([BOOK_A], null);
+const STORED_USER_DATA = Object.freeze({ notes: { A: { memo: '保存済み' } }, settings: { coverSize: 'large' } });
+const LIBRARY_FILE = parseLibraryFile({
+    books: { F: { title: 'ファイルの本', memo: 'ファイルのメモ' } },
+    settings: { coverSize: 'small' }
+});
+
+/**
+ * 読み取り元と取り込み先を作る。蔵書ファイルを読んだときの引数を fetchOptions に、印を付けた日時を markedAt に、
+ * 取り込まれたデータを imported に覚える。
+ * @param {{library?: Object|null, userData?: Object|null, knownKindleBookIds?: string[]|null}} legacy - ブラウザに残っているデータ
+ * @param {Object|null} libraryFile - 蔵書ファイル。なければ null
+ */
+function createSources(legacy, libraryFile) {
+    const legacyData = { library: null, userData: null, knownKindleBookIds: null, ...legacy };
+    const hasLegacyData = Object.values(legacyData).some(value => value !== null);
+    const sources = {
+        fetchOptions: [],
+        markedAt: [],
+        imported: [],
+        repository: {
+            importData: async (data, options) => {
+                sources.imported.push({ data, options });
+            }
+        },
+        legacyStorage: {
+            load: () => legacyData,
+            hasUnimportedData: () => hasLegacyData && sources.markedAt.length === 0,
+            markImported: markedAt => {
+                sources.markedAt.push(markedAt);
+            }
+        },
+        fetchLibraryFileOrNull: async options => {
+            sources.fetchOptions.push(options);
+            return libraryFile;
+        }
+    };
+    return sources;
+}
+
+describe('readLegacyData（R-移行-1）', () => {
+    test('ブラウザに蔵書もユーザーデータもあれば、蔵書ファイルを読まずに、ブラウザのデータを使う', async () => {
+        const sources = createSources({ library: STORED_LIBRARY, userData: STORED_USER_DATA }, LIBRARY_FILE);
+
+        const data = await readLegacyData(sources, READ_AT);
+
+        assert.deepEqual(data.library, STORED_LIBRARY);
+        assert.deepEqual(data.userData.notes, STORED_USER_DATA.notes);
+        assert.deepEqual(sources.fetchOptions, []);
+    });
+
+    test('ブラウザに何もなければ、蔵書もユーザーデータも、キャッシュを使わずに読んだ蔵書ファイルから作る', async () => {
+        const sources = createSources({}, LIBRARY_FILE);
+
+        const data = await readLegacyData(sources, READ_AT);
+
+        assert.deepEqual(data.library.books.map(book => book.bookId), ['F']);
+        assert.deepEqual(data.userData.notes, { F: { memo: 'ファイルのメモ' } });
+        assert.deepEqual(sources.fetchOptions, [{ useCache: false }]);
+    });
+
+    test('ブラウザに蔵書だけがあれば、ユーザーデータだけを蔵書ファイルから作る', async () => {
+        const data = await readLegacyData(createSources({ library: STORED_LIBRARY }, LIBRARY_FILE), READ_AT);
+
+        assert.deepEqual(data.library, STORED_LIBRARY);
+        assert.deepEqual(data.userData.notes, { F: { memo: 'ファイルのメモ' } });
+    });
+
+    test('ブラウザにユーザーデータだけがあれば、蔵書だけを蔵書ファイルから作る', async () => {
+        const data = await readLegacyData(createSources({ userData: STORED_USER_DATA }, LIBRARY_FILE), READ_AT);
+
+        assert.deepEqual(data.library.books.map(book => book.bookId), ['F']);
+        assert.deepEqual(data.userData.notes, STORED_USER_DATA.notes);
+    });
+
+    test('蔵書ファイルに書かれた設定は、ユーザーデータを蔵書ファイルから作るときだけ使う', async () => {
+        const fromFile = await readLegacyData(createSources({}, LIBRARY_FILE), READ_AT);
+        const fromBrowser = await readLegacyData(createSources({ userData: STORED_USER_DATA }, LIBRARY_FILE), READ_AT);
+
+        assert.equal(fromFile.userData.settings.coverSize, 'small');
+        assert.equal(fromBrowser.userData.settings.coverSize, 'large');
+    });
+
+    test('ブラウザにも蔵書ファイルにも何もなければ、空の蔵書と、渡した日時を持つ空のユーザーデータを作る', async () => {
+        const data = await readLegacyData(createSources({}, null), READ_AT);
+
+        assert.deepEqual(data.library.books, []);
+        assert.equal(data.userData.exportDate, '2026-12-01T00:00:00.000Z');
+        assert.deepEqual(data.userData.bookshelves, []);
+    });
+
+    test('ブラウザのユーザーデータにない項目（本棚、メモ、並び順、シリーズ設定）は、空として補う', async () => {
+        const sources = createSources({ library: STORED_LIBRARY, userData: { settings: {} } }, null);
+
+        const data = await readLegacyData(sources, READ_AT);
+
+        assert.deepEqual(data.userData, { settings: {}, bookshelves: [], notes: {}, bookOrder: {}, seriesOverrides: {} });
+    });
+
+    test('確かめ済みの ID は、ブラウザに残っていた値（なければ null）をそのまま返す', async () => {
+        const withIds = await readLegacyData(createSources({ knownKindleBookIds: ['K1'] }, null), READ_AT);
+        const withoutIds = await readLegacyData(createSources({}, null), READ_AT);
+
+        assert.deepEqual(withIds.knownKindleBookIds, ['K1']);
+        assert.equal(withoutIds.knownKindleBookIds, null);
+    });
+
+    test('ブラウザのユーザーデータの形が不正なら InvalidUserDataError で拒否する', async () => {
+        const sources = createSources({ library: STORED_LIBRARY, userData: { notes: [] } }, null);
+
+        await assert.rejects(readLegacyData(sources, READ_AT), InvalidUserDataError);
+    });
+});
+
+describe('importLegacyData', () => {
+    test('組み立てたデータを、指定した置き換えの設定で取り込み、取り込んだデータを返す', async () => {
+        const sources = createSources({ library: STORED_LIBRARY, userData: STORED_USER_DATA, knownKindleBookIds: ['K1'] }, null);
+
+        const data = await importLegacyData(sources, READ_AT, { replaceExisting: true });
+
+        assert.deepEqual(sources.imported, [{ data, options: { replaceExisting: true } }]);
+        assert.deepEqual(data.knownKindleBookIds, ['K1']);
+    });
+
+    test('ブラウザにデータがあったなら、取り込んだ後に、取り込み済みの印を付ける', async () => {
+        const sources = createSources({ library: STORED_LIBRARY }, null);
+
+        await importLegacyData(sources, READ_AT, { replaceExisting: false });
+
+        assert.deepEqual(sources.markedAt, [READ_AT]);
+    });
+
+    test('ブラウザにデータがなかったなら、ブラウザに何も書かない', async () => {
+        const sources = createSources({}, LIBRARY_FILE);
+
+        await importLegacyData(sources, READ_AT, { replaceExisting: false });
+
+        assert.deepEqual(sources.markedAt, []);
+    });
+
+    test('取り込めなかったら、その例外で拒否し、取り込み済みの印を付けない（R-移行-3）', async () => {
+        const sources = createSources({ library: STORED_LIBRARY }, null);
+        const importError = new Error('取り込めません');
+        sources.repository.importData = async () => {
+            throw importError;
+        };
+
+        await assert.rejects(importLegacyData(sources, READ_AT, { replaceExisting: false }), error => error === importError);
+
+        assert.deepEqual(sources.markedAt, []);
+    });
+
+    test('ブラウザのデータを読めなかったら、何も取り込まない', async () => {
+        const sources = createSources({ library: STORED_LIBRARY, userData: { notes: [] } }, null);
+
+        await assert.rejects(importLegacyData(sources, READ_AT, { replaceExisting: false }), InvalidUserDataError);
+
+        assert.deepEqual(sources.imported, []);
+    });
+});

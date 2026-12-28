@@ -117,7 +117,15 @@
             </aside>
 
             <section class="bookshelf-container">
-                <div class="kindle-auto-import-notice" id="kindle-auto-import-notice" style="display: none;">
+                <div class="notice-banner" id="legacy-data-notice" style="display: none;">
+                    <p>⚠️ このブラウザに、データベースに取り込んでいないデータ（以前このブラウザに保存した蔵書・メモ・本棚など）が残っています。</p>
+                    <div class="notice-banner-actions">
+                        <button id="legacy-data-replace" class="btn btn-secondary">このブラウザのデータで置き換える</button>
+                        <button id="legacy-data-dismiss" class="btn btn-secondary">取り込まない</button>
+                    </div>
+                </div>
+
+                <div class="notice-banner" id="kindle-auto-import-notice" style="display: none;">
                     <ul id="kindle-auto-import-messages"></ul>
                     <button id="kindle-auto-import-notice-close" class="btn btn-secondary" aria-label="知らせを閉じる">✕</button>
                 </div>

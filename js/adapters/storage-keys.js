@@ -1,15 +1,17 @@
-// ブラウザ（localStorage）にデータを保存するときのキー名と、旧いキー名からの引き継ぎ
+// データをブラウザ（localStorage）に保存していたころのキー名と、さらに旧いキー名からの引き継ぎ
 
 /**
- * localStorage に保存するデータのキー名。
+ * localStorage のキー名。
  * - library: 蔵書
  * - userData: 本棚・メモ・並び順・手動のシリーズ設定・表示設定
  * - knownKindleBookIds: 自動の取り込みで確かめ済みの、Kindle の本の ID
+ * - importedToDatabaseAt: 上の 3 つを、サーバーのデータベースへ取り込んだ（または、取り込まないと決めた）日時
  */
 const STORAGE_KEYS = Object.freeze({
     library: 'bookLog_library',
     userData: 'bookLog_userData',
-    knownKindleBookIds: 'bookLog_knownKindleBookIds'
+    knownKindleBookIds: 'bookLog_knownKindleBookIds',
+    importedToDatabaseAt: 'bookLog_importedToDatabaseAt'
 });
 
 /**
