@@ -1,6 +1,7 @@
 // 蔵書ファイル（エクスポートで書き出し、data/library.json として読み込む形式）と、アプリの中で使う形の相互変換
 import { BOOK_FIELDS, createBookRecord } from './book.js';
 import { InvalidBookRecordError, InvalidLibraryFileError } from './errors.js';
+import { isPlainObject } from './plain-object.js';
 
 /** 書き出す蔵書ファイルの形式の版 */
 const LIBRARY_FILE_VERSION = '2.0';
@@ -39,15 +40,6 @@ const SETTINGS_EXCLUDED_FROM_FILE = Object.freeze(['affiliateId']);
  * @property {Object} seriesOverrides
  * @property {Object} settings
  */
-
-/**
- * 値が、キーと値を持つふつうのオブジェクトかどうかを返す。
- * @param {*} value
- * @returns {boolean} null と配列は false
- */
-function isPlainObject(value) {
-    return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 /**
  * 蔵書ファイルの本 1 冊を、本のデータとメモに分ける。

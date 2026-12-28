@@ -2,6 +2,7 @@
 import { createBookRecord } from '../domain/book.js';
 import { createLibrary } from '../domain/library.js';
 import { InvalidBookRecordError } from '../domain/errors.js';
+import { isPlainObject } from '../domain/plain-object.js';
 import { ServerRequestError, StoredDataReadError, StoredDataWriteError } from './errors.js';
 import { requestServerApi } from './server-api.js';
 
@@ -14,15 +15,6 @@ const IMPORT_API_PATH = 'api/import';
  * @property {Object} userData - 保存されているユーザーデータ（本棚・メモ・並び順・シリーズ設定・表示設定）。
  *     項目の形は確かめていない
  */
-
-/**
- * 値が、キーと値を持つふつうのオブジェクトかどうかを返す。
- * @param {*} value
- * @returns {boolean} null と配列は false
- */
-function isPlainObject(value) {
-    return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 /**
  * サーバーが返した蔵書を、アプリの中で使う形にする。
@@ -46,6 +38,10 @@ function readLibrary(library) {
     }
 }
 
+/**
+ * 蔵書とユーザーデータの保存先のうち、サーバーのデータベースを使うもの。
+ * サーバーに届かない、断られた、応答が読めない、という失敗は、StoredDataReadError か StoredDataWriteError に変えて投げる。
+ */
 class ServerLibraryRepository {
     /**
      * @param {(url: string, init: RequestInit) => Promise<Response>} fetchFunction - 要求を送る関数。ブラウザでは fetch を包んで渡す
