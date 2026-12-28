@@ -1,5 +1,5 @@
 #!/bin/bash
-# 個人データ（蔵書・ハイライト）をリポジトリ外のフォルダに置き、data/ からシンボリックリンクで参照する。
+# 個人データ（蔵書・ハイライト・Kindle の本の一覧）をリポジトリ外のフォルダに置き、data/ からシンボリックリンクで参照する。
 # Google Drive / Dropbox / OneDrive などの同期フォルダを指定すれば、そのままバックアップになる。
 #
 # 使い方:
@@ -11,6 +11,7 @@
 # 対象:
 #   data/library.json       蔵書・メモ（データエクスポートしたファイル）
 #   data/KindleHighlights/  ハイライトの Markdown（元データ）
+#   data/kindle.json        Kindle の購入済みの本の一覧（fetch-kindle-library.sh が保存先に書き出す）
 # HighlightsASCII/ と highlights-index.json は generate-highlights-index.sh で再生成できるため対象外。
 
 set -euo pipefail
@@ -29,7 +30,7 @@ fi
 mkdir -p "$DATA_DIR"
 DATA_DIR="$(cd "$DATA_DIR" && pwd)"
 
-TARGETS=("library.json" "KindleHighlights")
+TARGETS=("library.json" "KindleHighlights" "kindle.json")
 
 for name in "${TARGETS[@]}"; do
     local_path="data/$name"

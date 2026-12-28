@@ -63,6 +63,8 @@ data/highlights-index.json
 data/KindleHighlights
 data/HighlightsASCII
 data/kindle.json
+data/kindle-fetch-status.json
+data/*.tmp
 static/
 
 # Local environment settings

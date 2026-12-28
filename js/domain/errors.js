@@ -111,6 +111,19 @@ class SeriesNotFoundError extends Error {
     }
 }
 
+/**
+ * Kindle の本の一覧を取得した結果の記録（kindle-fetch-status.json）が、決められた形でないことを表す。
+ */
+class InvalidKindleFetchStatusError extends Error {
+    /**
+     * @param {string} message - どの項目が、なぜ不正かを含むメッセージ
+     */
+    constructor(message) {
+        super(message);
+        this.name = 'InvalidKindleFetchStatusError';
+    }
+}
+
 export {
     InvalidBookRecordError,
     InvalidLibraryFileError,
@@ -119,5 +132,6 @@ export {
     BookshelfNotFoundError,
     SeriesNotFoundError,
     InvalidUserDataError,
-    InvalidSettingsError
+    InvalidSettingsError,
+    InvalidKindleFetchStatusError
 };

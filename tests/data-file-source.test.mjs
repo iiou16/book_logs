@@ -1,9 +1,10 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    fetchConfig, fetchHighlightFile, fetchHighlightIndexOrNull, fetchLibraryFileOrNull
+    fetchConfig, fetchHighlightFile, fetchHighlightIndexOrNull, fetchKindleBooksOrNull, fetchKindleFetchStatusOrNull,
+    fetchLibraryFileOrNull
 } from '../js/adapters/data-file-source.js';
-import { DataFileReadError } from '../js/adapters/errors.js';
+import { DataFileReadError, KindleFileFormatError } from '../js/adapters/errors.js';
 import { InvalidLibraryFileError } from '../js/domain/errors.js';
 
 /**
@@ -137,6 +138,78 @@ describe('fetchHighlightIndexOrNull', () => {
 
             await assert.rejects(fetchHighlightIndexOrNull(), error =>
                 error instanceof DataFileReadError && error.message.includes('一覧表'));
+        });
+    }
+});
+
+describe('fetchKindleBooksOrNull', () => {
+    test('一覧を、キャッシュを使わずに取得して、本の配列で返す', async t => {
+        const calls = stubFetch(t, { status: 200, body: JSON.stringify([{ asin: 'B000000001', title: '本', authors: '著者' }]) });
+
+        const books = await fetchKindleBooksOrNull();
+
+        assert.deepEqual(books.map(book => book.bookId), ['B000000001']);
+        assert.deepEqual(calls, [['data/kindle.json', { cache: 'no-store' }]]);
+    });
+
+    test('一覧が置かれていなければ null を返す', async t => {
+        stubFetch(t, { status: 404, body: 'Not Found' });
+
+        assert.equal(await fetchKindleBooksOrNull(), null);
+    });
+
+    test('サーバーが 404 以外の失敗を返したら DataFileReadError を投げる', async t => {
+        stubFetch(t, { status: 500, body: '' });
+
+        await assert.rejects(fetchKindleBooksOrNull(), error =>
+            error instanceof DataFileReadError && error.message.includes('data/kindle.json'));
+    });
+
+    for (const [label, body] of [['JSON でない', '{'], ['本の配列でない', '{}'], ['空', '']]) {
+        test(`中身が${label}なら KindleFileFormatError を投げる`, async t => {
+            stubFetch(t, { status: 200, body });
+
+            await assert.rejects(fetchKindleBooksOrNull(), KindleFileFormatError);
+        });
+    }
+});
+
+describe('fetchKindleBooksOrNull: 通信が切れたとき', () => {
+    test('中身を受け取る途中で通信が切れたら、ファイルの場所を含む DataFileReadError を投げる', async t => {
+        t.mock.method(globalThis, 'fetch', async () => ({
+            status: 200,
+            ok: true,
+            text: async () => {
+                throw new TypeError('network error');
+            }
+        }));
+
+        await assert.rejects(fetchKindleBooksOrNull(), error =>
+            error instanceof DataFileReadError && error.message.includes('data/kindle.json'));
+    });
+});
+
+describe('fetchKindleFetchStatusOrNull', () => {
+    test('取得の記録を、キャッシュを使わずに取得して返す', async t => {
+        const status = { attemptedAt: '2026-12-24T04:00:00.000Z', succeeded: false, bookCount: null, errorMessage: '理由' };
+        const calls = stubFetch(t, { status: 200, body: JSON.stringify(status) });
+
+        assert.deepEqual(await fetchKindleFetchStatusOrNull(), status);
+        assert.deepEqual(calls, [['data/kindle-fetch-status.json', { cache: 'no-store' }]]);
+    });
+
+    test('記録が置かれていなければ null を返す', async t => {
+        stubFetch(t, { status: 404, body: 'Not Found' });
+
+        assert.equal(await fetchKindleFetchStatusOrNull(), null);
+    });
+
+    for (const [label, body] of [['JSON でない', '{'], ['記録の形でない', '{"succeeded": true}']]) {
+        test(`中身が${label}なら、ファイルの場所を含む DataFileReadError を投げる`, async t => {
+            stubFetch(t, { status: 200, body });
+
+            await assert.rejects(fetchKindleFetchStatusOrNull(), error =>
+                error instanceof DataFileReadError && error.message.includes('data/kindle-fetch-status.json'));
         });
     }
 });
