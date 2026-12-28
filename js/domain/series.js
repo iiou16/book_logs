@@ -6,8 +6,8 @@
  * @property {string} seriesId - シリーズ識別子
  * @property {string} seriesName - シリーズ名（巻数除去後）
  * @property {string} authors - 著者名
- * @property {Array<{book: Object, volumeNumber: number|null}>} volumes - 巻情報リスト
- * @property {Object} representativeBook - 代表本（1巻または最新巻）
+ * @property {Array<{book: Object, volumeNumber: number|null}>} volumes - 巻情報リスト。巻数の小さい順。
+ *     巻数のない巻は後ろに並ぶ
  * @property {number} totalVolumes - 総巻数
  */
 
@@ -114,15 +114,11 @@ class SeriesManager {
                     return a.volumeNumber - b.volumeNumber;
                 });
 
-                // いちばん小さい巻（手動の設定なら 0 巻もありうる）をシリーズの表紙に使う
-                const representativeBook = seriesData.volumes[0].book;
-
                 const seriesInfo = {
                     seriesId,
                     seriesName: seriesData.seriesName,
                     authors: seriesData.authors,
                     volumes: seriesData.volumes,
-                    representativeBook,
                     totalVolumes: seriesData.volumes.length
                 };
 
@@ -507,4 +503,27 @@ class SeriesManager {
     }
 }
 
-export { SeriesManager, InvalidSeriesOverrideError };
+/**
+ * シリーズのカードに表紙を出す本を選ぶ。
+ *
+ * 絞り込みで一部の巻だけが一覧に残っていても、シリーズの全巻から選ぶ。
+ *
+ * @param {SeriesInfo} series - 巻が巻数の小さい順に並んだシリーズ
+ * @param {'first'|'latest'} seriesCoverVolume - 'first' は巻数のいちばん小さい巻（手動の設定なら 0 巻もありうる）、
+ *     'latest' は巻数のいちばん大きい巻。巻数のない巻は、どの巻にも巻数がないときにだけ選ぶ
+ * @returns {Object} 選んだ巻の本
+ * @throws {Error} seriesCoverVolume が 'first' でも 'latest' でもないとき（呼び出し側の誤り）
+ */
+function selectSeriesCoverBook(series, seriesCoverVolume) {
+    const numberedVolumes = series.volumes.filter(volume => volume.volumeNumber !== null);
+    const candidates = numberedVolumes.length > 0 ? numberedVolumes : series.volumes;
+    if (seriesCoverVolume === 'first') {
+        return candidates[0].book;
+    }
+    if (seriesCoverVolume === 'latest') {
+        return candidates.at(-1).book;
+    }
+    throw new Error(`シリーズの表紙に出す巻の指定が不正です: ${JSON.stringify(seriesCoverVolume)}`);
+}
+
+export { SeriesManager, InvalidSeriesOverrideError, selectSeriesCoverBook };

@@ -2,6 +2,7 @@
  * 本の一覧の画面。検索、絞り込み、並び順、ページ、表示の設定を持ち、一覧を描く。
  */
 import { buildBookListItems, countPages, filterBooks, getPageItems, sortBooks } from '../domain/book-list.js';
+import { selectSeriesCoverBook } from '../domain/series.js';
 import { moveBookInOrder } from '../domain/user-data.js';
 import { createBookCardElement, createSeriesCardElement } from './book-card.js';
 import { BookDragReorder } from './book-drag-reorder.js';
@@ -63,6 +64,7 @@ class BookListView {
         document.getElementById('cover-size').value = settings.coverSize;
         document.getElementById('books-per-page').value = settings.booksPerPage;
         document.getElementById('series-grouping').checked = settings.enableSeriesGrouping;
+        document.getElementById('series-cover-volume').value = settings.seriesCoverVolume;
         document.getElementById('sort-order').value = this.sortOrder;
         this.updateViewButtons();
         this.updateSortDirectionButton();
@@ -78,6 +80,9 @@ class BookListView {
         document.getElementById('search-input').addEventListener('input', event => this.search(event.target.value));
         document.getElementById('series-grouping').addEventListener('change', event => {
             this.setSeriesGroupingEnabled(event.target.checked);
+        });
+        document.getElementById('series-cover-volume').addEventListener('change', event => {
+            this.setSeriesCoverVolume(event.target.value);
         });
         document.getElementById('sort-order').addEventListener('change', event => this.setSortOrder(event.target.value));
         document.getElementById('sort-direction').addEventListener('click', () => this.toggleSortDirection());
@@ -162,6 +167,15 @@ class BookListView {
     }
 
     /**
+     * シリーズのカードに表紙を出す巻を変えて、保存する。
+     * @param {string} seriesCoverVolume - 画面の選択肢の値。'first' か 'latest'
+     */
+    async setSeriesCoverVolume(seriesCoverVolume) {
+        await this.session.updateSettings({ seriesCoverVolume });
+        this.render();
+    }
+
+    /**
      * 1 ページに出す本の数を変えて、保存する。
      * @param {string} value - 画面の選択肢の値。冊数を表す数字か 'all'
      */
@@ -212,7 +226,12 @@ class BookListView {
         if (item.type === 'series') {
             const series = item.data;
             return createSeriesCardElement(
-                { series, coverImageUrl: this.findCoverImageUrlOrNull(series.representativeBook) },
+                {
+                    series,
+                    coverImageUrl: this.findCoverImageUrlOrNull(
+                        selectSeriesCoverBook(series, this.settings.seriesCoverVolume)
+                    )
+                },
                 this.currentView,
                 () => this.onShowSeriesDetail(series.seriesId)
             );

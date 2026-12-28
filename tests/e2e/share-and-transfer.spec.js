@@ -343,7 +343,8 @@ test.describe('エクスポート', () => {
         // 表示の設定は、起動のたびに data/config.json から読む
         await page.route('**/data/config.json', route => route.fulfill({ json: {
             affiliateId: 'someone-22', defaultView: 'list', coverSize: 'large', booksPerPage: 50,
-            enableSeriesGrouping: false, showImagesInOverview: false, sortOrder: 'title', sortDirection: 'asc'
+            enableSeriesGrouping: false, seriesCoverVolume: 'latest', showImagesInOverview: false,
+            sortOrder: 'title', sortDirection: 'asc'
         } }));
         await page.reload();
         await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
@@ -355,7 +356,8 @@ test.describe('エクスポート', () => {
         expect(download.suggestedFilename()).toBe('config.json');
         expect(JSON.parse(fs.readFileSync(await download.path(), 'utf8'))).toEqual({
             defaultView: 'list', coverSize: 'large', booksPerPage: 50,
-            enableSeriesGrouping: false, showImagesInOverview: false, sortOrder: 'title', sortDirection: 'asc'
+            enableSeriesGrouping: false, seriesCoverVolume: 'latest', showImagesInOverview: false,
+            sortOrder: 'title', sortDirection: 'asc'
         });
     });
 

@@ -9,7 +9,8 @@ const DEFAULT_SETTINGS = Object.freeze({
     booksPerPage: 50,
     enableSeriesGrouping: true,
     showImagesInOverview: true,
-    sortOrder: 'custom',
+    seriesCoverVolume: 'first',
+    sortOrder: 'acquiredTime',
     sortDirection: 'desc',
     affiliateId: ''
 });
@@ -61,6 +62,7 @@ describe('normalizeSettings', () => {
         ['booksPerPage', null],
         ['enableSeriesGrouping', 'yes'],
         ['showImagesInOverview', 1],
+        ['seriesCoverVolume', 'newest'],
         ['sortOrder', 'random'],
         ['sortDirection', 'up'],
         ['affiliateId', 123]
