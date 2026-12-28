@@ -155,6 +155,8 @@ test('本を別の本の上へドラッグすると、その直前へ動かし�
         .dragTo(page.locator(`.book-item[data-book-id="${firstBookId}"]`));
 
     await expect(page.locator('#sort-order')).toHaveValue('custom');
+    await expect(page.locator('#sort-direction')).toHaveText('📝 カスタム順');
+    await expect(page.locator('#sort-direction')).toBeDisabled();
     await expect(page.locator('#bookshelf .book-item').first()).toHaveAttribute('data-book-id', thirdBookId);
     expect((await readListedBookIds(page)).slice(0, 3)).toEqual([thirdBookId, firstBookId, secondBookId]);
     const savedOrder = (await readStoredUserData(page)).bookOrder.all;

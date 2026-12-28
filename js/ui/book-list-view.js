@@ -264,6 +264,7 @@ class BookListView {
 
         this.sortOrder = 'custom';
         document.getElementById('sort-order').value = 'custom';
+        this.updateSortDirectionButton();
         this.render();
     }
 }
