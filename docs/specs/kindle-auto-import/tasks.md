@@ -21,6 +21,20 @@
   - `npm test` と `npm run test:e2e` がすべて通る
   - サインインしていないプロファイルで `fetch` を実行すると、失敗が記録され、終了コードが 0 以外になる
 
+## タスク 2: ページのボタンから、今すぐ取得する
+
+- ブランチ: `feature/kindle-fetch-from-page`
+- 要件: R-即時-1〜7
+- 内容
+  - サーバーに、取得を起動する口（`POST /api/kindle-fetch`）を足す（`server/usecases/kindle_fetch.py`、
+    `server/adapters/kindle_fetch_process.py`、`server/web/http_handler.py`）。起動するスクリプトと間隔は引数で受け取り、
+    `scripts/serve.sh` が渡す。`.env.example` に `KINDLE_FETCH_MIN_INTERVAL_SECONDS` を足す
+  - 画面に「🔄 Kindle を今すぐ取得」のボタンを足す（`js/adapters/kindle-fetch-client.js`、`js/ui/kindle-fetch-now-view.js`）。
+    取得が終わったら、起動時と同じ取り込みを呼ぶ
+  - README に、使い方と、押しても始まらないときの理由を書く
+- 完了の条件
+  - `npm test`、`npm run test:server`、`npm run test:e2e` がすべて通る
+
 ## 利用者が行う確認
 
 実際の Amazon にサインインした状態での取得は、利用者の環境でだけ確かめられる。
@@ -29,3 +43,5 @@
 2. `./scripts/fetch-kindle-library.sh fetch` で、`kindle.json` に購入済みの本がすべて入ることを確かめる
 3. アプリを開き、前回の取り込みより後に買った本だけが足されることを確かめる
 4. 定期実行に登録し、翌日に `data/kindle-fetch-status.json` の日時が進んでいることを確かめる
+5. `./scripts/serve.sh` で起動したページで「🔄 Kindle を今すぐ取得」を押し、取得の途中であることが出て、
+   終わると結果が出ることを確かめる。続けて押すと、間隔が空いていないと出ることを確かめる
