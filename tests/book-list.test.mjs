@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
     applyCustomOrder, buildBookListItems, countPages, filterBooks, getPageItems, groupBooksBySeries, sortBooks
 } from '../js/domain/book-list.js';
+import { selectSeriesCoverBook } from '../js/domain/series.js';
 
 function createBook(bookId, fields = {}) {
     return { bookId, title: `本 ${bookId}`, authors: '著者', acquiredTime: 1000, ...fields };
@@ -123,6 +124,12 @@ describe('groupBooksBySeries', () => {
 
         assert.deepEqual(item.data.filteredVolumes.map(volume => volume.book.bookId), ['V1', 'V3']);
         assert.equal(item.data.totalVolumes, 3);
+    });
+
+    test('絞り込みで巻が減っても、シリーズの表紙の本は全巻から選べる', () => {
+        const [, item] = groupBooksBySeries([single, v3, v2], [series]);
+
+        assert.equal(selectSeriesCoverBook(item.data, 'first').bookId, 'V1');
     });
 
     test('絞り込みに 1 冊しか残っていないシリーズは、まとめずに本として出す', () => {
