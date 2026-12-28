@@ -1,6 +1,6 @@
 /**
- * 起動時の、Kindle の本の自動の取り込みと、その結果の知らせ。
- * 定期的に取得した一覧（data/kindle.json）から新しい本を蔵書に足し、取得が失敗していれば、そのことも知らせる。
+ * Kindle の本の自動の取り込みと、その結果の知らせ。起動時と、画面のボタンで一覧を取得し終えた後に動く。
+ * 取得した一覧（data/kindle.json）から新しい本を蔵書に足し、取得が失敗していれば、そのことも知らせる。
  */
 import { DataFileReadError, KindleFileFormatError } from '../adapters/errors.js';
 import { autoImportKindleBooks } from '../usecases/import-books.js';
@@ -51,7 +51,8 @@ class KindleAutoImportView {
     /**
      * 新しい本を蔵書に足し、取り込んだ冊数と、取得や読み込みの失敗を知らせる。知らせることがなければ、何も出さない。
      * 終わったら、成功でも失敗でも、知らせの欄の data-auto-import を done にする。
-     * @returns {Promise<void>} 取り込みに失敗したときは、失敗したことを知らせに出したうえで、その例外で拒否する
+     * @returns {Promise<string[]>} 知らせの欄に出した文。知らせることがなければ空。
+     *     取り込みに失敗したときは、失敗したことを知らせに出したうえで、その例外で拒否する
      */
     async run() {
         const messages = [];
@@ -61,8 +62,9 @@ class KindleAutoImportView {
             // 取り込みが失敗しても、取得の失敗には気づけるように、取り込みの前に出す
             this.showMessages(messages);
             messages.unshift(...await this.importNewBooks(fetchStatus.statusOrNull));
+            return messages;
         } catch (error) {
-            // 起動の後に動くので、ここで出さないと、種類によってはどこにも表示されない
+            // 起動を終えた後に動くので、ここで出さないと、種類によってはどこにも表示されない
             messages.push(`⚠️ Kindle の本の自動の取り込みに失敗しました: ${error instanceof Error ? error.message : String(error)}`);
             throw error;
         } finally {

@@ -101,7 +101,22 @@ class GoogleBooksRequestError extends Error {
     }
 }
 
+/**
+ * サーバーに Kindle の本の一覧を取得させられなかったことを表す。サーバーに届かない、サーバーが取得を断った、
+ * 取得のスクリプトを起動できなかった、応答が読める形でない、のいずれか。取得を始めたうえでの失敗は含まない。
+ */
+class KindleFetchRequestError extends Error {
+    /**
+     * @param {string} message - なぜ取得させられなかったかを含むメッセージ。利用者にそのまま見せる
+     * @param {{cause?: unknown}} [options] - 別の例外から変換したときに、元の例外を cause に渡す
+     */
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'KindleFetchRequestError';
+    }
+}
+
 export {
     CorruptStoredDataError, StoredDataReadError, StoredDataWriteError, ServerRequestError, DataFileReadError,
-    KindleFileFormatError, GoogleBooksRequestError
+    KindleFileFormatError, GoogleBooksRequestError, KindleFetchRequestError
 };
