@@ -11,16 +11,18 @@ from urllib.parse import urlsplit
 
 from server.adapters.json_payload import (
     known_kindle_book_ids_to_json,
+    loaded_snapshot_to_json,
     parse_known_kindle_book_ids_body,
     parse_snapshot_changes,
     parse_snapshot_import,
-    snapshot_to_json,
+    revision_to_json,
 )
 from server.adapters.json_text import JsonTextError, parse_json_text, to_json_text
 from server.domain.errors import (
     DatabaseAccessError,
     InvalidStoredDataError,
     StoreAlreadyInitializedError,
+    StoreConflictError,
     StoreNotInitializedError,
 )
 from server.usecases.ports import LibraryStore
@@ -68,6 +70,8 @@ def _to_api_failure(error: Exception) -> ApiFailure | None:
         return ApiFailure(HTTPStatus.CONFLICT, "not_initialized", str(error))
     if isinstance(error, StoreAlreadyInitializedError):
         return ApiFailure(HTTPStatus.CONFLICT, "already_initialized", str(error))
+    if isinstance(error, StoreConflictError):
+        return ApiFailure(HTTPStatus.CONFLICT, "conflict", str(error))
     if isinstance(error, DatabaseAccessError):
         return ApiFailure(HTTPStatus.INTERNAL_SERVER_ERROR, "database_error", str(error))
     return None
@@ -129,9 +133,11 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
             return
         except Exception as error:  # noqa: BLE001 - 要求ごとの最外層。どの失敗も、応答にして返す
             failure = _to_api_failure(error)
-            if failure is None:
-                # 想定していない失敗は、原因を追えるように端末へ出し、利用者には内部の事情を見せない
+            if failure is None or failure.status >= HTTPStatus.INTERNAL_SERVER_ERROR:
+                # サーバーの側の失敗は、画面を閉じた後でも原因を追えるように、端末へ出す
                 traceback.print_exc(file=sys.stderr)
+            if failure is None:
+                # 想定していない失敗は、利用者には内部の事情を見せない
                 failure = ApiFailure(
                     HTTPStatus.INTERNAL_SERVER_ERROR, "internal_error", "サーバーの中で、想定していない失敗が起きました"
                 )
@@ -152,7 +158,12 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
             ApiFailure: 要求を断るとき。
         """
         if not self._is_allowed_host():
-            raise ApiFailure(HTTPStatus.FORBIDDEN, "forbidden_host", FORBIDDEN_HOST_MESSAGE)
+            raise ApiFailure(
+                HTTPStatus.FORBIDDEN,
+                "forbidden_host",
+                "このサーバーを開くときの名前ではない名前で呼ばれました。"
+                "ほかの名前で開くなら、.env の BOOK_LOG_ALLOWED_HOSTS にその名前を書いてください",
+            )
         self._assert_same_origin()
         handlers: dict[str, dict[str, Callable[[], dict[str, Any] | None]]] = {
             LIBRARY_PATH: {"GET": self._get_library, "PUT": self._put_library},
@@ -172,13 +183,13 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
         return handlers[path][method]()
 
     def _get_library(self) -> dict[str, Any]:
-        return snapshot_to_json(self.store.load_or_none())
+        return loaded_snapshot_to_json(self.store.load_or_none())
 
-    def _put_library(self) -> None:
-        self.store.save(parse_snapshot_changes(self._read_json_body()))
+    def _put_library(self) -> dict[str, Any]:
+        return revision_to_json(self.store.save(parse_snapshot_changes(self._read_json_body())))
 
-    def _post_import(self) -> None:
-        self.store.import_snapshot(parse_snapshot_import(self._read_json_body()))
+    def _post_import(self) -> dict[str, Any]:
+        return revision_to_json(self.store.import_snapshot(parse_snapshot_import(self._read_json_body())))
 
     def _get_known_kindle_book_ids(self) -> dict[str, Any]:
         return known_kindle_book_ids_to_json(self.store.load_known_kindle_book_ids_or_none())

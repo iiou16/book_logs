@@ -69,7 +69,8 @@ class SqliteBackup:
             作った写しのファイル。まだ何も取り込んでいないときと、前の写しから変わっていないときは、作らずに None。
 
         Raises:
-            BackupError: フォルダを作れないとき、データベースを読めないとき、写しを書けないとき、古い写しを消せないとき。
+            BackupError: フォルダを作れないとき、データベースを読めないとき、いちばん新しい写しを読めないとき、
+                写しを書けないとき、古い写しを消せないとき。
         """
         try:
             self._backup_dir.mkdir(parents=True, exist_ok=True)
@@ -91,15 +92,23 @@ class SqliteBackup:
         return sorted(path for path in self._backup_dir.iterdir() if BACKUP_FILE_PATTERN.match(path.name))
 
     def _latest_backup_has(self, revision: str) -> bool:
-        """いちばん新しい写しが、同じ書き込みの印を持つ（同じ中身である）かを返す。写しがなければ False。"""
+        """いちばん新しい写しが、同じ書き込みの印を持つ（同じ中身である）かを返す。写しがなければ False。
+
+        Raises:
+            BackupError: いちばん新しい写しを読めないとき。
+        """
         backups = self._list_backups()
         if not backups:
             return False
         try:
             backup_state = _read_state(backups[-1])
-        except sqlite3.DatabaseError:
-            # 写しが壊れていて読めないなら、同じ内容かを確かめられない。新しい写しを作らせるために、違うものとして扱う
-            return False
+        except sqlite3.DatabaseError as error:
+            # 読めない写しを数に入れたまま進むと、古い写しを消すときに、読める写しのほうが消える。
+            # 黙って続けずに止め、利用者に写しを確かめてもらう
+            raise BackupError(
+                f"いちばん新しいバックアップ（{backups[-1]}）を読めません。壊れているなら、"
+                f"このファイルを別の場所へ移してから、もう一度起動してください: {error}"
+            ) from error
         return backup_state.revision == revision
 
     def _copy_database(self, backup_path: Path) -> None:

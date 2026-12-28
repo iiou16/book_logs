@@ -16,13 +16,22 @@ from server.domain.errors import (
     DatabaseAccessError,
     InvalidStoredDataError,
     StoreAlreadyInitializedError,
+    StoreConflictError,
     StoreNotInitializedError,
     UnsupportedDatabaseVersionError,
 )
-from server.domain.stored_data import SnapshotChanges, SnapshotImport, StoredSnapshot
+from server.domain.stored_data import (
+    SnapshotChanges,
+    SnapshotImport,
+    StoredLibrary,
+    StoredSnapshot,
+    StoredUserData,
+)
 
 UNKNOWN_SCHEMA_VERSION = 99
 NOT_A_NUMBER = float("nan")
+UNISSUED_REVISION = "revision-never-issued"
+"""保存先が 1 度も返していない版。"""
 
 
 def _ordered_text(value: Any) -> str:
@@ -37,10 +46,37 @@ def _read_revision(database_path: Path) -> str:
     return revision
 
 
+def _read_snapshot_revision(database_path: Path) -> str:
+    """データベースに付いている、蔵書とユーザーデータの版を読む。"""
+    with closing(sqlite3.connect(database_path)) as connection:
+        (snapshot_revision,) = connection.execute("SELECT snapshot_revision FROM store_state").fetchone()
+    return snapshot_revision
+
+
 def _load(store: SqliteLibraryStore) -> StoredSnapshot:
-    snapshot = store.load_or_none()
-    assert snapshot is not None
-    return snapshot
+    """保存されている蔵書とユーザーデータを読む。取り込み前なら失敗にする。"""
+    loaded = store.load_or_none()
+    assert loaded is not None
+    return loaded.snapshot
+
+
+def _current_revision(store: SqliteLibraryStore) -> str:
+    """蔵書とユーザーデータの、今の版を読む。取り込み前なら失敗にする。"""
+    loaded = store.load_or_none()
+    assert loaded is not None
+    return loaded.revision
+
+
+def _changes_from_current(
+    store: SqliteLibraryStore, *, library: StoredLibrary | None = None, user_data: StoredUserData | None = None
+) -> SnapshotChanges:
+    """保存先の今の版を元にした変更を作る。"""
+    return SnapshotChanges(library=library, user_data=user_data, base_revision=_current_revision(store))
+
+
+def _single_book_library(book_id: str) -> StoredLibrary:
+    """渡した ID の本を 1 冊だけ持つ蔵書。"""
+    return parse_library({"books": [{"bookId": book_id}], "metadata": {"lastImportDate": None}})
 
 
 @pytest.fixture
@@ -77,7 +113,9 @@ class TestBeforeImport:
 
     def test_save_is_rejected(self, store: SqliteLibraryStore, sample_import: SnapshotImport) -> None:
         """取り込み前の save は断る。"""
-        changes = SnapshotChanges(library=sample_import.snapshot.library, user_data=None)
+        changes = SnapshotChanges(
+            library=sample_import.snapshot.library, user_data=None, base_revision=UNISSUED_REVISION
+        )
 
         with pytest.raises(StoreNotInitializedError):
             store.save(changes)
@@ -86,7 +124,9 @@ class TestBeforeImport:
         self, store: SqliteLibraryStore, sample_import: SnapshotImport
     ) -> None:
         """断った save は、データベースを取り込み前のままにする。"""
-        changes = SnapshotChanges(library=sample_import.snapshot.library, user_data=None)
+        changes = SnapshotChanges(
+            library=sample_import.snapshot.library, user_data=None, base_revision=UNISSUED_REVISION
+        )
 
         with pytest.raises(StoreNotInitializedError):
             store.save(changes)
@@ -101,7 +141,7 @@ class TestRoundTrip:
         self, initialized_store: SqliteLibraryStore, sample_import: SnapshotImport
     ) -> None:
         """読み直した蔵書とユーザーデータは、取り込んだものと等しい（項目の有無と、蔵書にない本のメモも同じ）。"""
-        assert initialized_store.load_or_none() == sample_import.snapshot
+        assert _load(initialized_store) == sample_import.snapshot
 
     def test_data_survives_new_store_instance(
         self, initialized_store: SqliteLibraryStore, database_path: Path, sample_import: SnapshotImport
@@ -110,7 +150,7 @@ class TestRoundTrip:
         reopened_store = SqliteLibraryStore(database_path)
         reopened_store.prepare()
 
-        assert reopened_store.load_or_none() == sample_import.snapshot
+        assert _load(reopened_store) == sample_import.snapshot
 
     @pytest.mark.parametrize(
         "value",
@@ -225,7 +265,7 @@ class TestSave:
         """library だけの save で、蔵書が新しい内容になる。"""
         new_library = replacement_import.snapshot.library
 
-        initialized_store.save(SnapshotChanges(library=new_library, user_data=None))
+        initialized_store.save(_changes_from_current(initialized_store, library=new_library))
 
         assert _load(initialized_store).library == new_library
 
@@ -236,7 +276,9 @@ class TestSave:
         replacement_import: SnapshotImport,
     ) -> None:
         """library だけの save では、ユーザーデータは変わらない。"""
-        initialized_store.save(SnapshotChanges(library=replacement_import.snapshot.library, user_data=None))
+        initialized_store.save(
+            _changes_from_current(initialized_store, library=replacement_import.snapshot.library)
+        )
 
         assert _load(initialized_store).user_data == sample_import.snapshot.user_data
 
@@ -246,7 +288,7 @@ class TestSave:
         """userData だけの save で、ユーザーデータが新しい内容になる（前にあった本棚・メモ・項目は残らない）。"""
         new_user_data = replacement_import.snapshot.user_data
 
-        initialized_store.save(SnapshotChanges(library=None, user_data=new_user_data))
+        initialized_store.save(_changes_from_current(initialized_store, user_data=new_user_data))
 
         assert _load(initialized_store).user_data == new_user_data
 
@@ -257,7 +299,9 @@ class TestSave:
         replacement_import: SnapshotImport,
     ) -> None:
         """userData だけの save では、蔵書は変わらない。"""
-        initialized_store.save(SnapshotChanges(library=None, user_data=replacement_import.snapshot.user_data))
+        initialized_store.save(
+            _changes_from_current(initialized_store, user_data=replacement_import.snapshot.user_data)
+        )
 
         assert _load(initialized_store).library == sample_import.snapshot.library
 
@@ -267,15 +311,21 @@ class TestSave:
         """両方を渡した save で、蔵書もユーザーデータも新しい内容になる。"""
         new_snapshot = replacement_import.snapshot
 
-        initialized_store.save(SnapshotChanges(library=new_snapshot.library, user_data=new_snapshot.user_data))
+        initialized_store.save(
+            _changes_from_current(
+                initialized_store, library=new_snapshot.library, user_data=new_snapshot.user_data
+            )
+        )
 
-        assert initialized_store.load_or_none() == new_snapshot
+        assert _load(initialized_store) == new_snapshot
 
     def test_save_keeps_known_kindle_book_ids(
         self, initialized_store: SqliteLibraryStore, replacement_import: SnapshotImport
     ) -> None:
         """save は、確かめ済みの ID を変えない。"""
-        initialized_store.save(SnapshotChanges(library=replacement_import.snapshot.library, user_data=None))
+        initialized_store.save(
+            _changes_from_current(initialized_store, library=replacement_import.snapshot.library)
+        )
 
         assert initialized_store.load_known_kindle_book_ids_or_none() == ("K-2", "K-1")
 
@@ -289,14 +339,16 @@ class TestSave:
         """蔵書を書いた後、ユーザーデータの途中で失敗したら、蔵書も元のままである（R-保存-3）。"""
         # NaN は JSON にできないので、ユーザーデータのいちばん最後に書く「そのほかの項目」で失敗する
         user_data_json["stats"] = {"averageRating": NOT_A_NUMBER}
-        changes = SnapshotChanges(
-            library=replacement_import.snapshot.library, user_data=parse_user_data(user_data_json)
+        changes = _changes_from_current(
+            initialized_store,
+            library=replacement_import.snapshot.library,
+            user_data=parse_user_data(user_data_json),
         )
 
         with pytest.raises(ValueError):
             initialized_store.save(changes)
 
-        assert initialized_store.load_or_none() == sample_import.snapshot
+        assert _load(initialized_store) == sample_import.snapshot
 
 
 class TestImport:
@@ -323,7 +375,7 @@ class TestImport:
         with pytest.raises(StoreAlreadyInitializedError):
             initialized_store.import_snapshot(replace(replacement_import, replace_existing=False))
 
-        assert initialized_store.load_or_none() == sample_import.snapshot
+        assert _load(initialized_store) == sample_import.snapshot
         assert initialized_store.load_known_kindle_book_ids_or_none() == sample_import.known_kindle_book_ids
 
     def test_import_with_replace_replaces_snapshot(
@@ -332,7 +384,7 @@ class TestImport:
         """置き換えを指定した取り込みで、蔵書とユーザーデータが置き換わる（前の本・本棚・メモは残らない）。"""
         initialized_store.import_snapshot(replacement_import)
 
-        assert initialized_store.load_or_none() == replacement_import.snapshot
+        assert _load(initialized_store) == replacement_import.snapshot
 
     def test_import_with_replace_replaces_known_kindle_book_ids(
         self, initialized_store: SqliteLibraryStore, replacement_import: SnapshotImport
@@ -397,7 +449,7 @@ class TestImport:
         with pytest.raises(ValueError):
             initialized_store.import_snapshot(broken_import)
 
-        assert initialized_store.load_or_none() == sample_import.snapshot
+        assert _load(initialized_store) == sample_import.snapshot
         assert initialized_store.load_known_kindle_book_ids_or_none() == sample_import.known_kindle_book_ids
 
 
@@ -435,7 +487,7 @@ class TestKnownKindleBookIds:
         """確かめ済みの ID の保存は、蔵書とユーザーデータを変えない。"""
         initialized_store.save_known_kindle_book_ids(("K-9",))
 
-        assert initialized_store.load_or_none() == sample_import.snapshot
+        assert _load(initialized_store) == sample_import.snapshot
 
 
 class TestRevision:
@@ -446,10 +498,10 @@ class TestRevision:
         [
             lambda store, replacement: store.import_snapshot(replacement),
             lambda store, replacement: store.save(
-                SnapshotChanges(library=replacement.snapshot.library, user_data=None)
+                _changes_from_current(store, library=replacement.snapshot.library)
             ),
             lambda store, replacement: store.save(
-                SnapshotChanges(library=None, user_data=replacement.snapshot.user_data)
+                _changes_from_current(store, user_data=replacement.snapshot.user_data)
             ),
             lambda store, replacement: store.save_known_kindle_book_ids(("K-9",)),
         ],
@@ -460,7 +512,7 @@ class TestRevision:
         initialized_store: SqliteLibraryStore,
         database_path: Path,
         replacement_import: SnapshotImport,
-        write: Callable[[SqliteLibraryStore, SnapshotImport], None],
+        write: Callable[[SqliteLibraryStore, SnapshotImport], object],
     ) -> None:
         """取り込み、保存、確かめ済みの ID の保存のどれでも、印が別の値になる。"""
         revision_before = _read_revision(database_path)
@@ -523,6 +575,322 @@ class TestRevision:
         assert _read_revision(database_path) == revision_before
 
 
+class TestSnapshotRevision:
+    """蔵書とユーザーデータの版。読んだ後にほかから書き換えられた内容を、上書きしないために使う。"""
+
+    def test_import_returns_revision_that_load_returns(
+        self, store: SqliteLibraryStore, sample_import: SnapshotImport
+    ) -> None:
+        """取り込みが返す版は、空でない文字列で、その後に読んだ版と同じである。"""
+        revision = store.import_snapshot(sample_import)
+
+        assert isinstance(revision, str)
+        assert revision != ""
+        assert _current_revision(store) == revision
+
+    def test_save_returns_revision_that_load_returns(self, initialized_store: SqliteLibraryStore) -> None:
+        """保存が返す版は、空でない文字列で、その後に読んだ版と同じである。"""
+        revision = initialized_store.save(
+            _changes_from_current(initialized_store, library=_single_book_library("B-first"))
+        )
+
+        assert isinstance(revision, str)
+        assert revision != ""
+        assert _current_revision(initialized_store) == revision
+
+    @pytest.mark.parametrize(
+        "write",
+        [
+            lambda store, replacement: store.import_snapshot(replacement),
+            lambda store, replacement: store.save(
+                _changes_from_current(store, library=replacement.snapshot.library)
+            ),
+            lambda store, replacement: store.save(
+                _changes_from_current(store, user_data=replacement.snapshot.user_data)
+            ),
+        ],
+        ids=["import", "save_library", "save_user_data"],
+    )
+    def test_write_of_snapshot_changes_revision(
+        self,
+        initialized_store: SqliteLibraryStore,
+        replacement_import: SnapshotImport,
+        write: Callable[[SqliteLibraryStore, SnapshotImport], object],
+    ) -> None:
+        """取り込みと、蔵書・ユーザーデータの保存のどれでも、版が別の値になる。"""
+        revision_before = _current_revision(initialized_store)
+
+        write(initialized_store, replacement_import)
+
+        assert _current_revision(initialized_store) != revision_before
+
+    def test_repeated_saves_of_same_content_get_distinct_revisions(
+        self, initialized_store: SqliteLibraryStore
+    ) -> None:
+        """同じ内容を続けて保存しても、保存のたびに、それまでのどれとも違う版になる。"""
+        revisions = [_current_revision(initialized_store)]
+
+        for _ in range(3):
+            revisions.append(
+                initialized_store.save(
+                    _changes_from_current(initialized_store, library=_single_book_library("B-same"))
+                )
+            )
+
+        assert len(set(revisions)) == len(revisions)
+
+    def test_saving_known_kindle_book_ids_keeps_revision(self, initialized_store: SqliteLibraryStore) -> None:
+        """確かめ済みの ID の保存では、蔵書とユーザーデータの版は変わらない。"""
+        revision_before = _current_revision(initialized_store)
+
+        initialized_store.save_known_kindle_book_ids(("K-9",))
+
+        assert _current_revision(initialized_store) == revision_before
+
+    def test_reading_keeps_revision(self, initialized_store: SqliteLibraryStore) -> None:
+        """読むだけでは、版は変わらない。"""
+        revision_before = _current_revision(initialized_store)
+
+        initialized_store.load_or_none()
+        initialized_store.load_known_kindle_book_ids_or_none()
+
+        assert _current_revision(initialized_store) == revision_before
+
+    def test_revision_survives_new_store_instance(
+        self, initialized_store: SqliteLibraryStore, database_path: Path
+    ) -> None:
+        """同じファイルを開き直した別の保存先からも、同じ版を読める。"""
+        revision = _current_revision(initialized_store)
+        reopened_store = SqliteLibraryStore(database_path)
+        reopened_store.prepare()
+
+        assert _current_revision(reopened_store) == revision
+
+    def test_second_save_from_same_revision_is_rejected(self, initialized_store: SqliteLibraryStore) -> None:
+        """同じ版を元にした 2 つの保存のうち、2 つ目は断る。"""
+        base_revision = _current_revision(initialized_store)
+        initialized_store.save(
+            SnapshotChanges(library=_single_book_library("B-first"), user_data=None, base_revision=base_revision)
+        )
+
+        with pytest.raises(StoreConflictError):
+            initialized_store.save(
+                SnapshotChanges(library=_single_book_library("B-second"), user_data=None, base_revision=base_revision)
+            )
+
+    def test_rejected_save_keeps_content_of_first_save(
+        self,
+        initialized_store: SqliteLibraryStore,
+        sample_import: SnapshotImport,
+        replacement_import: SnapshotImport,
+    ) -> None:
+        """断った 2 つ目の保存は、蔵書もユーザーデータも変えず、1 つ目の保存の内容が残る。"""
+        base_revision = _current_revision(initialized_store)
+        first_library = _single_book_library("B-first")
+        initialized_store.save(SnapshotChanges(library=first_library, user_data=None, base_revision=base_revision))
+
+        with pytest.raises(StoreConflictError):
+            initialized_store.save(
+                SnapshotChanges(
+                    library=_single_book_library("B-second"),
+                    user_data=replacement_import.snapshot.user_data,
+                    base_revision=base_revision,
+                )
+            )
+
+        assert _load(initialized_store) == StoredSnapshot(
+            library=first_library, user_data=sample_import.snapshot.user_data
+        )
+
+    def test_rejected_save_keeps_revisions(self, initialized_store: SqliteLibraryStore, database_path: Path) -> None:
+        """断った保存では、中身が変わらないので、版も、バックアップ用の書き込みの印も変わらない。"""
+        snapshot_revision_before = _current_revision(initialized_store)
+        revision_before = _read_revision(database_path)
+
+        with pytest.raises(StoreConflictError):
+            initialized_store.save(
+                SnapshotChanges(
+                    library=_single_book_library("B-second"), user_data=None, base_revision=UNISSUED_REVISION
+                )
+            )
+
+        assert _current_revision(initialized_store) == snapshot_revision_before
+        assert _read_revision(database_path) == revision_before
+
+    @pytest.mark.parametrize("base_revision", ["", UNISSUED_REVISION], ids=["empty", "never_issued"])
+    def test_save_from_revision_never_issued_is_rejected(
+        self, initialized_store: SqliteLibraryStore, base_revision: str
+    ) -> None:
+        """保存先が返したことのない版を元にした保存は断る。"""
+        with pytest.raises(StoreConflictError):
+            initialized_store.save(
+                SnapshotChanges(library=_single_book_library("B-first"), user_data=None, base_revision=base_revision)
+            )
+
+    def test_save_with_revision_returned_by_save_is_accepted(self, initialized_store: SqliteLibraryStore) -> None:
+        """保存が返した版を元にすれば、読み直さずに、続けて保存できる。"""
+        second_library = _single_book_library("B-second")
+        first_revision = initialized_store.save(
+            _changes_from_current(initialized_store, library=_single_book_library("B-first"))
+        )
+
+        initialized_store.save(SnapshotChanges(library=second_library, user_data=None, base_revision=first_revision))
+
+        assert _load(initialized_store).library == second_library
+
+    def test_save_with_revision_returned_by_import_is_accepted(
+        self, store: SqliteLibraryStore, sample_import: SnapshotImport
+    ) -> None:
+        """取り込みが返した版を元にすれば、読み直さずに保存できる。"""
+        first_library = _single_book_library("B-first")
+        imported_revision = store.import_snapshot(sample_import)
+
+        store.save(SnapshotChanges(library=first_library, user_data=None, base_revision=imported_revision))
+
+        assert _load(store).library == first_library
+
+    def test_save_with_previous_revision_is_accepted_after_saving_known_kindle_book_ids(
+        self, initialized_store: SqliteLibraryStore
+    ) -> None:
+        """確かめ済みの ID を保存した後も、その前に読んだ版を元にして保存できる。"""
+        first_library = _single_book_library("B-first")
+        base_revision = _current_revision(initialized_store)
+        initialized_store.save_known_kindle_book_ids(("K-9",))
+
+        initialized_store.save(SnapshotChanges(library=first_library, user_data=None, base_revision=base_revision))
+
+        assert _load(initialized_store).library == first_library
+
+    def test_save_with_previous_revision_is_rejected_after_replacing_import(
+        self, initialized_store: SqliteLibraryStore, replacement_import: SnapshotImport
+    ) -> None:
+        """置き換えの取り込みの後は、その前に読んだ版を元にした保存を断り、取り込んだ内容が残る。"""
+        base_revision = _current_revision(initialized_store)
+        initialized_store.import_snapshot(replacement_import)
+
+        with pytest.raises(StoreConflictError):
+            initialized_store.save(
+                SnapshotChanges(library=_single_book_library("B-first"), user_data=None, base_revision=base_revision)
+            )
+
+        assert _load(initialized_store) == replacement_import.snapshot
+
+    def test_failed_save_keeps_revision(
+        self, initialized_store: SqliteLibraryStore, user_data_json: dict[str, Any]
+    ) -> None:
+        """途中で失敗した保存では、中身が変わらないので、版も変わらない。"""
+        revision_before = _current_revision(initialized_store)
+        user_data_json["stats"] = {"averageRating": NOT_A_NUMBER}
+
+        with pytest.raises(ValueError):
+            initialized_store.save(
+                SnapshotChanges(
+                    library=_single_book_library("B-first"),
+                    user_data=parse_user_data(user_data_json),
+                    base_revision=revision_before,
+                )
+            )
+
+        assert _current_revision(initialized_store) == revision_before
+
+    def test_rejected_import_keeps_revision(
+        self, initialized_store: SqliteLibraryStore, replacement_import: SnapshotImport
+    ) -> None:
+        """断った取り込みでは、中身が変わらないので、版も変わらない。"""
+        revision_before = _current_revision(initialized_store)
+
+        with pytest.raises(StoreAlreadyInitializedError):
+            initialized_store.import_snapshot(replace(replacement_import, replace_existing=False))
+
+        assert _current_revision(initialized_store) == revision_before
+
+    def test_loaded_revision_is_one_stored_in_database(
+        self, initialized_store: SqliteLibraryStore, database_path: Path
+    ) -> None:
+        """読んだ版は、データベースに付いている、蔵書とユーザーデータの版である。"""
+        assert _current_revision(initialized_store) == _read_snapshot_revision(database_path)
+
+
+class TestSqliteFailureDuringWrite:
+    """書き込みの途中で SQLite が失敗したとき。蔵書を書き終えた後の、ユーザーデータの書き込みで失敗させる。"""
+
+    WRITE_CASES = pytest.mark.parametrize(
+        "write",
+        [
+            lambda store, replacement: store.save(
+                _changes_from_current(
+                    store, library=replacement.snapshot.library, user_data=replacement.snapshot.user_data
+                )
+            ),
+            lambda store, replacement: store.import_snapshot(replacement),
+        ],
+        ids=["save_of_both", "replacing_import"],
+    )
+
+    @pytest.fixture
+    def store_failing_at_user_data(
+        self, initialized_store: SqliteLibraryStore, database_path: Path
+    ) -> SqliteLibraryStore:
+        """取り込み済みで、ユーザーデータのいちばん最後に書く表への追加を、SQLite が断る保存先。"""
+        with closing(sqlite3.connect(database_path)) as connection:
+            connection.execute(
+                """
+                CREATE TRIGGER reject_user_data_fields BEFORE INSERT ON user_data_fields
+                BEGIN SELECT RAISE(ABORT, 'user_data_fields is not writable'); END
+                """
+            )
+            connection.commit()
+        return initialized_store
+
+    @WRITE_CASES
+    def test_is_reported_as_database_access_error(
+        self,
+        store_failing_at_user_data: SqliteLibraryStore,
+        replacement_import: SnapshotImport,
+        write: Callable[[SqliteLibraryStore, SnapshotImport], object],
+    ) -> None:
+        """sqlite3 の例外を原因に持つ、このアプリの例外になる。"""
+        with pytest.raises(DatabaseAccessError) as error_info:
+            write(store_failing_at_user_data, replacement_import)
+
+        assert isinstance(error_info.value.__cause__, sqlite3.Error)
+
+    @WRITE_CASES
+    def test_changes_nothing(
+        self,
+        store_failing_at_user_data: SqliteLibraryStore,
+        sample_import: SnapshotImport,
+        replacement_import: SnapshotImport,
+        write: Callable[[SqliteLibraryStore, SnapshotImport], object],
+    ) -> None:
+        """先に書き終えていた蔵書も取り消され、蔵書・ユーザーデータ・確かめ済みの ID は元のままである。"""
+        with pytest.raises(DatabaseAccessError):
+            write(store_failing_at_user_data, replacement_import)
+
+        assert _load(store_failing_at_user_data) == sample_import.snapshot
+        assert (
+            store_failing_at_user_data.load_known_kindle_book_ids_or_none() == sample_import.known_kindle_book_ids
+        )
+
+    @WRITE_CASES
+    def test_keeps_revisions(
+        self,
+        store_failing_at_user_data: SqliteLibraryStore,
+        database_path: Path,
+        replacement_import: SnapshotImport,
+        write: Callable[[SqliteLibraryStore, SnapshotImport], object],
+    ) -> None:
+        """中身が変わらないので、版も、バックアップ用の書き込みの印も変わらない。"""
+        snapshot_revision_before = _current_revision(store_failing_at_user_data)
+        revision_before = _read_revision(database_path)
+
+        with pytest.raises(DatabaseAccessError):
+            write(store_failing_at_user_data, replacement_import)
+
+        assert _current_revision(store_failing_at_user_data) == snapshot_revision_before
+        assert _read_revision(database_path) == revision_before
+
+
 class TestPrepare:
     """データベースを使える状態にする処理。"""
 
@@ -540,7 +908,7 @@ class TestPrepare:
         """prepare を 2 回呼んでも、取り込んだ中身は残る。"""
         initialized_store.prepare()
 
-        assert initialized_store.load_or_none() == sample_import.snapshot
+        assert _load(initialized_store) == sample_import.snapshot
         assert initialized_store.load_known_kindle_book_ids_or_none() == sample_import.known_kindle_book_ids
 
     def test_unknown_schema_version_is_rejected(self, database_path: Path) -> None:
@@ -612,6 +980,6 @@ def test_library_parsed_from_json_round_trips_through_store(
     library_json["books"].reverse()
     reordered_library = parse_library(library_json)
 
-    initialized_store.save(SnapshotChanges(library=reordered_library, user_data=None))
+    initialized_store.save(_changes_from_current(initialized_store, library=reordered_library))
 
     assert [book.book_id for book in _load(initialized_store).library.books] == ["B-mid", "B-alpha", "B-zeta"]

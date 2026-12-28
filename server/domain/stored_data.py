@@ -109,19 +109,35 @@ class StoredSnapshot:
 
 
 @dataclass(frozen=True)
+class LoadedSnapshot:
+    """保存先から読んだ、蔵書とユーザーデータ。
+
+    Attributes:
+        snapshot: 読んだ内容。
+        revision: 読んだ時点の、蔵書とユーザーデータの版。蔵書かユーザーデータが書き換わるたびに変わる。
+            保存するときに添えて、読んだ後にほかから書き換えられていないことを確かめるのに使う。
+    """
+
+    snapshot: StoredSnapshot
+    revision: str
+
+
+@dataclass(frozen=True)
 class SnapshotChanges:
     """保存する変更。変わったほうだけを持つ。
 
     Attributes:
         library: 新しい蔵書。変わっていなければ None。
         user_data: 新しいユーザーデータ。変わっていなければ None。
+        base_revision: この変更の元にした内容の版。読んだとき、または前に保存したときに受け取った値。
 
     Raises:
-        InvalidStoredDataError: 両方とも None のとき。
+        InvalidStoredDataError: library と user_data が両方とも None のとき。
     """
 
     library: StoredLibrary | None
     user_data: StoredUserData | None
+    base_revision: str
 
     def __post_init__(self) -> None:
         if self.library is None and self.user_data is None:

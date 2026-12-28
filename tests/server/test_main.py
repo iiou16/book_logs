@@ -19,16 +19,18 @@ from typing import Any
 
 import pytest
 
-from server.__main__ import EXIT_CODE_FAILURE, main, parse_options
-from server.adapters.sqlite_backup import BACKUP_FILE_PATTERN
+from server.__main__ import EXIT_CODE_FAILURE, BackupOptions, main, parse_options
+from server.adapters.sqlite_backup import BACKUP_FILE_PATTERN, TEMPORARY_SUFFIX
 from server.adapters.sqlite_library_store import SqliteLibraryStore
 from server.domain.errors import ServerStartError
-from server.domain.stored_data import SnapshotImport
+from server.domain.stored_data import SnapshotImport, StoredSnapshot
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 """`python3 -m server` を起動するフォルダ。server パッケージの 1 つ上。"""
 
 LOOPBACK_HOST = "127.0.0.1"
+ALL_ADDRESSES_BIND = "0.0.0.0"
+"""この PC のどのアドレスでも待ち受ける指定。ほかの端末からも接続できる。"""
 PORT_CHOSEN_BY_OS = "0"
 BACKUP_KEEP = "3"
 EXIT_CODE_SUCCESS = 0
@@ -40,6 +42,10 @@ EXIT_TIMEOUT_SECONDS = 30
 REQUEST_TIMEOUT_SECONDS = 10
 STARTED_URL_PATTERN = re.compile(r"http://localhost:(\d+)")
 """起動したときに標準出力へ出る、開く先のアドレス。"""
+NEW_DATABASE_NOTICE = "新しく作ります"
+"""データベースのファイルがない状態で起動したときに、標準出力へ出る知らせの一部。"""
+REACHABLE_FROM_OUTSIDE_WARNING = "この PC の外からも接続できる"
+"""ほかの端末からも接続できるアドレスで待ち受けるときに、標準出力へ出る警告の一部。"""
 
 
 @dataclass
@@ -50,8 +56,9 @@ class ServerProcess:
     output_lines: "queue.Queue[str | None]"
     """標準出力の行。出力が閉じたら、最後に None が入る。"""
 
-    def wait_for_started_port(self) -> int:
-        """起動の知らせの行が出るまで待ち、待ち受けているポートを返す。出ないまま終わるか、期限が来たら失敗にする。"""
+    def wait_for_started_output(self) -> str:
+        """起動の知らせの行が出るまで待ち、そこまでの標準出力を返す。出ないまま終わるか、期限が来たら失敗にする。"""
+        lines: list[str] = []
         while True:
             try:
                 line = self.output_lines.get(timeout=STARTUP_TIMEOUT_SECONDS)
@@ -59,9 +66,15 @@ class ServerProcess:
                 pytest.fail(f"{STARTUP_TIMEOUT_SECONDS} 秒待っても、サーバーが起動の知らせを出しませんでした")
             if line is None:
                 pytest.fail("サーバーが、起動の知らせを出さずに終わりました")
-            matched = STARTED_URL_PATTERN.search(line)
-            if matched is not None:
-                return int(matched.group(1))
+            lines.append(line)
+            if STARTED_URL_PATTERN.search(line) is not None:
+                return "".join(lines)
+
+    def wait_for_started_port(self) -> int:
+        """起動の知らせの行が出るまで待ち、待ち受けているポートを返す。出ないまま終わるか、期限が来たら失敗にする。"""
+        matched = STARTED_URL_PATTERN.search(self.wait_for_started_output())
+        assert matched is not None
+        return int(matched.group(1))
 
     def read_remaining_output(self) -> str:
         """プロセスが終わった後に呼び、まだ読んでいない標準出力をすべて返す。"""
@@ -74,7 +87,12 @@ class ServerProcess:
 
     def stop_with_signal(self, signal_number: signal.Signals) -> int:
         """シグナルを送り、終わるのを待って、終了コードを返す。"""
-        self.process.send_signal(signal_number)
+        return self.stop_with_signals((signal_number,))
+
+    def stop_with_signals(self, signal_numbers: tuple[signal.Signals, ...]) -> int:
+        """シグナルを、間を置かずに続けて送り、終わるのを待って、終了コードを返す。"""
+        for signal_number in signal_numbers:
+            self.process.send_signal(signal_number)
         return self.process.wait(timeout=EXIT_TIMEOUT_SECONDS)
 
     def stop_with_sigterm(self) -> int:
@@ -138,12 +156,14 @@ def launch_server(tmp_path: Path) -> Iterator[Callable[[list[str]], ServerProces
         server_process.process.stdout.close()
 
 
-def _server_arguments(database_path: Path, static_root: Path, backup_dir: Path | None) -> list[str]:
+def _server_arguments(
+    database_path: Path, static_root: Path, backup_dir: Path | None, bind: str = LOOPBACK_HOST
+) -> list[str]:
     arguments = [
         "--port",
         PORT_CHOSEN_BY_OS,
         "--bind",
-        LOOPBACK_HOST,
+        bind,
         "--database",
         str(database_path),
         "--static-root",
@@ -182,6 +202,13 @@ def _request_status_with_host(port: int, host: str) -> int:
         connection.close()
 
 
+def _load_snapshot(database_file: Path) -> StoredSnapshot:
+    """データベース（またはその写し）のファイルから、蔵書とユーザーデータを読む。取り込み前なら失敗にする。"""
+    loaded = SqliteLibraryStore(database_file).load_or_none()
+    assert loaded is not None
+    return loaded.snapshot
+
+
 def _backup_files(backup_dir: Path) -> list[Path]:
     return sorted(path for path in backup_dir.iterdir() if BACKUP_FILE_PATTERN.match(path.name))
 
@@ -205,15 +232,13 @@ class TestParseOptions:
         assert options.bind == LOOPBACK_HOST
         assert options.database_path == database_path.resolve()
         assert options.static_root == static_root.resolve()
-        assert options.backup_dir == backup_dir.resolve()
-        assert options.backup_keep == int(BACKUP_KEEP)
+        assert options.backup == BackupOptions(directory=backup_dir.resolve(), keep_count=int(BACKUP_KEEP))
 
     def test_backup_options_can_be_omitted_together(self, tmp_path: Path, static_root: Path) -> None:
         """バックアップの置き場所と残す数は、両方とも省ける（バックアップしない）。"""
         options = parse_options(_server_arguments(tmp_path / "book_log.sqlite3", static_root, None))
 
-        assert options.backup_dir is None
-        assert options.backup_keep is None
+        assert options.backup is None
 
     def test_relative_paths_become_absolute(
         self, tmp_path: Path, static_root: Path, monkeypatch: pytest.MonkeyPatch
@@ -395,7 +420,8 @@ class TestParseOptions:
         options = parse_options(_server_arguments(database_path, static_root, backup_dir))
 
         assert options.database_path == database_path.resolve()
-        assert options.backup_dir == backup_dir.resolve()
+        assert options.backup is not None
+        assert options.backup.directory == backup_dir.resolve()
 
 
 def test_main_returns_failure_code_for_invalid_arguments() -> None:
@@ -455,6 +481,67 @@ class TestServerProcess:
         assert exit_code == EXIT_CODE_SUCCESS
         assert len(_backup_files(backup_dir)) == 1
 
+    def test_sigint_exits_with_success_and_leaves_backup(
+        self,
+        launch_server: Callable[[list[str]], ServerProcess],
+        database_path: Path,
+        static_root: Path,
+        backup_dir: Path,
+        import_body: dict[str, Any],
+        sample_import: SnapshotImport,
+    ) -> None:
+        """Ctrl+C（SIGINT）で止めたときも、終了コード 0 で、起動中に取り込んだ中身の写しが 1 つ残る。"""
+        server = launch_server(_server_arguments(database_path, static_root, backup_dir))
+        port = server.wait_for_started_port()
+        _request(port, "POST", "/api/import", import_body)
+
+        exit_code = server.stop_with_signal(signal.SIGINT)
+
+        assert exit_code == EXIT_CODE_SUCCESS
+        (backup_file,) = _backup_files(backup_dir)
+        assert _load_snapshot(backup_file) == sample_import.snapshot
+
+    @pytest.mark.parametrize(
+        "signal_numbers",
+        [
+            (signal.SIGHUP, signal.SIGHUP),
+            (signal.SIGTERM, signal.SIGINT),
+            (signal.SIGINT, signal.SIGINT),
+            (signal.SIGTERM, signal.SIGTERM),
+            (signal.SIGINT, signal.SIGTERM),
+            (signal.SIGHUP, signal.SIGTERM),
+        ],
+        ids=[
+            "sighup_twice",
+            "sigterm_then_sigint",
+            "sigint_twice",
+            "sigterm_twice",
+            "sigint_then_sigterm",
+            "sighup_then_sigterm",
+        ],
+    )
+    def test_second_stop_signal_does_not_interrupt_backup_at_exit(
+        self,
+        launch_server: Callable[[list[str]], ServerProcess],
+        database_path: Path,
+        static_root: Path,
+        backup_dir: Path,
+        import_body: dict[str, Any],
+        sample_import: SnapshotImport,
+        signal_numbers: tuple[signal.Signals, ...],
+    ) -> None:
+        """止める合図を続けて 2 回受けても、終了コード 0 で、読める写しが 1 つ残り、書きかけのファイルは残らない。"""
+        server = launch_server(_server_arguments(database_path, static_root, backup_dir))
+        port = server.wait_for_started_port()
+        _request(port, "POST", "/api/import", import_body)
+
+        exit_code = server.stop_with_signals(signal_numbers)
+
+        assert exit_code == EXIT_CODE_SUCCESS
+        (backup_file,) = _backup_files(backup_dir)
+        assert _load_snapshot(backup_file) == sample_import.snapshot
+        assert [path.name for path in backup_dir.iterdir() if path.name.endswith(TEMPORARY_SUFFIX)] == []
+
     def test_backup_left_at_sighup_contains_imported_data(
         self,
         launch_server: Callable[[list[str]], ServerProcess],
@@ -472,7 +559,7 @@ class TestServerProcess:
         server.stop_with_signal(signal.SIGHUP)
 
         (backup_file,) = _backup_files(backup_dir)
-        assert SqliteLibraryStore(backup_file).load_or_none() == sample_import.snapshot
+        assert _load_snapshot(backup_file) == sample_import.snapshot
 
     def test_backup_left_at_exit_contains_imported_data(
         self,
@@ -491,7 +578,7 @@ class TestServerProcess:
         server.stop_with_sigterm()
 
         (backup_file,) = _backup_files(backup_dir)
-        assert SqliteLibraryStore(backup_file).load_or_none() == sample_import.snapshot
+        assert _load_snapshot(backup_file) == sample_import.snapshot
 
     def test_sigterm_without_import_leaves_no_backup(
         self,
@@ -577,6 +664,26 @@ class TestServerProcess:
 
         assert exit_code == EXIT_CODE_FAILURE
 
+    def test_broken_latest_backup_prevents_startup_and_is_kept(
+        self,
+        launch_server: Callable[[list[str]], ServerProcess],
+        initialized_store: SqliteLibraryStore,
+        database_path: Path,
+        static_root: Path,
+        backup_dir: Path,
+    ) -> None:
+        """いちばん新しい写しを読めないと、待ち受けを始めずに、終了コード 1 で終わり、その写しを消さない。"""
+        backup_dir.mkdir(parents=True)
+        broken_backup = backup_dir / "book_log-20261228-093015.sqlite3"
+        broken_backup.write_bytes(b"broken backup " * 100)
+
+        server = launch_server(_server_arguments(database_path, static_root, backup_dir))
+        exit_code = server.process.wait(timeout=EXIT_TIMEOUT_SECONDS)
+
+        assert exit_code == EXIT_CODE_FAILURE
+        assert STARTED_URL_PATTERN.search(server.read_remaining_output()) is None
+        assert _backup_files(backup_dir) == [broken_backup]
+
     def test_unreadable_database_prevents_startup(
         self,
         launch_server: Callable[[list[str]], ServerProcess],
@@ -626,3 +733,64 @@ class TestServerProcess:
         status = _request_status_with_host(port, f"{EXTRA_HOST_NAME}:{port}")
 
         assert status == HTTPStatus.FORBIDDEN
+
+
+class TestStartupNotices:
+    """起動したときに、標準出力へ出す知らせ。"""
+
+    def test_missing_database_file_is_announced_with_its_path(
+        self, launch_server: Callable[[list[str]], ServerProcess], database_path: Path, static_root: Path
+    ) -> None:
+        """データベースのファイルがない状態で起動すると、新しく作ることと、そのパスを知らせる。"""
+        server = launch_server(_server_arguments(database_path, static_root, None))
+
+        output = server.wait_for_started_output()
+
+        assert NEW_DATABASE_NOTICE in output
+        assert str(database_path) in output.split(NEW_DATABASE_NOTICE, maxsplit=1)[1].splitlines()[0]
+
+    @pytest.mark.parametrize(
+        "existing_store_fixture", ["store", "initialized_store"], ids=["before_import", "after_import"]
+    )
+    def test_existing_database_file_is_not_announced_as_new(
+        self,
+        launch_server: Callable[[list[str]], ServerProcess],
+        request: pytest.FixtureRequest,
+        database_path: Path,
+        static_root: Path,
+        existing_store_fixture: str,
+    ) -> None:
+        """データベースのファイルがある状態で起動したときは、新しく作るという知らせを出さない。"""
+        request.getfixturevalue(existing_store_fixture)
+
+        server = launch_server(_server_arguments(database_path, static_root, None))
+
+        assert NEW_DATABASE_NOTICE not in server.wait_for_started_output()
+
+    def test_second_startup_does_not_announce_new_database(
+        self, launch_server: Callable[[list[str]], ServerProcess], database_path: Path, static_root: Path
+    ) -> None:
+        """1 度起動して止めた後の、2 度目の起動では、新しく作るという知らせを出さない。"""
+        first_server = launch_server(_server_arguments(database_path, static_root, None))
+        first_server.wait_for_started_output()
+        first_server.stop_with_sigterm()
+
+        second_server = launch_server(_server_arguments(database_path, static_root, None))
+
+        assert NEW_DATABASE_NOTICE not in second_server.wait_for_started_output()
+
+    def test_bind_to_all_addresses_warns_about_access_from_outside(
+        self, launch_server: Callable[[list[str]], ServerProcess], database_path: Path, static_root: Path
+    ) -> None:
+        """どのアドレスでも待ち受ける指定で起動すると、この PC の外からも接続できることを警告する。"""
+        server = launch_server(_server_arguments(database_path, static_root, None, bind=ALL_ADDRESSES_BIND))
+
+        assert REACHABLE_FROM_OUTSIDE_WARNING in server.wait_for_started_output()
+
+    def test_bind_to_loopback_address_does_not_warn(
+        self, launch_server: Callable[[list[str]], ServerProcess], database_path: Path, static_root: Path
+    ) -> None:
+        """この PC の中からしか接続できないアドレスで起動したときは、警告を出さない。"""
+        server = launch_server(_server_arguments(database_path, static_root, None))
+
+        assert REACHABLE_FROM_OUTSIDE_WARNING not in server.wait_for_started_output()

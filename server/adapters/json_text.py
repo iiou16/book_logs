@@ -32,11 +32,31 @@ def parse_json_text(text: str) -> Any:
 
     Raises:
         JsonTextError: JSON として読めないとき。NaN と Infinity と、扱える範囲を超える数は、JSON に書き戻せないので読まない。
+            文字として保存できない値（対になっていないサロゲート）を含む文字列も読まない。
     """
     try:
-        return json.loads(text, parse_constant=_reject_constant, parse_float=_parse_finite_float)
+        value = json.loads(text, parse_constant=_reject_constant, parse_float=_parse_finite_float)
     except json.JSONDecodeError as error:
         raise JsonTextError(str(error)) from error
+    except ValueError as error:
+        # 桁の多すぎる整数などは、JSONDecodeError ではない ValueError で断られる。同じ「読めない」として伝える
+        raise JsonTextError(f"JSON として読めない値があります: {error}") from error
+    _assert_storable_text(value)
+    return value
+
+
+def _assert_storable_text(value: Any) -> None:
+    """JSON の値が、データベースに保存できない文字を含まないことを確かめる。
+
+    絵文字の途中で切れた文字列を画面が送ると、対になっていないサロゲートを持つ文字列になる。
+    読むことはできるが、データベースには書けない。保存の途中ではなく、読む時点で理由を付けて断る。
+    """
+    try:
+        json.dumps(value, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise JsonTextError(
+            "文字として保存できない値（絵文字などの途中で切れた文字）を含む文字列があります"
+        ) from error
 
 
 def to_json_text(value: Any) -> str:

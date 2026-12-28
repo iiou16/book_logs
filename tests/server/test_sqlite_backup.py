@@ -2,15 +2,17 @@
 
 import shutil
 import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from server.adapters.sqlite_backup import BACKUP_FILE_PATTERN, SqliteBackup
+from server.adapters.sqlite_backup import BACKUP_FILE_PATTERN, TEMPORARY_SUFFIX, SqliteBackup
 from server.adapters.sqlite_library_store import SqliteLibraryStore
 from server.domain.errors import BackupError
-from server.domain.stored_data import SnapshotChanges, SnapshotImport, StoredLibrary
+from server.domain.stored_data import SnapshotChanges, SnapshotImport, StoredLibrary, StoredSnapshot
 
 FIRST_BACKUP_TIME = datetime(2026, 12, 28, 9, 30, 15)
 FIRST_BACKUP_FILE_NAME = "book_log-20261228-093015.sqlite3"
@@ -18,6 +20,27 @@ BACKUP_INTERVAL = timedelta(hours=1)
 KEEP_COUNT = 2
 GENEROUS_KEEP_COUNT = 30
 SINGLE_KEEP_COUNT = 1
+INTEGRITY_CHECK_OK = "ok"
+"""SQLite の `PRAGMA integrity_check` が、壊れていないデータベースに返す値。"""
+
+
+@dataclass(frozen=True)
+class ObservedRename:
+    """写しの名前を付け替える瞬間に見た、フォルダの様子。
+
+    Attributes:
+        source_name: 付け替える前の名前。
+        destination_name: 付け替えた後の名前。
+        destination_existed: 付け替える前に、付け替えた後の名前のファイルがもうあったか。
+        source_integrity: 付け替える前のファイルに対する、SQLite の壊れていないかの確かめの結果。
+        source_known_kindle_book_ids: 付け替える前のファイルから読んだ、確かめ済みの ID。
+    """
+
+    source_name: str
+    destination_name: str
+    destination_existed: bool
+    source_integrity: str
+    source_known_kindle_book_ids: tuple[str, ...] | None
 
 
 def _backup_time(index: int) -> datetime:
@@ -33,9 +56,31 @@ def _backup_file_names(folder: Path) -> list[str]:
     return [name for name in _file_names(folder) if BACKUP_FILE_PATTERN.match(name)]
 
 
+def _integrity_check(database_file: Path) -> str:
+    """ファイルを SQLite のデータベースとして開き、壊れていないかの確かめの結果を返す。"""
+    with closing(sqlite3.connect(f"{database_file.as_uri()}?mode=ro", uri=True)) as connection:
+        (result,) = connection.execute("PRAGMA integrity_check").fetchone()
+    return result
+
+
+def _load_snapshot(store: SqliteLibraryStore) -> StoredSnapshot:
+    """保存されている蔵書とユーザーデータを読む。取り込み前なら失敗にする。"""
+    loaded = store.load_or_none()
+    assert loaded is not None
+    return loaded.snapshot
+
+
 def _save_library_with_date(store: SqliteLibraryStore, last_import_date: str) -> None:
     """蔵書を、渡した取り込み日だけを持つ内容に、1 回の書き込みで置き換える。"""
-    store.save(SnapshotChanges(library=StoredLibrary(books=(), last_import_date=last_import_date), user_data=None))
+    loaded = store.load_or_none()
+    assert loaded is not None
+    store.save(
+        SnapshotChanges(
+            library=StoredLibrary(books=(), last_import_date=last_import_date),
+            user_data=None,
+            base_revision=loaded.revision,
+        )
+    )
 
 
 def _change_database(store: SqliteLibraryStore, marker: str) -> None:
@@ -89,7 +134,7 @@ class TestCreatingBackup:
 
         assert backup_path is not None
         restored_store = SqliteLibraryStore(backup_path)
-        assert restored_store.load_or_none() == sample_import.snapshot
+        assert _load_snapshot(restored_store) == sample_import.snapshot
         assert restored_store.load_known_kindle_book_ids_or_none() == sample_import.known_kindle_book_ids
 
     def test_leaves_no_temporary_file(
@@ -106,7 +151,65 @@ class TestCreatingBackup:
         """写しても、元のデータベースの中身は変わらない。"""
         backup.back_up_if_changed(FIRST_BACKUP_TIME)
 
-        assert initialized_store.load_or_none() == sample_import.snapshot
+        assert _load_snapshot(initialized_store) == sample_import.snapshot
+
+
+class TestWritingBackupFile:
+    """写しのファイルの書き方。書いている途中のファイルが、写しとして見えないこと。"""
+
+    @pytest.fixture
+    def observed_renames(self, monkeypatch: pytest.MonkeyPatch) -> list[ObservedRename]:
+        """ファイルの名前の付け替えを、付け替える直前の様子を記録してから、そのまま実行させる。記録を返す。"""
+        renames: list[ObservedRename] = []
+        original_replace = Path.replace
+
+        def observe_and_replace(source: Path, destination: Path) -> Path:
+            renames.append(
+                ObservedRename(
+                    source_name=source.name,
+                    destination_name=Path(destination).name,
+                    destination_existed=Path(destination).exists(),
+                    source_integrity=_integrity_check(source),
+                    source_known_kindle_book_ids=SqliteLibraryStore(source).load_known_kindle_book_ids_or_none(),
+                )
+            )
+            return original_replace(source, destination)
+
+        monkeypatch.setattr(Path, "replace", observe_and_replace)
+        return renames
+
+    def test_backup_appears_under_its_name_only_after_being_written_completely(
+        self, initialized_store: SqliteLibraryStore, backup: SqliteBackup, observed_renames: list[ObservedRename]
+    ) -> None:
+        """写しは、途中の名前（.tmp）で、確定済みの中身をすべて書き終えてから、写しの名前に付け替える。"""
+        _change_database(initialized_store, "K-committed-just-before-backup")
+
+        backup.back_up_if_changed(FIRST_BACKUP_TIME)
+
+        assert observed_renames == [
+            ObservedRename(
+                source_name=FIRST_BACKUP_FILE_NAME + TEMPORARY_SUFFIX,
+                destination_name=FIRST_BACKUP_FILE_NAME,
+                destination_existed=False,
+                source_integrity=INTEGRITY_CHECK_OK,
+                source_known_kindle_book_ids=("K-committed-just-before-backup",),
+            )
+        ]
+
+    def test_backup_made_right_after_commit_is_intact_and_has_committed_content(
+        self, initialized_store: SqliteLibraryStore, backup: SqliteBackup
+    ) -> None:
+        """書き込みを確定した直後に写した写しは、壊れておらず、確定した中身を持つ。"""
+        _save_library_with_date(initialized_store, "committed-just-before-backup")
+        _change_database(initialized_store, "K-committed-just-before-backup")
+
+        backup_path = backup.back_up_if_changed(FIRST_BACKUP_TIME)
+
+        assert backup_path is not None
+        assert _integrity_check(backup_path) == INTEGRITY_CHECK_OK
+        restored_store = SqliteLibraryStore(backup_path)
+        assert _load_snapshot(restored_store).library.last_import_date == "committed-just-before-backup"
+        assert restored_store.load_known_kindle_book_ids_or_none() == ("K-committed-just-before-backup",)
 
 
 class TestSkippingUnchangedDatabase:
@@ -166,19 +269,6 @@ class TestSkippingUnchangedDatabase:
         assert second_path is not None
         assert SqliteLibraryStore(second_path).load_known_kindle_book_ids_or_none() == ("K-changed",)
 
-    def test_broken_latest_backup_is_replaced_by_new_one(
-        self, initialized_store: SqliteLibraryStore, backup: SqliteBackup, backup_dir: Path
-    ) -> None:
-        """いちばん新しい写しが壊れていたら、変わっていなくても作り直す。"""
-        first_path = backup.back_up_if_changed(_backup_time(0))
-        assert first_path is not None
-        first_path.write_bytes(b"broken backup " * 100)
-
-        second_path = backup.back_up_if_changed(_backup_time(1))
-
-        assert second_path is not None
-        assert SqliteLibraryStore(second_path).load_or_none() is not None
-
 
 class TestRestoredDatabase:
     """写しから戻したデータベースの扱い。戻した後に書き込むと、書き込みの回数が、前の写しと同じになることがある。"""
@@ -215,9 +305,7 @@ class TestRestoredDatabase:
         third_path = backup.back_up_if_changed(_backup_time(2))
 
         assert third_path is not None
-        restored_snapshot = SqliteLibraryStore(third_path).load_or_none()
-        assert restored_snapshot is not None
-        assert restored_snapshot.library.last_import_date == "saved-after-restore"
+        assert _load_snapshot(SqliteLibraryStore(third_path)).library.last_import_date == "saved-after-restore"
 
     def test_restored_database_without_new_write_is_backed_up_again(
         self, initialized_store: SqliteLibraryStore, backup: SqliteBackup, database_path: Path
@@ -374,6 +462,177 @@ class TestFailure:
             backup.back_up_if_changed(FIRST_BACKUP_TIME)
 
         assert isinstance(error_info.value.__cause__, sqlite3.Error)
+
+class TestFailureWhileWriting:
+    """写しを書いている途中で失敗したとき。残す数を 1 にして、古い写しを消す処理まで進めば分かるようにしてある。"""
+
+    @pytest.fixture
+    def single_backup(self, database_path: Path, backup_dir: Path) -> SqliteBackup:
+        return SqliteBackup(database_path, backup_dir, SINGLE_KEEP_COUNT)
+
+    @pytest.fixture
+    def existing_backup_path(self, initialized_store: SqliteLibraryStore, single_backup: SqliteBackup) -> Path:
+        """失敗させる前からある写し。データベースは、この写しの後に書き換えてある。"""
+        backup_path = single_backup.back_up_if_changed(_backup_time(0))
+        assert backup_path is not None
+        _change_database(initialized_store, "K-after-existing-backup")
+        return backup_path
+
+    @pytest.fixture
+    def failing_rename(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """ファイルの名前の付け替えを、OS の失敗にする。"""
+
+        def fail_to_replace(source: Path, destination: Path) -> Path:
+            raise OSError(f"名前を付け替えられません: {source} -> {destination}")
+
+        monkeypatch.setattr(Path, "replace", fail_to_replace)
+
+    @pytest.fixture
+    def blocked_temporary_file(self, backup_dir: Path, existing_backup_path: Path) -> None:
+        """次の写しが、書いている途中の名前（.tmp）で使う場所に、フォルダを置く。そこにはファイルを書けなくなる。"""
+        (backup_dir / (_backup_time(1).strftime("book_log-%Y%m%d-%H%M%S.sqlite3") + TEMPORARY_SUFFIX)).mkdir()
+
+    def test_failed_rename_raises_backup_error(
+        self, single_backup: SqliteBackup, existing_backup_path: Path, failing_rename: None
+    ) -> None:
+        """書き終えた後の名前の付け替えに失敗すると、OS の例外を原因に持つ BackupError になる。"""
+        with pytest.raises(BackupError) as error_info:
+            single_backup.back_up_if_changed(_backup_time(1))
+
+        assert isinstance(error_info.value.__cause__, OSError)
+
+    def test_failed_rename_leaves_no_new_backup_and_keeps_existing_one(
+        self, single_backup: SqliteBackup, backup_dir: Path, existing_backup_path: Path, failing_rename: None
+    ) -> None:
+        """名前の付け替えに失敗したら、写しの名前のファイルは増えず、前からある写しは消えず、中身も変わらない。"""
+        existing_backup_content = existing_backup_path.read_bytes()
+
+        with pytest.raises(BackupError):
+            single_backup.back_up_if_changed(_backup_time(1))
+
+        assert _backup_file_names(backup_dir) == [existing_backup_path.name]
+        assert existing_backup_path.read_bytes() == existing_backup_content
+
+    def test_unwritable_temporary_file_raises_backup_error(
+        self, single_backup: SqliteBackup, blocked_temporary_file: None
+    ) -> None:
+        """書いている途中の名前でファイルを書けないと、OS か sqlite3 の例外を原因に持つ BackupError になる。"""
+        with pytest.raises(BackupError) as error_info:
+            single_backup.back_up_if_changed(_backup_time(1))
+
+        assert isinstance(error_info.value.__cause__, (OSError, sqlite3.Error))
+
+    def test_unwritable_temporary_file_leaves_no_new_backup_and_keeps_existing_one(
+        self,
+        single_backup: SqliteBackup,
+        backup_dir: Path,
+        existing_backup_path: Path,
+        blocked_temporary_file: None,
+    ) -> None:
+        """書けなかったら、写しの名前のファイルは増えず、前からある写しは消えず、中身も変わらない。"""
+        existing_backup_content = existing_backup_path.read_bytes()
+
+        with pytest.raises(BackupError):
+            single_backup.back_up_if_changed(_backup_time(1))
+
+        assert _backup_file_names(backup_dir) == [existing_backup_path.name]
+        assert existing_backup_path.read_bytes() == existing_backup_content
+
+
+class TestBrokenLatestBackup:
+    """いちばん新しい写しを、SQLite のデータベースとして読めないとき。
+
+    読めない写しを数に入れたまま進むと、残す数を超えた分として、読める写しのほうが消えてしまう。
+    """
+
+    BROKEN_CONTENT_CASES = pytest.mark.parametrize(
+        "broken_content",
+        [b"broken backup " * 100, b""],
+        ids=["not_a_database", "empty_file"],
+    )
+
+    @pytest.fixture
+    def readable_backup_path(self, initialized_store: SqliteLibraryStore, backup: SqliteBackup) -> Path:
+        """読める写し。この後に作る写しより古い。"""
+        backup_path = backup.back_up_if_changed(_backup_time(0))
+        assert backup_path is not None
+        return backup_path
+
+    @pytest.fixture
+    def latest_backup_path(
+        self, initialized_store: SqliteLibraryStore, backup: SqliteBackup, readable_backup_path: Path
+    ) -> Path:
+        """いちばん新しい写し。テストが、中身を壊して使う。"""
+        _change_database(initialized_store, "K-before-latest-backup")
+        backup_path = backup.back_up_if_changed(_backup_time(1))
+        assert backup_path is not None
+        return backup_path
+
+    @BROKEN_CONTENT_CASES
+    def test_raises_backup_error_caused_by_sqlite_error(
+        self, backup: SqliteBackup, latest_backup_path: Path, broken_content: bytes
+    ) -> None:
+        """データベースが前の写しから変わっていなくても、sqlite3 の例外を原因に持つ BackupError になる。"""
+        latest_backup_path.write_bytes(broken_content)
+
+        with pytest.raises(BackupError) as error_info:
+            backup.back_up_if_changed(_backup_time(2))
+
+        assert isinstance(error_info.value.__cause__, sqlite3.DatabaseError)
+
+    def test_error_message_names_broken_backup(self, backup: SqliteBackup, latest_backup_path: Path) -> None:
+        """どのファイルを確かめればよいかが分かるように、メッセージに、読めない写しのパスを含める。"""
+        latest_backup_path.write_bytes(b"broken backup " * 100)
+
+        with pytest.raises(BackupError) as error_info:
+            backup.back_up_if_changed(_backup_time(2))
+
+        assert str(latest_backup_path) in str(error_info.value)
+
+    @BROKEN_CONTENT_CASES
+    @pytest.mark.parametrize("keep_count", [SINGLE_KEEP_COUNT, KEEP_COUNT], ids=["keep_one", "keep_two"])
+    def test_changed_database_is_not_backed_up_and_no_backup_is_removed(
+        self,
+        initialized_store: SqliteLibraryStore,
+        database_path: Path,
+        backup_dir: Path,
+        readable_backup_path: Path,
+        latest_backup_path: Path,
+        broken_content: bytes,
+        keep_count: int,
+    ) -> None:
+        """データベースが変わっていて、残す数を超える数の写しがあっても、新しい写しを作らず、今ある写しを 1 つも消さない。"""
+        latest_backup_path.write_bytes(broken_content)
+        readable_backup_content = readable_backup_path.read_bytes()
+        _change_database(initialized_store, "K-after-latest-backup")
+        limited_backup = SqliteBackup(database_path, backup_dir, keep_count)
+
+        with pytest.raises(BackupError):
+            limited_backup.back_up_if_changed(_backup_time(2))
+
+        assert _file_names(backup_dir) == [readable_backup_path.name, latest_backup_path.name]
+        assert readable_backup_path.read_bytes() == readable_backup_content
+        assert latest_backup_path.read_bytes() == broken_content
+
+    def test_broken_older_backup_does_not_stop_backup(
+        self,
+        initialized_store: SqliteLibraryStore,
+        backup: SqliteBackup,
+        readable_backup_path: Path,
+        latest_backup_path: Path,
+    ) -> None:
+        """読めないのが、いちばん新しい写しでなければ、今までどおり写す。"""
+        readable_backup_path.write_bytes(b"broken backup " * 100)
+        _change_database(initialized_store, "K-after-latest-backup")
+
+        third_path = backup.back_up_if_changed(_backup_time(2))
+
+        assert third_path is not None
+        assert SqliteLibraryStore(third_path).load_known_kindle_book_ids_or_none() == ("K-after-latest-backup",)
+
+
+class TestInvalidKeepCount:
+    """残す数の指定が正しくないとき。"""
 
     @pytest.mark.parametrize("keep_count", [0, -1], ids=["zero", "negative"])
     def test_keep_count_below_one_is_rejected(self, database_path: Path, backup_dir: Path, keep_count: int) -> None:

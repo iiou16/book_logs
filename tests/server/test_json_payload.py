@@ -6,17 +6,22 @@ import pytest
 
 from server.adapters.json_payload import (
     known_kindle_book_ids_to_json,
+    loaded_snapshot_to_json,
     parse_known_kindle_book_ids_body,
     parse_library,
     parse_snapshot_changes,
     parse_snapshot_import,
     parse_user_data,
-    snapshot_to_json,
+    revision_to_json,
 )
 from server.domain.errors import InvalidStoredDataError
-from server.domain.stored_data import SnapshotImport
+from server.domain.stored_data import LoadedSnapshot, SnapshotImport
 
 IMPORT_BODY_FIELDS = ("library", "userData", "knownKindleBookIds", "replaceExisting")
+BASE_REVISION = "revision-read-before-editing"
+"""変更の元にした版の例。"""
+LOADED_REVISION = "revision-of-loaded-snapshot"
+"""保存先から読んだ版の例。"""
 
 
 class TestParseSnapshotChanges:
@@ -26,7 +31,9 @@ class TestParseSnapshotChanges:
         self, library_json: dict[str, Any], user_data_json: dict[str, Any]
     ) -> None:
         """library と userData の両方があれば、両方を読む。"""
-        changes = parse_snapshot_changes({"library": library_json, "userData": user_data_json})
+        changes = parse_snapshot_changes(
+            {"baseRevision": BASE_REVISION, "library": library_json, "userData": user_data_json}
+        )
 
         assert changes.library is not None
         assert changes.user_data is not None
@@ -35,32 +42,57 @@ class TestParseSnapshotChanges:
 
     def test_library_only_leaves_user_data_none(self, library_json: dict[str, Any]) -> None:
         """library だけなら、ユーザーデータは「変わっていない」（None）になる。"""
-        changes = parse_snapshot_changes({"library": library_json})
+        changes = parse_snapshot_changes({"baseRevision": BASE_REVISION, "library": library_json})
 
         assert changes.library is not None
         assert changes.user_data is None
 
     def test_user_data_only_leaves_library_none(self, user_data_json: dict[str, Any]) -> None:
         """userData だけなら、蔵書は「変わっていない」（None）になる。"""
-        changes = parse_snapshot_changes({"userData": user_data_json})
+        changes = parse_snapshot_changes({"baseRevision": BASE_REVISION, "userData": user_data_json})
 
         assert changes.library is None
         assert changes.user_data is not None
 
+    def test_reads_base_revision(self, library_json: dict[str, Any]) -> None:
+        """baseRevision を、変更の元にした版として読む。"""
+        changes = parse_snapshot_changes({"baseRevision": BASE_REVISION, "library": library_json})
+
+        assert changes.base_revision == BASE_REVISION
+
     def test_unknown_field_is_rejected(self, library_json: dict[str, Any]) -> None:
         """知らない項目があれば断る（項目名の書き誤りを、黙って捨てない）。"""
         with pytest.raises(InvalidStoredDataError):
-            parse_snapshot_changes({"library": library_json, "userdata": {}})
+            parse_snapshot_changes({"baseRevision": BASE_REVISION, "library": library_json, "userdata": {}})
 
     @pytest.mark.parametrize(
         "body",
-        [{}, [], None, "library"],
-        ids=["empty_object", "array", "null", "string"],
+        [{"baseRevision": BASE_REVISION}, {}, [], None, "library"],
+        ids=["base_revision_only", "empty_object", "array", "null", "string"],
     )
     def test_body_without_any_change_is_rejected(self, body: Any) -> None:
         """library も userData もない本文と、オブジェクトでない本文は断る。"""
         with pytest.raises(InvalidStoredDataError):
             parse_snapshot_changes(body)
+
+    def test_missing_base_revision_is_rejected(
+        self, library_json: dict[str, Any], user_data_json: dict[str, Any]
+    ) -> None:
+        """baseRevision は省けない（元にした版が分からない変更を、照らし合わせずに保存しない）。"""
+        with pytest.raises(InvalidStoredDataError):
+            parse_snapshot_changes({"library": library_json, "userData": user_data_json})
+
+    @pytest.mark.parametrize(
+        "base_revision",
+        ["", None, 1, True, [BASE_REVISION], {"revision": BASE_REVISION}],
+        ids=["empty_string", "null", "number", "boolean", "array", "object"],
+    )
+    def test_base_revision_other_than_non_empty_string_is_rejected(
+        self, library_json: dict[str, Any], base_revision: Any
+    ) -> None:
+        """baseRevision が、空でない文字列でなければ断る。"""
+        with pytest.raises(InvalidStoredDataError):
+            parse_snapshot_changes({"baseRevision": base_revision, "library": library_json})
 
 
 class TestParseLibrary:
@@ -330,21 +362,30 @@ class TestResponseConversion:
 
     def test_snapshot_before_import_is_not_initialized(self) -> None:
         """取り込み前は、initialized が false だけの応答になる。"""
-        assert snapshot_to_json(None) == {"initialized": False}
+        assert loaded_snapshot_to_json(None) == {"initialized": False}
 
-    def test_snapshot_after_import_has_library_and_user_data(
+    def test_snapshot_after_import_has_revision_library_and_user_data(
         self, sample_import: SnapshotImport, library_json: dict[str, Any], user_data_json: dict[str, Any]
     ) -> None:
-        """取り込み後は、読み取った本文と同じ library と userData を返す。"""
-        response = snapshot_to_json(sample_import.snapshot)
+        """取り込み後は、読んだ版と、読み取った本文と同じ library と userData を返す。"""
+        response = loaded_snapshot_to_json(LoadedSnapshot(snapshot=sample_import.snapshot, revision=LOADED_REVISION))
 
-        assert response == {"initialized": True, "library": library_json, "userData": user_data_json}
+        assert response == {
+            "initialized": True,
+            "revision": LOADED_REVISION,
+            "library": library_json,
+            "userData": user_data_json,
+        }
 
     def test_library_metadata_has_only_last_import_date(self, sample_import: SnapshotImport) -> None:
         """冊数の集計は本から数え直せるので、metadata には lastImportDate だけを入れる。"""
-        response = snapshot_to_json(sample_import.snapshot)
+        response = loaded_snapshot_to_json(LoadedSnapshot(snapshot=sample_import.snapshot, revision=LOADED_REVISION))
 
         assert list(response["library"]["metadata"]) == ["lastImportDate"]
+
+    def test_revision_is_wrapped_in_object(self) -> None:
+        """保存と取り込みの応答は、版を revision に入れたオブジェクトになる。"""
+        assert revision_to_json(LOADED_REVISION) == {"revision": LOADED_REVISION}
 
     def test_never_saved_known_kindle_book_ids_is_null(self) -> None:
         """確かめ済みの ID を 1 度も保存していなければ、bookIds は null になる。"""

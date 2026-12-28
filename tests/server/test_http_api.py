@@ -16,10 +16,16 @@ from typing import Any, Protocol
 import pytest
 
 from server.adapters.sqlite_library_store import SqliteLibraryStore
-from server.domain.errors import DatabaseAccessError
-from server.domain.stored_data import SnapshotChanges, SnapshotImport, StoredSnapshot
+from server.domain.errors import (
+    DatabaseAccessError,
+    InvalidStoredDataError,
+    StoreAlreadyInitializedError,
+    StoreConflictError,
+    StoreNotInitializedError,
+)
+from server.domain.stored_data import LoadedSnapshot, SnapshotChanges, SnapshotImport, StoredSnapshot
 from server.usecases.ports import LibraryStore
-from server.web.http_handler import MAX_REQUEST_BODY_BYTES, create_request_handler_class
+from server.web.http_handler import FORBIDDEN_HOST_MESSAGE, MAX_REQUEST_BODY_BYTES, create_request_handler_class
 
 LOOPBACK_HOST = "127.0.0.1"
 REQUEST_TIMEOUT_SECONDS = 10
@@ -34,6 +40,19 @@ ONLY_LOOPBACK_ADDRESS = frozenset({LOOPBACK_HOST})
 LOOPBACK_HOST_NAMES = frozenset({LOOPBACK_HOST, "localhost", "::1"})
 """この PC の中から開くときの名前とアドレス。Host の確かめのテストで、サーバーに許す。"""
 FORBIDDEN_HOST_NAME = "evil.example"
+ALLOWED_HOSTS_SETTING_NAME = "BOOK_LOG_ALLOWED_HOSTS"
+"""開くときに使ってよい名前を足す設定の名前。Host を断るときの API の文で、利用者に知らせる。"""
+UNISSUED_REVISION = "revision-never-issued"
+"""サーバーが 1 度も返していない版。"""
+DATABASE_FAILURE_DETAIL = "database-failure-detail-for-terminal"
+TRACEBACK_HEADER = "Traceback (most recent call last)"
+"""Python が、例外の経路を書き出すときの最初の行。"""
+UNPAIRED_SURROGATE_TEXT = "x\ud83d"
+"""絵文字の途中で切れた文字列。対になっていないサロゲートで終わるので、UTF-8 にできない。"""
+EMOJI = "\U0001f600"
+"""JSON では、対になったサロゲート（\\ud83d\\ude00）で書ける絵文字。"""
+TOO_MANY_DIGITS = 5000
+"""Python が、文字列から整数に読むのを断る桁数（既定の上限は 4300 桁）。"""
 
 
 @dataclass(frozen=True)
@@ -71,13 +90,13 @@ class RaisingLibraryStore:
     def __init__(self, error: Exception) -> None:
         self._error = error
 
-    def load_or_none(self) -> StoredSnapshot | None:
+    def load_or_none(self) -> LoadedSnapshot | None:
         raise self._error
 
-    def save(self, changes: SnapshotChanges) -> None:
+    def save(self, changes: SnapshotChanges) -> str:
         raise self._error
 
-    def import_snapshot(self, snapshot_import: SnapshotImport) -> None:
+    def import_snapshot(self, snapshot_import: SnapshotImport) -> str:
         raise self._error
 
     def load_known_kindle_book_ids_or_none(self) -> tuple[str, ...] | None:
@@ -115,6 +134,33 @@ def _send_json(
 ) -> HttpResponse:
     encoded = json.dumps(body, ensure_ascii=False).encode("utf-8")
     return _send(address, method, path, encoded, {**JSON_HEADERS, **(extra_headers or {})})
+
+
+def _send_ascii_json(address: ServerAddress, method: str, path: str, body: Any) -> HttpResponse:
+    """本文を、ASCII でない文字を \\uXXXX の形に書いた JSON にして送る。
+
+    対になっていないサロゲートは UTF-8 にできないので、そのままの文字では送れない。
+    """
+    return _send(address, method, path, json.dumps(body, ensure_ascii=True).encode("ascii"), JSON_HEADERS)
+
+
+def _current_revision(address: ServerAddress) -> str:
+    """読み込みの API で、蔵書とユーザーデータの今の版を読む。"""
+    revision = _send(address, "GET", "/api/library").json()["revision"]
+    assert isinstance(revision, str)
+    return revision
+
+
+def _single_book_library_json(book_id: str) -> dict[str, Any]:
+    """渡した ID の本を 1 冊だけ持つ、本文の library の形の値。"""
+    return {"books": [{"bookId": book_id}], "metadata": {"lastImportDate": None}}
+
+
+def _load_snapshot(store: SqliteLibraryStore) -> StoredSnapshot:
+    """保存されている蔵書とユーザーデータを読む。取り込み前なら失敗にする。"""
+    loaded = store.load_or_none()
+    assert loaded is not None
+    return loaded.snapshot
 
 
 def _send_raw(
@@ -245,14 +291,26 @@ class TestGetLibrary:
         assert response.status == HTTPStatus.OK
         assert response.json() == {"initialized": False}
 
-    def test_after_import_returns_library_and_user_data(
-        self, initialized_api: ServerAddress, library_json: dict[str, Any], user_data_json: dict[str, Any]
+    def test_after_import_returns_revision_library_and_user_data(
+        self,
+        initialized_api: ServerAddress,
+        initialized_store: SqliteLibraryStore,
+        library_json: dict[str, Any],
+        user_data_json: dict[str, Any],
     ) -> None:
-        """取り込み後は、200 で、取り込んだ library と userData を返す。"""
+        """取り込み後は、200 で、保存先の今の版と、取り込んだ library と userData を返す。"""
+        loaded = initialized_store.load_or_none()
+        assert loaded is not None
+
         response = _send(initialized_api, "GET", "/api/library")
 
         assert response.status == HTTPStatus.OK
-        assert response.json() == {"initialized": True, "library": library_json, "userData": user_data_json}
+        assert response.json() == {
+            "initialized": True,
+            "revision": loaded.revision,
+            "library": library_json,
+            "userData": user_data_json,
+        }
 
     def test_response_is_json_and_not_cached(self, empty_api: ServerAddress) -> None:
         """応答は JSON で、キャッシュさせない。"""
@@ -278,13 +336,34 @@ class TestGetLibrary:
 class TestPutLibrary:
     """PUT /api/library。"""
 
-    def test_returns_no_content(self, initialized_api: ServerAddress, library_json: dict[str, Any]) -> None:
-        """保存できたら、本文のない 204 を、キャッシュさせない指定で返す。"""
-        response = _send_json(initialized_api, "PUT", "/api/library", {"library": library_json})
+    def test_returns_new_revision(self, initialized_api: ServerAddress, library_json: dict[str, Any]) -> None:
+        """保存できたら、200 で、新しい版だけを持つ JSON を、キャッシュさせない指定で返す。"""
+        base_revision = _current_revision(initialized_api)
 
-        assert response.status == HTTPStatus.NO_CONTENT
-        assert response.body == b""
+        response = _send_json(
+            initialized_api, "PUT", "/api/library", {"baseRevision": base_revision, "library": library_json}
+        )
+
+        assert response.status == HTTPStatus.OK
+        assert response.headers.get_content_type() == "application/json"
         assert response.headers["Cache-Control"] == "no-store"
+        body = response.json()
+        assert list(body) == ["revision"]
+        assert isinstance(body["revision"], str)
+        assert body["revision"] not in ("", base_revision)
+
+    def test_returned_revision_is_one_that_get_returns(
+        self, initialized_api: ServerAddress, library_json: dict[str, Any]
+    ) -> None:
+        """保存の応答の版は、その後に読み込みの API が返す版と同じである。"""
+        response = _send_json(
+            initialized_api,
+            "PUT",
+            "/api/library",
+            {"baseRevision": _current_revision(initialized_api), "library": library_json},
+        )
+
+        assert _current_revision(initialized_api) == response.json()["revision"]
 
     def test_library_only_is_saved_and_user_data_kept(
         self, initialized_api: ServerAddress, user_data_json: dict[str, Any]
@@ -292,7 +371,12 @@ class TestPutLibrary:
         """library だけを送ると、蔵書が変わり、ユーザーデータは残る。"""
         new_library = {"books": [{"bookId": "B-only", "title": "1 冊だけ"}], "metadata": {"lastImportDate": None}}
 
-        _send_json(initialized_api, "PUT", "/api/library", {"library": new_library})
+        _send_json(
+            initialized_api,
+            "PUT",
+            "/api/library",
+            {"baseRevision": _current_revision(initialized_api), "library": new_library},
+        )
 
         saved = _send(initialized_api, "GET", "/api/library").json()
         assert saved["library"] == new_library
@@ -304,7 +388,12 @@ class TestPutLibrary:
         """userData だけを送ると、ユーザーデータが変わり、蔵書は残る。"""
         new_user_data = {"bookshelves": [], "notes": {"B-zeta": {"memo": "書き換えた"}}, "seriesOverrides": {}}
 
-        _send_json(initialized_api, "PUT", "/api/library", {"userData": new_user_data})
+        _send_json(
+            initialized_api,
+            "PUT",
+            "/api/library",
+            {"baseRevision": _current_revision(initialized_api), "userData": new_user_data},
+        )
 
         saved = _send(initialized_api, "GET", "/api/library").json()
         assert saved["userData"] == new_user_data
@@ -318,37 +407,173 @@ class TestPutLibrary:
             initialized_api,
             "PUT",
             "/api/library",
-            {"library": library_json},
+            {"baseRevision": _current_revision(initialized_api), "library": library_json},
             {"Content-Type": "application/json; charset=utf-8"},
         )
 
-        assert response.status == HTTPStatus.NO_CONTENT
+        assert response.status == HTTPStatus.OK
 
     def test_before_import_is_conflict(self, empty_api: ServerAddress, library_json: dict[str, Any]) -> None:
         """取り込み前に呼ぶと、409 の not_initialized を返す。"""
-        response = _send_json(empty_api, "PUT", "/api/library", {"library": library_json})
+        response = _send_json(
+            empty_api, "PUT", "/api/library", {"baseRevision": UNISSUED_REVISION, "library": library_json}
+        )
 
         _assert_failure(response, HTTPStatus.CONFLICT, "not_initialized")
+
+
+class TestPutLibraryRevision:
+    """PUT /api/library の、版の照らし合わせ。ほかのタブやブラウザが書き換えた内容を、上書きしないこと。"""
+
+    def test_stale_revision_is_conflict(self, initialized_api: ServerAddress) -> None:
+        """サーバーの今の版と違う baseRevision の保存は、409 の conflict を返す。"""
+        response = _send_json(
+            initialized_api,
+            "PUT",
+            "/api/library",
+            {"baseRevision": UNISSUED_REVISION, "library": _single_book_library_json("B-stale")},
+        )
+
+        _assert_failure(response, HTTPStatus.CONFLICT, "conflict")
+
+    def test_second_save_from_same_revision_is_conflict(self, initialized_api: ServerAddress) -> None:
+        """同じ版を元にした 2 つの保存のうち、2 つ目は、409 の conflict を返す。"""
+        base_revision = _current_revision(initialized_api)
+        _send_json(
+            initialized_api,
+            "PUT",
+            "/api/library",
+            {"baseRevision": base_revision, "library": _single_book_library_json("B-first")},
+        )
+
+        response = _send_json(
+            initialized_api,
+            "PUT",
+            "/api/library",
+            {"baseRevision": base_revision, "library": _single_book_library_json("B-second")},
+        )
+
+        _assert_failure(response, HTTPStatus.CONFLICT, "conflict")
+
+    def test_rejected_save_keeps_content_and_revision_of_first_save(
+        self, initialized_api: ServerAddress, user_data_json: dict[str, Any]
+    ) -> None:
+        """断った 2 つ目の保存は何も変えず、1 つ目の保存の内容と版が残る。"""
+        base_revision = _current_revision(initialized_api)
+        first_library = _single_book_library_json("B-first")
+        first_revision = _send_json(
+            initialized_api, "PUT", "/api/library", {"baseRevision": base_revision, "library": first_library}
+        ).json()["revision"]
+
+        _send_json(
+            initialized_api,
+            "PUT",
+            "/api/library",
+            {
+                "baseRevision": base_revision,
+                "library": _single_book_library_json("B-second"),
+                "userData": {"bookshelves": [], "notes": {}, "seriesOverrides": {}},
+            },
+        )
+
+        assert _send(initialized_api, "GET", "/api/library").json() == {
+            "initialized": True,
+            "revision": first_revision,
+            "library": first_library,
+            "userData": user_data_json,
+        }
+
+    def test_save_with_returned_revision_is_accepted(self, initialized_api: ServerAddress) -> None:
+        """保存の応答の版を baseRevision にすれば、読み直さずに、続けて保存できる。"""
+        second_library = _single_book_library_json("B-second")
+        first_revision = _send_json(
+            initialized_api,
+            "PUT",
+            "/api/library",
+            {"baseRevision": _current_revision(initialized_api), "library": _single_book_library_json("B-first")},
+        ).json()["revision"]
+
+        response = _send_json(
+            initialized_api, "PUT", "/api/library", {"baseRevision": first_revision, "library": second_library}
+        )
+
+        assert response.status == HTTPStatus.OK
+        assert _send(initialized_api, "GET", "/api/library").json()["library"] == second_library
+
+    def test_save_with_revision_returned_by_import_is_accepted(
+        self, empty_api: ServerAddress, import_body: dict[str, Any]
+    ) -> None:
+        """取り込みの応答の版を baseRevision にすれば、読み直さずに保存できる。"""
+        first_library = _single_book_library_json("B-first")
+        imported_revision = _send_json(empty_api, "POST", "/api/import", import_body).json()["revision"]
+
+        response = _send_json(
+            empty_api, "PUT", "/api/library", {"baseRevision": imported_revision, "library": first_library}
+        )
+
+        assert response.status == HTTPStatus.OK
+        assert _send(empty_api, "GET", "/api/library").json()["library"] == first_library
+
+    def test_save_with_previous_revision_is_accepted_after_saving_known_kindle_book_ids(
+        self, initialized_api: ServerAddress
+    ) -> None:
+        """確かめ済みの ID を保存した後も、その前に読んだ版を baseRevision にして保存できる。"""
+        first_library = _single_book_library_json("B-first")
+        base_revision = _current_revision(initialized_api)
+        _send_json(initialized_api, "PUT", "/api/known-kindle-book-ids", {"bookIds": ["K-9"]})
+
+        response = _send_json(
+            initialized_api, "PUT", "/api/library", {"baseRevision": base_revision, "library": first_library}
+        )
+
+        assert response.status == HTTPStatus.OK
+        assert _send(initialized_api, "GET", "/api/library").json()["library"] == first_library
+
+    def test_save_with_previous_revision_is_conflict_after_replacing_import(
+        self, initialized_api: ServerAddress, import_body: dict[str, Any]
+    ) -> None:
+        """置き換えの取り込みの後は、その前に読んだ版を baseRevision にした保存を断り、取り込んだ内容が残る。"""
+        base_revision = _current_revision(initialized_api)
+        import_body["replaceExisting"] = True
+        import_body["library"] = _single_book_library_json("B-imported")
+        _send_json(initialized_api, "POST", "/api/import", import_body)
+
+        response = _send_json(
+            initialized_api,
+            "PUT",
+            "/api/library",
+            {"baseRevision": base_revision, "library": _single_book_library_json("B-stale")},
+        )
+
+        _assert_failure(response, HTTPStatus.CONFLICT, "conflict")
+        assert _send(initialized_api, "GET", "/api/library").json()["library"] == import_body["library"]
 
 
 class TestPostImport:
     """POST /api/import。"""
 
-    def test_returns_no_content(self, empty_api: ServerAddress, import_body: dict[str, Any]) -> None:
-        """取り込めたら、本文のない 204 を、キャッシュさせない指定で返す。"""
+    def test_returns_new_revision(self, empty_api: ServerAddress, import_body: dict[str, Any]) -> None:
+        """取り込めたら、200 で、新しい版だけを持つ JSON を、キャッシュさせない指定で返す。"""
         response = _send_json(empty_api, "POST", "/api/import", import_body)
 
-        assert response.status == HTTPStatus.NO_CONTENT
-        assert response.body == b""
+        assert response.status == HTTPStatus.OK
+        assert response.headers.get_content_type() == "application/json"
         assert response.headers["Cache-Control"] == "no-store"
+        body = response.json()
+        assert list(body) == ["revision"]
+        assert isinstance(body["revision"], str)
+        assert body["revision"] != ""
 
-    def test_imported_data_is_readable(self, empty_api: ServerAddress, import_body: dict[str, Any]) -> None:
-        """取り込んだ蔵書とユーザーデータを、読み込みの API で読める。"""
-        _send_json(empty_api, "POST", "/api/import", import_body)
+    def test_imported_data_is_readable_with_returned_revision(
+        self, empty_api: ServerAddress, import_body: dict[str, Any]
+    ) -> None:
+        """取り込んだ蔵書とユーザーデータを、取り込みの応答と同じ版で、読み込みの API で読める。"""
+        imported_revision = _send_json(empty_api, "POST", "/api/import", import_body).json()["revision"]
 
         saved = _send(empty_api, "GET", "/api/library").json()
         assert saved == {
             "initialized": True,
+            "revision": imported_revision,
             "library": import_body["library"],
             "userData": import_body["userData"],
         }
@@ -373,16 +598,28 @@ class TestPostImport:
     def test_second_import_with_replace_replaces_data(
         self, initialized_api: ServerAddress, import_body: dict[str, Any]
     ) -> None:
-        """取り込み済みでも replaceExisting が true なら、204 で中身が置き換わる。"""
+        """取り込み済みでも replaceExisting が true なら、200 で中身が置き換わる。"""
         import_body["replaceExisting"] = True
         import_body["library"] = {"books": [], "metadata": {"lastImportDate": None}}
         import_body["knownKindleBookIds"] = None
 
         response = _send_json(initialized_api, "POST", "/api/import", import_body)
 
-        assert response.status == HTTPStatus.NO_CONTENT
+        assert response.status == HTTPStatus.OK
         assert _send(initialized_api, "GET", "/api/library").json()["library"] == import_body["library"]
         assert _send(initialized_api, "GET", "/api/known-kindle-book-ids").json() == {"bookIds": None}
+
+    def test_second_import_with_replace_returns_other_revision(
+        self, initialized_api: ServerAddress, import_body: dict[str, Any]
+    ) -> None:
+        """置き換えの取り込みの応答の版は、取り込む前の版とは別の値で、その後に読める版と同じである。"""
+        revision_before = _current_revision(initialized_api)
+        import_body["replaceExisting"] = True
+
+        imported_revision = _send_json(initialized_api, "POST", "/api/import", import_body).json()["revision"]
+
+        assert imported_revision != revision_before
+        assert _current_revision(initialized_api) == imported_revision
 
 
 class TestKnownKindleBookIds:
@@ -404,6 +641,14 @@ class TestKnownKindleBookIds:
         assert response.body == b""
         assert response.headers["Cache-Control"] == "no-store"
 
+    def test_put_keeps_revision_of_library(self, initialized_api: ServerAddress) -> None:
+        """確かめ済みの ID の保存では、蔵書とユーザーデータの版は変わらない。"""
+        revision_before = _current_revision(initialized_api)
+
+        _send_json(initialized_api, "PUT", "/api/known-kindle-book-ids", {"bookIds": ["K-9"]})
+
+        assert _current_revision(initialized_api) == revision_before
+
     def test_put_then_get_returns_saved_ids(self, empty_api: ServerAddress) -> None:
         """保存した ID を、保存した順のまま読める。"""
         _send_json(empty_api, "PUT", "/api/known-kindle-book-ids", {"bookIds": ["K-3", "K-1"]})
@@ -422,8 +667,26 @@ class TestInvalidRequest:
 
     @pytest.mark.parametrize(
         "body",
-        [b"{not json", b"", b"\xff\xfe\x00", b'{"library": NaN}', b'{"library": 1e999}'],
-        ids=["broken_json", "empty_body", "not_utf8", "nan_constant", "number_out_of_range"],
+        [
+            b"{not json",
+            b"",
+            b"\xff\xfe\x00",
+            b'{"library": NaN}',
+            b'{"library": 1e999}',
+            b'{"library": ' + b"1" * TOO_MANY_DIGITS + b"}",
+            b'{"library": "x\\ud83d"}',
+            b'{"library": "\\ude00x"}',
+        ],
+        ids=[
+            "broken_json",
+            "empty_body",
+            "not_utf8",
+            "nan_constant",
+            "number_out_of_range",
+            "integer_with_too_many_digits",
+            "unpaired_high_surrogate",
+            "unpaired_low_surrogate",
+        ],
     )
     def test_unreadable_body_is_bad_request(self, initialized_api: ServerAddress, body: bytes) -> None:
         """本文を JSON として読めないと、400 の invalid_request を返す。"""
@@ -434,13 +697,43 @@ class TestInvalidRequest:
     @pytest.mark.parametrize(
         ("method", "path", "body"),
         [
-            ("PUT", "/api/library", {}),
-            ("PUT", "/api/library", {"library": {"books": []}}),
-            ("PUT", "/api/library", {"library": {"books": [], "metadata": {"lastImportDate": None}}, "extra": 1}),
+            ("PUT", "/api/library", {"baseRevision": UNISSUED_REVISION}),
+            ("PUT", "/api/library", {"baseRevision": UNISSUED_REVISION, "library": {"books": []}}),
             (
                 "PUT",
                 "/api/library",
-                {"library": {"books": [{"bookId": "B-1"}, {"bookId": "B-1"}], "metadata": {"lastImportDate": None}}},
+                {
+                    "baseRevision": UNISSUED_REVISION,
+                    "library": {"books": [], "metadata": {"lastImportDate": None}},
+                    "extra": 1,
+                },
+            ),
+            (
+                "PUT",
+                "/api/library",
+                {
+                    "baseRevision": UNISSUED_REVISION,
+                    "library": {
+                        "books": [{"bookId": "B-1"}, {"bookId": "B-1"}],
+                        "metadata": {"lastImportDate": None},
+                    },
+                },
+            ),
+            ("PUT", "/api/library", {"library": {"books": [], "metadata": {"lastImportDate": None}}}),
+            (
+                "PUT",
+                "/api/library",
+                {"baseRevision": "", "library": {"books": [], "metadata": {"lastImportDate": None}}},
+            ),
+            (
+                "PUT",
+                "/api/library",
+                {"baseRevision": None, "library": {"books": [], "metadata": {"lastImportDate": None}}},
+            ),
+            (
+                "PUT",
+                "/api/library",
+                {"baseRevision": 1, "library": {"books": [], "metadata": {"lastImportDate": None}}},
             ),
             ("POST", "/api/import", {"library": {"books": [], "metadata": {"lastImportDate": None}}}),
             ("PUT", "/api/known-kindle-book-ids", {"bookIds": ["K-1", "K-1"]}),
@@ -451,6 +744,10 @@ class TestInvalidRequest:
             "put_library_missing_metadata",
             "put_library_unknown_field",
             "put_library_duplicated_book_id",
+            "put_library_without_base_revision",
+            "put_library_empty_base_revision",
+            "put_library_null_base_revision",
+            "put_library_number_base_revision",
             "post_import_missing_fields",
             "put_known_ids_duplicated",
             "put_known_ids_null",
@@ -459,7 +756,7 @@ class TestInvalidRequest:
     def test_wrong_shape_is_bad_request(
         self, initialized_api: ServerAddress, method: str, path: str, body: Any
     ) -> None:
-        """本文の形が違う、本の ID が重なる、などは、400 の invalid_request を返す。"""
+        """本文の形が違う、本の ID が重なる、baseRevision がないか空でない文字列でない、などは、400 の invalid_request を返す。"""
         response = _send_json(initialized_api, method, path, body)
 
         _assert_failure(response, HTTPStatus.BAD_REQUEST, "invalid_request")
@@ -469,13 +766,29 @@ class TestInvalidRequest:
     ) -> None:
         """断った本文は、保存されている内容を変えない。"""
         library_json["books"].append({"bookId": "B-zeta"})
+        revision_before = _current_revision(initialized_api)
 
-        _send_json(initialized_api, "PUT", "/api/library", {"library": library_json, "userData": user_data_json})
+        _send_json(
+            initialized_api,
+            "PUT",
+            "/api/library",
+            {"baseRevision": revision_before, "library": library_json, "userData": user_data_json},
+        )
 
-        saved_book_ids = [
-            book["bookId"] for book in _send(initialized_api, "GET", "/api/library").json()["library"]["books"]
-        ]
-        assert saved_book_ids == ["B-zeta", "B-alpha", "B-mid"]
+        saved = _send(initialized_api, "GET", "/api/library").json()
+        assert [book["bookId"] for book in saved["library"]["books"]] == ["B-zeta", "B-alpha", "B-mid"]
+        assert saved["revision"] == revision_before
+
+    def test_save_without_base_revision_changes_nothing(
+        self, initialized_api: ServerAddress, initialized_store: SqliteLibraryStore, sample_import: SnapshotImport
+    ) -> None:
+        """baseRevision のない保存は、400 で断り、照らし合わせずに保存することはしない。"""
+        response = _send_json(
+            initialized_api, "PUT", "/api/library", {"library": _single_book_library_json("B-unchecked")}
+        )
+
+        _assert_failure(response, HTTPStatus.BAD_REQUEST, "invalid_request")
+        assert _load_snapshot(initialized_store) == sample_import.snapshot
 
     @pytest.mark.parametrize(
         "headers",
@@ -512,6 +825,152 @@ class TestInvalidRequest:
         response = _send_raw(initialized_api, "PUT", "/api/library", headers)
 
         _assert_failure(response, HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "invalid_request")
+
+
+class TestUnstorableText:
+    """絵文字の途中で切れた文字列（対になっていないサロゲート）を含む本文。データベースに書けないので、読む時点で断る。"""
+
+    UNSTORABLE_BODY_CASES = pytest.mark.parametrize(
+        ("method", "path", "make_body"),
+        [
+            (
+                "PUT",
+                "/api/library",
+                lambda revision: {
+                    "baseRevision": revision,
+                    "library": {
+                        "books": [{"bookId": "B-1", "title": UNPAIRED_SURROGATE_TEXT}],
+                        "metadata": {"lastImportDate": None},
+                    },
+                },
+            ),
+            (
+                "PUT",
+                "/api/library",
+                lambda revision: {
+                    "baseRevision": revision,
+                    "userData": {
+                        "bookshelves": [],
+                        "notes": {"B-zeta": {"memo": UNPAIRED_SURROGATE_TEXT}},
+                        "seriesOverrides": {},
+                    },
+                },
+            ),
+            (
+                "PUT",
+                "/api/library",
+                lambda revision: {
+                    "baseRevision": revision,
+                    "userData": {
+                        "bookshelves": [],
+                        "notes": {},
+                        "seriesOverrides": {},
+                        UNPAIRED_SURROGATE_TEXT: 1,
+                    },
+                },
+            ),
+            (
+                "POST",
+                "/api/import",
+                lambda revision: {
+                    "library": {
+                        "books": [{"bookId": "B-1", "title": UNPAIRED_SURROGATE_TEXT}],
+                        "metadata": {"lastImportDate": None},
+                    },
+                    "userData": {"bookshelves": [], "notes": {}, "seriesOverrides": {}},
+                    "knownKindleBookIds": None,
+                    "replaceExisting": True,
+                },
+            ),
+            ("PUT", "/api/known-kindle-book-ids", lambda revision: {"bookIds": [UNPAIRED_SURROGATE_TEXT]}),
+        ],
+        ids=[
+            "put_library_book_title",
+            "put_library_note",
+            "put_library_field_name",
+            "post_import_book_title",
+            "put_known_ids",
+        ],
+    )
+
+    @UNSTORABLE_BODY_CASES
+    def test_unpaired_surrogate_is_bad_request(
+        self, initialized_api: ServerAddress, method: str, path: str, make_body: Callable[[str], Any]
+    ) -> None:
+        """対になっていないサロゲートを含む文字列がある本文は、400 の invalid_request を返す。"""
+        body = make_body(_current_revision(initialized_api))
+
+        response = _send_ascii_json(initialized_api, method, path, body)
+
+        _assert_failure(response, HTTPStatus.BAD_REQUEST, "invalid_request")
+
+    @UNSTORABLE_BODY_CASES
+    def test_unpaired_surrogate_changes_nothing(
+        self,
+        initialized_api: ServerAddress,
+        initialized_store: SqliteLibraryStore,
+        sample_import: SnapshotImport,
+        method: str,
+        path: str,
+        make_body: Callable[[str], Any],
+    ) -> None:
+        """断った本文は、蔵書・ユーザーデータ・確かめ済みの ID・版を変えない。"""
+        revision_before = _current_revision(initialized_api)
+
+        _send_ascii_json(initialized_api, method, path, make_body(revision_before))
+
+        assert _load_snapshot(initialized_store) == sample_import.snapshot
+        assert initialized_store.load_known_kindle_book_ids_or_none() == sample_import.known_kindle_book_ids
+        assert _current_revision(initialized_api) == revision_before
+
+    def test_server_keeps_saving_after_unpaired_surrogate(self, initialized_api: ServerAddress) -> None:
+        """断った後も、同じ版を baseRevision にして、読める本文を保存できる。"""
+        base_revision = _current_revision(initialized_api)
+        _send_ascii_json(
+            initialized_api,
+            "PUT",
+            "/api/library",
+            {"baseRevision": base_revision, "library": _single_book_library_json(UNPAIRED_SURROGATE_TEXT)},
+        )
+
+        response = _send_json(
+            initialized_api,
+            "PUT",
+            "/api/library",
+            {"baseRevision": base_revision, "library": _single_book_library_json("B-readable")},
+        )
+
+        assert response.status == HTTPStatus.OK
+
+    def test_paired_surrogates_are_saved_as_one_character(self, initialized_api: ServerAddress) -> None:
+        """対になっているサロゲート（絵文字）は通り、1 つの文字として保存される。"""
+        library = {"books": [{"bookId": "B-1", "title": EMOJI}], "metadata": {"lastImportDate": None}}
+
+        response = _send_ascii_json(
+            initialized_api,
+            "PUT",
+            "/api/library",
+            {"baseRevision": _current_revision(initialized_api), "library": library},
+        )
+
+        assert response.status == HTTPStatus.OK
+        assert _send(initialized_api, "GET", "/api/library").json()["library"] == library
+
+    def test_integer_with_too_many_digits_changes_nothing(
+        self, initialized_api: ServerAddress, initialized_store: SqliteLibraryStore, sample_import: SnapshotImport
+    ) -> None:
+        """桁が多すぎて読めない整数を含む本文は、400 で断り、保存されている内容を変えない。"""
+        body = json.dumps(
+            {
+                "baseRevision": _current_revision(initialized_api),
+                "library": {"books": [{"bookId": "B-1", "pages": 0}], "metadata": {"lastImportDate": None}},
+            }
+        ).replace('"pages": 0', '"pages": ' + "1" * TOO_MANY_DIGITS)
+
+        response = _send(initialized_api, "PUT", "/api/library", body.encode("utf-8"), JSON_HEADERS)
+
+        _assert_failure(response, HTTPStatus.BAD_REQUEST, "invalid_request")
+        assert _load_snapshot(initialized_store) == sample_import.snapshot
 
 
 class TestOrigin:
@@ -686,6 +1145,30 @@ class TestHost:
 
         _assert_failure(response, HTTPStatus.FORBIDDEN, "forbidden_host")
 
+    def test_api_failure_message_names_setting_that_allows_other_names(self, empty_api: ServerAddress) -> None:
+        """API が Host を断るときの文は、ほかの名前で開けるようにする設定の名前を含む。"""
+        response = _send_raw(empty_api, "GET", "/api/library", host=f"localhost:{empty_api.port}")
+
+        assert ALLOWED_HOSTS_SETTING_NAME in response.json()["error"]["message"]
+
+    @pytest.mark.parametrize("method", ["GET", "HEAD"])
+    def test_static_file_failure_reason_stays_short_ascii_text(self, empty_api: ServerAddress, method: str) -> None:
+        """ファイルの配信が Host を断るときの理由は、ヘッダーに書ける、英語の短い文のままである。"""
+        connection = http.client.HTTPConnection(empty_api.host, empty_api.port, timeout=REQUEST_TIMEOUT_SECONDS)
+        try:
+            connection.putrequest(method, "/index.html", skip_host=True)
+            connection.putheader("Host", f"localhost:{empty_api.port}")
+            connection.endheaders()
+            response = connection.getresponse()
+            response.read()
+        finally:
+            connection.close()
+
+        assert response.status == HTTPStatus.FORBIDDEN
+        assert response.reason == FORBIDDEN_HOST_MESSAGE
+        assert FORBIDDEN_HOST_MESSAGE.isascii()
+        assert ALLOWED_HOSTS_SETTING_NAME not in FORBIDDEN_HOST_MESSAGE
+
     def test_api_without_host_header_is_forbidden(self, loopback_names_api: ServerAddress) -> None:
         """Host ヘッダーのない API の要求は、403 の forbidden_host を返す。"""
         response = _send_without_host(loopback_names_api, "GET", "/api/library")
@@ -720,7 +1203,11 @@ class TestHost:
     ) -> None:
         """許していない名前の Host からの保存は、403 で断り、データベースを変えない。"""
         host = f"{FORBIDDEN_HOST_NAME}:{initialized_loopback_names_api.port}"
-        body = json.dumps({"library": {"books": [], "metadata": {"lastImportDate": None}}}).encode("utf-8")
+        loaded = initialized_store.load_or_none()
+        assert loaded is not None
+        body = json.dumps(
+            {"baseRevision": loaded.revision, "library": {"books": [], "metadata": {"lastImportDate": None}}}
+        ).encode("utf-8")
 
         response = _send_raw(
             initialized_loopback_names_api,
@@ -732,7 +1219,7 @@ class TestHost:
         )
 
         _assert_failure(response, HTTPStatus.FORBIDDEN, "forbidden_host")
-        assert initialized_store.load_or_none() == sample_import.snapshot
+        assert _load_snapshot(initialized_store) == sample_import.snapshot
 
     def test_import_with_forbidden_host_is_rejected_and_not_imported(
         self, loopback_names_api: ServerAddress, store: SqliteLibraryStore, import_body: dict[str, Any]
@@ -799,11 +1286,25 @@ class TestStoreFailure:
         ("method", "path", "body"),
         [
             ("GET", "/api/library", None),
-            ("PUT", "/api/library", {"library": {"books": [], "metadata": {"lastImportDate": None}}}),
+            (
+                "PUT",
+                "/api/library",
+                {"baseRevision": UNISSUED_REVISION, "library": {"books": [], "metadata": {"lastImportDate": None}}},
+            ),
+            (
+                "POST",
+                "/api/import",
+                {
+                    "library": {"books": [], "metadata": {"lastImportDate": None}},
+                    "userData": {"bookshelves": [], "notes": {}, "seriesOverrides": {}},
+                    "knownKindleBookIds": None,
+                    "replaceExisting": False,
+                },
+            ),
             ("GET", "/api/known-kindle-book-ids", None),
             ("PUT", "/api/known-kindle-book-ids", {"bookIds": []}),
         ],
-        ids=["get_library", "put_library", "get_known_ids", "put_known_ids"],
+        ids=["get_library", "put_library", "post_import", "get_known_ids", "put_known_ids"],
     )
     def test_database_failure_is_database_error(
         self, start_server: Callable[[LibraryStore], ServerAddress], method: str, path: str, body: Any
@@ -815,6 +1316,110 @@ class TestStoreFailure:
         response = _send(address, method, path) if body is None else _send_json(address, method, path, body)
 
         _assert_failure(response, HTTPStatus.INTERNAL_SERVER_ERROR, "database_error")
+
+    @pytest.mark.parametrize(
+        ("error", "status", "code"),
+        [
+            (InvalidStoredDataError("保存できない内容です"), HTTPStatus.BAD_REQUEST, "invalid_request"),
+            (StoreNotInitializedError("まだ取り込んでいません"), HTTPStatus.CONFLICT, "not_initialized"),
+            (StoreAlreadyInitializedError("取り込み済みです"), HTTPStatus.CONFLICT, "already_initialized"),
+            (StoreConflictError("ほかから書き換えられています"), HTTPStatus.CONFLICT, "conflict"),
+        ],
+        ids=["invalid_stored_data", "not_initialized", "already_initialized", "conflict"],
+    )
+    def test_rejection_by_store_is_client_error(
+        self,
+        start_server: Callable[[LibraryStore], ServerAddress],
+        error: Exception,
+        status: HTTPStatus,
+        code: str,
+    ) -> None:
+        """保存先が、要求を断る例外を投げると、その理由に応じた 400 か 409 を返す。"""
+        rejecting_store: LibraryStore = RaisingLibraryStore(error)
+        address = start_server(rejecting_store)
+
+        response = _send(address, "GET", "/api/library")
+
+        _assert_failure(response, status, code)
+
+    @pytest.mark.parametrize(
+        ("error", "detail"),
+        [
+            (DatabaseAccessError(DATABASE_FAILURE_DETAIL), DATABASE_FAILURE_DETAIL),
+            (RuntimeError(INTERNAL_FAILURE_DETAIL), INTERNAL_FAILURE_DETAIL),
+        ],
+        ids=["database_error", "unexpected_error"],
+    )
+    def test_server_side_failure_is_written_to_stderr_with_traceback(
+        self,
+        start_server: Callable[[LibraryStore], ServerAddress],
+        capsys: pytest.CaptureFixture[str],
+        error: Exception,
+        detail: str,
+    ) -> None:
+        """サーバーの側の失敗（500）は、画面を閉じた後でも原因を追えるように、例外の経路を標準エラーに出す。"""
+        failing_store: LibraryStore = RaisingLibraryStore(error)
+        address = start_server(failing_store)
+
+        response = _send(address, "GET", "/api/library")
+
+        standard_error = capsys.readouterr().err
+        assert response.status == HTTPStatus.INTERNAL_SERVER_ERROR
+        assert TRACEBACK_HEADER in standard_error
+        assert type(error).__name__ in standard_error
+        assert detail in standard_error
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            InvalidStoredDataError("保存できない内容です"),
+            StoreNotInitializedError("まだ取り込んでいません"),
+            StoreAlreadyInitializedError("取り込み済みです"),
+            StoreConflictError("ほかから書き換えられています"),
+        ],
+        ids=["invalid_stored_data", "not_initialized", "already_initialized", "conflict"],
+    )
+    def test_rejection_by_store_writes_no_traceback(
+        self,
+        start_server: Callable[[LibraryStore], ServerAddress],
+        capsys: pytest.CaptureFixture[str],
+        error: Exception,
+    ) -> None:
+        """保存先が要求を断っただけ（400、409）のときは、例外の経路を標準エラーに出さない。"""
+        rejecting_store: LibraryStore = RaisingLibraryStore(error)
+        address = start_server(rejecting_store)
+
+        _send(address, "GET", "/api/library")
+
+        assert TRACEBACK_HEADER not in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        ("method", "path", "body"),
+        [
+            ("PUT", "/api/library", {"library": {"books": [], "metadata": {"lastImportDate": None}}}),
+            (
+                "PUT",
+                "/api/library",
+                {"baseRevision": UNISSUED_REVISION, "library": {"books": [], "metadata": {"lastImportDate": None}}},
+            ),
+            ("POST", "/api/library", {}),
+            ("PUT", "/api/unknown", {}),
+        ],
+        ids=["bad_request", "conflict", "method_not_allowed", "unknown_endpoint"],
+    )
+    def test_rejected_request_to_real_store_writes_no_traceback(
+        self,
+        initialized_api: ServerAddress,
+        capsys: pytest.CaptureFixture[str],
+        method: str,
+        path: str,
+        body: Any,
+    ) -> None:
+        """実際の保存先で、要求を断ったとき（4xx）も、例外の経路を標準エラーに出さない。"""
+        response = _send_json(initialized_api, method, path, body)
+
+        assert HTTPStatus.BAD_REQUEST <= response.status < HTTPStatus.INTERNAL_SERVER_ERROR
+        assert TRACEBACK_HEADER not in capsys.readouterr().err
 
     def test_unexpected_failure_is_internal_error(self, start_server: Callable[[LibraryStore], ServerAddress]) -> None:
         """保存先が想定していない例外を投げると、500 の internal_error を返す。"""

@@ -2,40 +2,47 @@
 
 from typing import Protocol
 
-from server.domain.stored_data import SnapshotChanges, SnapshotImport, StoredSnapshot
+from server.domain.stored_data import LoadedSnapshot, SnapshotChanges, SnapshotImport
 
 
 class LibraryStore(Protocol):
     """蔵書・ユーザーデータ・確かめ済みの Kindle の本の ID の保存先。"""
 
-    def load_or_none(self) -> StoredSnapshot | None:
+    def load_or_none(self) -> LoadedSnapshot | None:
         """保存されている蔵書とユーザーデータを読む。
 
         Returns:
-            保存されている内容。まだ何も取り込んでいなければ None。
+            保存されている内容と、その版。まだ何も取り込んでいなければ None。
 
         Raises:
             DatabaseAccessError: 保存先を読めないとき。
         """
         ...
 
-    def save(self, changes: SnapshotChanges) -> None:
+    def save(self, changes: SnapshotChanges) -> str:
         """変わった蔵書・ユーザーデータを保存する。両方あるときは、両方が保存されるか、どちらも保存されない。
 
         Args:
             changes: 保存する変更。
 
+        Returns:
+            保存した後の版。次に保存するときの `base_revision` に使う。
+
         Raises:
             StoreNotInitializedError: まだ何も取り込んでいないとき。
+            StoreConflictError: 変更の元にした版が、保存先の今の版と違うとき。保存先は変えない。
             DatabaseAccessError: 保存先に書けないとき。保存先は呼ぶ前の内容のままである。
         """
         ...
 
-    def import_snapshot(self, snapshot_import: SnapshotImport) -> None:
+    def import_snapshot(self, snapshot_import: SnapshotImport) -> str:
         """蔵書・ユーザーデータ・確かめ済みの ID を、まとめて取り込む。すべてが入るか、何も入らない。
 
         Args:
             snapshot_import: 取り込むデータ。
+
+        Returns:
+            取り込んだ後の版。次に保存するときの `base_revision` に使う。
 
         Raises:
             StoreAlreadyInitializedError: 取り込み済みで、置き換えを指定していないとき。

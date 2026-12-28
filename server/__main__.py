@@ -29,6 +29,19 @@ WILDCARD_BIND_ADDRESSES = frozenset({"", "0.0.0.0", "::"})
 
 
 @dataclass(frozen=True)
+class BackupOptions:
+    """バックアップのしかた。
+
+    Attributes:
+        directory: バックアップを置くフォルダ。
+        keep_count: 残すバックアップの数。1 以上。
+    """
+
+    directory: Path
+    keep_count: int
+
+
+@dataclass(frozen=True)
 class ServerOptions:
     """サーバーの起動のしかた。
 
@@ -37,8 +50,7 @@ class ServerOptions:
         bind: 待ち受けるアドレス。
         database_path: データベースのファイル。
         static_root: 配るファイルの置き場所。
-        backup_dir: バックアップを置くフォルダ。バックアップしないなら None。
-        backup_keep: 残すバックアップの数。バックアップしないなら None。
+        backup: バックアップのしかた。バックアップしないなら None。
         allowed_host_names: この PC の中からの名前と待ち受けるアドレスのほかに、開くときに使ってよい名前。
     """
 
@@ -46,8 +58,7 @@ class ServerOptions:
     bind: str
     database_path: Path
     static_root: Path
-    backup_dir: Path | None
-    backup_keep: int | None
+    backup: BackupOptions | None
     allowed_host_names: frozenset[str]
 
 
@@ -107,8 +118,7 @@ def parse_options(arguments: list[str]) -> ServerOptions:
         bind=parsed.bind,
         database_path=database_path,
         static_root=static_root,
-        backup_dir=backup_dir,
-        backup_keep=parsed.backup_keep,
+        backup=None if backup_dir is None else BackupOptions(directory=backup_dir, keep_count=parsed.backup_keep),
         allowed_host_names=frozenset(_normalize_host_name(name) for name in parsed.allow_host),
     )
 
@@ -151,12 +161,34 @@ def _print_if_terminal_remains(message: str) -> None:
         return
 
 
-def _raise_keyboard_interrupt(_signal_number: int, _frame: FrameType | None) -> None:
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+"""サーバーを止める合図。Ctrl+C、kill、端末を閉じたとき。"""
+
+
+def _stop_once(_signal_number: int, _frame: FrameType | None) -> None:
+    """止める合図を受けたら、以後の合図を無視にしてから、待ち受けを抜けさせる。
+
+    端末を閉じたときなどは、合図が続けて届く。2 つ目の合図で終了時のバックアップが途中で止まらないように、
+    1 つ目を受けたその場で無視に切り替える。
+    """
+    for signal_number in STOP_SIGNALS:
+        signal.signal(signal_number, signal.SIG_IGN)
     raise KeyboardInterrupt
 
 
+def _print_startup_notice(options: ServerOptions, port: int) -> None:
+    if _normalize_host_name(options.bind) not in LOOPBACK_HOST_NAMES:
+        print(
+            f"⚠️ この PC の外からも接続できるアドレス（{options.bind}）で待ち受けます。"
+            "接続できる人は誰でも、蔵書とメモを読み、書き換えられます。信頼できるネットワークの中だけで使ってください",
+            flush=True,
+        )
+    print(f"🌐 http://localhost:{port} で起動しました（待ち受け: {options.bind}）。停止は Ctrl+C", flush=True)
+    print(f"🗄️ データベース: {options.database_path}", flush=True)
+
+
 def run_server(options: ServerOptions) -> None:
-    """サーバーを起動し、止められるまで要求を受け付ける。起動時と終了時に、バックアップを作る。
+    """サーバーを起動し、止められるまで要求を受け付ける。起動時と終了時に、データベースが前の写しから変わっていれば、写しを残す。
 
     Args:
         options: 起動のしかた。
@@ -164,12 +196,19 @@ def run_server(options: ServerOptions) -> None:
     Raises:
         BookLogServerError: データベースを使えないとき、バックアップを作れないとき、待ち受けを始められないとき。
     """
+    if not options.database_path.exists():
+        # 置き場所の指定を誤ると、空のデータベースで始まってしまう。気付けるように、新しく作ることを知らせる
+        print(
+            f"🆕 データベースがないので、新しく作ります: {options.database_path}\n"
+            "   前から使っているデータベースがあるはずなら、ここで止めて、BOOK_LOG_DB_PATH の指定を確かめてください",
+            flush=True,
+        )
     store = SqliteLibraryStore(options.database_path)
     store.prepare()
     backup = (
         None
-        if options.backup_dir is None or options.backup_keep is None
-        else SqliteBackup(options.database_path, options.backup_dir, options.backup_keep)
+        if options.backup is None
+        else SqliteBackup(options.database_path, options.backup.directory, options.backup.keep_count)
     )
     if backup is None:
         print("ℹ️ バックアップの置き場所が指定されていないため、データベースをバックアップしません", flush=True)
@@ -183,13 +222,13 @@ def run_server(options: ServerOptions) -> None:
             f"{options.bind} のポート {options.port} で待ち受けを始められません: {error}"
         ) from error
 
-    # kill で止められたときや端末を閉じられたときも、Ctrl+C と同じ道を通って、終了時のバックアップまで進める
-    signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
-    signal.signal(signal.SIGHUP, _raise_keyboard_interrupt)
     port = http_server.server_address[1]
-    print(f"🌐 http://localhost:{port} で起動しました（待ち受け: {options.bind}）。停止は Ctrl+C", flush=True)
-    print(f"🗄️ データベース: {options.database_path}", flush=True)
+    # 合図を受けるようにした直後に止められても終了時のバックアップまで進むように、受ける用意から先を、同じ try に入れる
     try:
+        # kill で止められたときや端末を閉じられたときも、Ctrl+C と同じ道を通って、終了時のバックアップまで進める
+        for signal_number in STOP_SIGNALS:
+            signal.signal(signal_number, _stop_once)
+        _print_startup_notice(options, port)
         http_server.serve_forever()
     except KeyboardInterrupt:
         # 止められたのは、利用者の操作による正常な終わり方である。終了時のバックアップへ進む

@@ -6,7 +6,7 @@
 # - この PC の中からの名前（localhost など）と BIND のアドレスのほかの名前で開くなら、
 #   その名前を BOOK_LOG_ALLOWED_HOSTS に空白で区切って書く
 # - 蔵書・メモ・本棚などは BOOK_LOG_DB_PATH（既定 ~/.local/share/book_logs/book_log.sqlite3）のデータベースに保存する
-# - BOOKSHELF_DATA_DIR があれば、起動時と終了時に、データベースの写しを db-backups/ に残す
+# - BOOKSHELF_DATA_DIR があれば、起動時と終了時に、データベースが前の写しから変わっていれば、写しを db-backups/ に残す
 #   （残す数は BOOK_LOG_BACKUP_KEEP、既定 30）
 # 各値は環境変数で指定すれば .env より優先される（例: PORT=9000 scripts/serve.sh）
 

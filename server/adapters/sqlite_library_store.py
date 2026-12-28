@@ -11,10 +11,12 @@ from server.adapters.json_text import JsonTextError, parse_json_text, to_json_te
 from server.domain.errors import (
     DatabaseAccessError,
     StoreAlreadyInitializedError,
+    StoreConflictError,
     StoreNotInitializedError,
     UnsupportedDatabaseVersionError,
 )
 from server.domain.stored_data import (
+    LoadedSnapshot,
     SnapshotChanges,
     SnapshotImport,
     StoredBook,
@@ -44,11 +46,12 @@ _SCHEMA_STATEMENTS = (
         initialized INTEGER NOT NULL CHECK (initialized IN (0, 1)),
         change_count INTEGER NOT NULL,
         revision TEXT NOT NULL,
+        snapshot_revision TEXT NOT NULL,
         last_import_date_json TEXT NOT NULL,
         known_kindle_book_ids_saved INTEGER NOT NULL CHECK (known_kindle_book_ids_saved IN (0, 1))
     )
     """,
-    "INSERT INTO store_state VALUES (1, 0, 0, '', 'null', 0)",
+    "INSERT INTO store_state VALUES (1, 0, 0, '', '', 'null', 0)",
     "CREATE TABLE books (book_id TEXT PRIMARY KEY, position INTEGER NOT NULL UNIQUE, record_json TEXT NOT NULL)",
     "CREATE TABLE book_notes (book_id TEXT PRIMARY KEY, position INTEGER NOT NULL UNIQUE, note_json TEXT NOT NULL)",
     """
@@ -149,6 +152,17 @@ def _count_change(connection: sqlite3.Connection) -> None:
     )
 
 
+def _renew_snapshot_revision(connection: sqlite3.Connection) -> str:
+    """蔵書とユーザーデータの版を、新しい値に付け替えて返す。
+
+    確かめ済みの ID の保存では付け替えない。付け替えると、画面が持っている版が古くなり、
+    次の蔵書やユーザーデータの保存が、ほかから書き換えられたものとして断られてしまう。
+    """
+    snapshot_revision = secrets.token_hex(REVISION_TOKEN_BYTES)
+    connection.execute("UPDATE store_state SET snapshot_revision = ?", (snapshot_revision,))
+    return snapshot_revision
+
+
 class SqliteLibraryStore:
     """SQLite のデータベースを保存先にする `LibraryStore`。
 
@@ -188,11 +202,12 @@ class SqliteLibraryStore:
                     f"このサーバーが扱えるのは {SCHEMA_VERSION} です。新しい版のアプリで作ったデータベースの可能性があります"
                 )
 
-    def load_or_none(self) -> StoredSnapshot | None:
+    def load_or_none(self) -> LoadedSnapshot | None:
         """保存されている蔵書とユーザーデータを読む。
 
         Returns:
-            保存されている内容。項目の有無・値の型・並び順は、保存したときのままである。まだ何も取り込んでいなければ None。
+            保存されている内容と、その版。項目の有無・値の型・並び順は、保存したときのままである。
+            まだ何も取り込んでいなければ None。
 
         Raises:
             DatabaseAccessError: データベースを読めないとき、中の JSON を読めないとき。
@@ -200,21 +215,26 @@ class SqliteLibraryStore:
         with self._transaction() as connection:
             if not _is_initialized(connection):
                 return None
+            (snapshot_revision,) = connection.execute("SELECT snapshot_revision FROM store_state").fetchone()
             try:
-                return _read_snapshot(connection)
+                return LoadedSnapshot(snapshot=_read_snapshot(connection), revision=snapshot_revision)
             except JsonTextError as error:
                 raise DatabaseAccessError(
                     f"データベース（{self._database_path}）に、JSON として読めない値があります: {error}"
                 ) from error
 
-    def save(self, changes: SnapshotChanges) -> None:
+    def save(self, changes: SnapshotChanges) -> str:
         """変わった蔵書・ユーザーデータを保存する。両方あるときは、両方が保存されるか、どちらも保存されない。
 
         Args:
             changes: 保存する変更。
 
+        Returns:
+            保存した後の版。
+
         Raises:
             StoreNotInitializedError: まだ何も取り込んでいないとき。
+            StoreConflictError: 変更の元にした版が、データベースの今の版と違うとき。データベースは変えない。
             DatabaseAccessError: データベースに書けないとき。データベースは呼ぶ前の内容のままである。
             ValueError: JSON に書けない値（NaN、Infinity）を含むとき。データベースは呼ぶ前の内容のままである。
         """
@@ -223,17 +243,27 @@ class SqliteLibraryStore:
                 raise StoreNotInitializedError(
                     "データベースには、まだ何も取り込んでいません。先に取り込みを行ってください"
                 )
+            (snapshot_revision,) = connection.execute("SELECT snapshot_revision FROM store_state").fetchone()
+            if changes.base_revision != snapshot_revision:
+                raise StoreConflictError(
+                    "ほかのタブやブラウザで、データが書き換えられています。"
+                    "今の変更は保存していません。ページを再読み込みしてから、もう一度操作してください"
+                )
             if changes.library is not None:
                 _write_library(connection, changes.library)
             if changes.user_data is not None:
                 _write_user_data(connection, changes.user_data)
             _count_change(connection)
+            return _renew_snapshot_revision(connection)
 
-    def import_snapshot(self, snapshot_import: SnapshotImport) -> None:
+    def import_snapshot(self, snapshot_import: SnapshotImport) -> str:
         """蔵書・ユーザーデータ・確かめ済みの ID を、まとめて取り込む。すべてが入るか、何も入らない。
 
         Args:
             snapshot_import: 取り込むデータ。
+
+        Returns:
+            取り込んだ後の版。
 
         Raises:
             StoreAlreadyInitializedError: 取り込み済みで、置き換えを指定していないとき。
@@ -250,6 +280,7 @@ class SqliteLibraryStore:
             _write_known_kindle_book_ids(connection, snapshot_import.known_kindle_book_ids)
             connection.execute("UPDATE store_state SET initialized = 1")
             _count_change(connection)
+            return _renew_snapshot_revision(connection)
 
     def load_known_kindle_book_ids_or_none(self) -> tuple[str, ...] | None:
         """確かめ済みの Kindle の本の ID を読む。
@@ -287,7 +318,7 @@ class SqliteLibraryStore:
         """データベースを開き、1 つのトランザクションの中で使わせる。
 
         正常に抜けたら確定し、例外で抜けたら取り消す。`sqlite3` の例外は `DatabaseAccessError` に変える。
-        読むだけの操作でも、ほかの書き込みの途中の状態を読まないように、書き込みと同じ排他で始める。
+        読むだけの操作も書き込みと同じ始め方にそろえ、操作を 1 つずつ順に実行させる。
         """
         try:
             # 既定では、トランザクションの始まりと終わりを sqlite3 が決める。自分で決めるために None を渡す

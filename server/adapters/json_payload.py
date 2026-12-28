@@ -4,6 +4,7 @@ from typing import Any
 
 from server.domain.errors import InvalidStoredDataError
 from server.domain.stored_data import (
+    LoadedSnapshot,
     SnapshotChanges,
     SnapshotImport,
     StoredBook,
@@ -14,6 +15,7 @@ from server.domain.stored_data import (
     assert_unique_known_kindle_book_ids,
 )
 
+BASE_REVISION_FIELD = "baseRevision"
 BOOKSHELVES_FIELD = "bookshelves"
 NOTES_FIELD = "notes"
 SERIES_OVERRIDES_FIELD = "seriesOverrides"
@@ -124,19 +126,25 @@ def parse_snapshot_changes(body: Any) -> SnapshotChanges:
     """変更を保存する要求の本文を読む。
 
     Args:
-        body: `{"library": ..., "userData": ...}` の形の値。変わっていないほうは、項目ごと省く。
+        body: `{"baseRevision": "...", "library": ..., "userData": ...}` の形の値。baseRevision は、
+            読み込みか前の保存の応答で受け取った版で、省けない。library と userData は、変わっていないほうを項目ごと省く。
 
     Returns:
         保存する変更。
 
     Raises:
-        InvalidStoredDataError: 形が違うとき、知らない項目があるとき、library も userData もないとき。
+        InvalidStoredDataError: 形が違うとき、知らない項目があるとき、baseRevision がないとき、
+            library も userData もないとき、本か本棚の ID が重なるとき。
     """
     changes = _require_object(body, "本文")
-    _require_only_fields(changes, frozenset({"library", "userData"}), "本文")
+    _require_only_fields(changes, frozenset({BASE_REVISION_FIELD, "library", "userData"}), "本文")
+    base_revision = _require_field(changes, BASE_REVISION_FIELD, "本文")
+    if not isinstance(base_revision, str) or base_revision == "":
+        raise InvalidStoredDataError(f"{BASE_REVISION_FIELD} が、空でない文字列ではありません")
     return SnapshotChanges(
         library=parse_library(changes["library"]) if "library" in changes else None,
         user_data=parse_user_data(changes["userData"]) if "userData" in changes else None,
+        base_revision=base_revision,
     )
 
 
@@ -188,7 +196,7 @@ def parse_snapshot_import(body: Any) -> SnapshotImport:
         取り込むデータ。
 
     Raises:
-        InvalidStoredDataError: 形が違うとき、知らない項目があるとき。
+        InvalidStoredDataError: 形が違うとき、知らない項目があるとき、本・本棚・確かめ済みの ID が重なるとき。
     """
     container = _require_object(body, "本文")
     _require_only_fields(
@@ -244,22 +252,35 @@ def user_data_to_json(user_data: StoredUserData) -> dict[str, Any]:
     }
 
 
-def snapshot_to_json(snapshot: StoredSnapshot | None) -> dict[str, Any]:
+def loaded_snapshot_to_json(loaded: LoadedSnapshot | None) -> dict[str, Any]:
     """保存されている内容を、読み込みの応答の形にする。
 
     Args:
-        snapshot: 保存されている内容。まだ何も取り込んでいなければ None。
+        loaded: 保存されている内容と、その版。まだ何も取り込んでいなければ None。
 
     Returns:
-        取り込み前は `{"initialized": false}`。取り込み後は、initialized・library・userData を持つオブジェクト。
+        取り込み前は `{"initialized": false}`。取り込み後は、initialized・revision・library・userData を持つオブジェクト。
     """
-    if snapshot is None:
+    if loaded is None:
         return {"initialized": False}
     return {
         "initialized": True,
-        "library": library_to_json(snapshot.library),
-        "userData": user_data_to_json(snapshot.user_data),
+        **revision_to_json(loaded.revision),
+        "library": library_to_json(loaded.snapshot.library),
+        "userData": user_data_to_json(loaded.snapshot.user_data),
     }
+
+
+def revision_to_json(revision: str) -> dict[str, Any]:
+    """蔵書とユーザーデータの版を、保存と取り込みの応答の形にする。
+
+    Args:
+        revision: 保存した後、取り込んだ後の版。
+
+    Returns:
+        `{"revision": "..."}`。
+    """
+    return {"revision": revision}
 
 
 def known_kindle_book_ids_to_json(book_ids: tuple[str, ...] | None) -> dict[str, Any]:

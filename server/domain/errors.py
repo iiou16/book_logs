@@ -17,6 +17,10 @@ class StoreAlreadyInitializedError(BookLogServerError, RuntimeError):
     """取り込み済みのデータベースに、置き換えを指定せずに取り込もうとしたことを表す。"""
 
 
+class StoreConflictError(BookLogServerError, RuntimeError):
+    """保存しようとした変更の元の内容が、保存先の今の内容と違う（読んだ後に、ほかから書き換えられた）ことを表す。"""
+
+
 class DatabaseAccessError(BookLogServerError, RuntimeError):
     """データベースを開けない、読み書きできない、中身を読めないことを表す。"""
 
