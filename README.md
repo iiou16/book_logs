@@ -34,20 +34,16 @@
 2. 新しいリポジトリ名を入力（例: `my-bookshelf`）
 3. 「Create repository from template」をクリック
 
-### 2. リポジトリをGitHubに公開
+### 2. この PC で起動する
 
-1. 作成したリポジトリをPublic（公開）に設定
-2. ファイルがすべてアップロードされていることを確認
+蔵書・メモ・本棚などは、この PC の中のデータベース（SQLite）に保存します。保存にはローカルサーバーが要るため、
+ファイルを配るだけの場所（GitHub Pages など）では動きません。
 
-### 3. GitHub Pagesを有効化
+1. リポジトリを手元に clone する
+2. `./scripts/serve.sh`でサーバーを起動する（Python 3.10 以上が要ります。追加のパッケージは要りません。後述「ローカル開発」）
+3. ブラウザで `http://localhost:8000` を開く
 
-1. 作成したリポジトリで Settings > Pages を開く
-2. Source を「Deploy from a branch」に設定
-3. Branch を「main」に設定
-4. Saveボタンをクリック
-5. 数分待つとサイトが公開される（URLが表示されます）
-
-### 4. あなたの本を追加する
+### 3. あなたの本を追加する
 
 #### 初回セットアップ（サンプルデータで確認）
 
@@ -85,7 +81,7 @@
 
 1. `data/library.json` を編集（後述のデータフォーマット参照）
 
-### 5. カスタマイズ
+### 4. カスタマイズ
 
 #### デフォルト設定 (data/config.json)
 
@@ -121,7 +117,7 @@
 
 #### 基本設定
 
-- **アフィリエイトID**: `data/config.json`の`affiliateId`を変更（使わない場合は`""`のままにする。キーごと消すと、ブラウザに保存済みの以前のIDが使われ続ける）
+- **アフィリエイトID**: `data/config.json`の`affiliateId`を変更（使わない場合は`""`のままにする。キーごと消すと、データベースに保存済みの以前のIDが使われ続ける）
 - **本棚の作成**: デフォルトの本棚を編集、新しい本棚を追加
 - **カラーテーマ**: CSS変数でカスタマイズ
 
@@ -164,16 +160,19 @@ book_logs/
 │   │   ├── highlights-loader.js # 本のハイライトの読み込み
 │   │   ├── series-catalog.js # 蔵書から判定した今のシリーズ（蔵書やシリーズ設定が変わるたびに判定し直す）
 │   │   ├── import-books.js # Kindle のファイルから読んだ本の取り込み（選んだ本の取り込みと、起動時の自動の取り込み）
+│   │   ├── legacy-data.js # ブラウザに残っているデータと蔵書ファイルの、データベースへの取り込み
 │   │   └── transfer-library.js # 蔵書と設定のエクスポート、蔵書ファイルの適用、蔵書のクリア
 │   ├── adapters/          # アダプター層（保存先や外部とのやり取り）
-│   │   ├── local-storage-repository.js # 蔵書とユーザーデータの、ブラウザ（localStorage）への保存と読み込み
+│   │   ├── server-api.js  # サーバーの API への要求
+│   │   ├── server-library-repository.js # 蔵書とユーザーデータの、サーバーのデータベースへの保存と読み込み
+│   │   ├── legacy-browser-storage.js # データをブラウザ（localStorage）に保存していたころのデータの読み込み
 │   │   ├── data-file-source.js # data/ 以下のファイル（library.json・config.json・ハイライト・Kindle の本の一覧とその取得の記録）と、共有ページのテンプレートの読み込み
 │   │   ├── file-download.js # ファイルとしてのダウンロード
 │   │   ├── errors.js      # 保存先・ファイル・Google Books とのやり取りの失敗を表す例外
 │   │   ├── google-books-client.js # Google Books への問い合わせ（タイトル・著者・表紙）
 │   │   ├── kindle-file-parser.js # Kindle のファイルの読み込みと解析
-│   │   ├── known-kindle-books-store.js # 自動の取り込みで確かめ済みの Kindle の本の ID の、ブラウザへの保存と読み込み
-│   │   └── storage-keys.js # ブラウザ（localStorage）に保存するときのキー名と、旧いキー名からの引き継ぎ
+│   │   ├── known-kindle-books-store.js # 自動の取り込みで確かめ済みの Kindle の本の ID の、サーバーのデータベースへの保存と読み込み
+│   │   └── storage-keys.js # データをブラウザ（localStorage）に保存していたころのキー名と、さらに旧いキー名からの引き継ぎ
 │   ├── ui/                # 画面の層
 │   │   ├── html.js        # 値をエスケープして HTML を組み立てる。要素に HTML を入れる、ただ 1 つの口
 │   │   ├── memo-html.js   # メモの表示（リンクと改行）
@@ -210,10 +209,16 @@ book_logs/
 │   │   └── data-transfer-view.js # エクスポート、サーバーデータの適用、蔵書のクリアのボタン
 ├── templates/
 │   └── bookshelf-template.html # 静的ページテンプレート
+├── server/                 # ローカルサーバー（Python の標準ライブラリだけで動く）
+│   ├── __main__.py        # 入口（引数を読み、起動し、起動時と終了時にバックアップする）
+│   ├── domain/            # 保存するデータの型と、失敗を表す例外
+│   ├── usecases/          # 保存先のインターフェース
+│   ├── adapters/          # JSON の読み取り、SQLite への読み書き、バックアップ
+│   └── web/               # 要求の受け付け（API とファイルの配信）
 ├── static/                 # 静的ページファイル（手動配置・Git管理外）
 │   └── bookshelf_*.html   # 生成された静的本棚ページ
 ├── data/
-│   ├── library.json    # メイン蔵書データ（Git管理外）
+│   ├── library.json    # エクスポートした蔵書データ（データベースへ取り込む元・復元元。Git管理外）
 │   ├── kindle.json     # 定期的に取得した、Kindle の購入済みの本の一覧（Git管理外）
 │   ├── kindle-fetch-status.json # Kindle の本の一覧を取得した結果の記録（Git管理外・取得のたびに書き換わる）
 │   ├── config.json     # ユーザー設定
@@ -224,12 +229,13 @@ book_logs/
 │   ├── generate-highlights-index.sh # ハイライトインデックス生成スクリプト
 │   ├── fetch-kindle-library.sh # Kindle の購入済みの本の一覧を取得して kindle.json に保存
 │   ├── kindle-fetch/      # fetch-kindle-library.sh が呼ぶ、取得の処理（Node.js と Playwright）
-│   ├── serve.sh           # .env の設定でローカルサーバーを起動
+│   ├── serve.sh           # .env の設定でローカルサーバー（server/）を起動
 │   ├── link-data-dir.sh   # 個人データを外部フォルダに置くためのリンク作成スクリプト
 │   └── _env.sh            # .env 読み込みの共通処理
 ├── sample/
 │   └── sample_books.json  # サンプル蔵書データ（参考用）
-├── tests/                  # ユニットテスト（node --test）と E2E テスト（tests/e2e/、Playwright）
+├── tests/                  # ユニットテスト（node --test）、サーバーのテスト（tests/server/、pytest）、E2E テスト（tests/e2e/、Playwright）
+├── requirements-dev.txt   # サーバーのテストに使う Python のパッケージ（pytest）
 ├── package.json           # テスト実行用のスクリプトと、E2E テスト・Kindle の本の一覧の取得に使う依存パッケージ
 ├── playwright.config.js   # E2E テストの設定
 ├── .github/workflows/      # PR ごとにテストを流す CI（GitHub Actions）
@@ -243,7 +249,7 @@ book_logs/
 # 初回のみ: ローカル設定ファイルを作成して編集（.env は Git 管理外）
 cp .env.example .env
 
-# HTTPサーバーを起動（CORS制約回避のため）
+# ローカルサーバー（ファイルの配信と、データベースへの保存）を起動
 ./scripts/serve.sh
 ```
 
@@ -256,26 +262,25 @@ cp .env.example .env
 | `BOOKSHELF_DATA_DIR` | なし | 個人データの保存先。設定すると起動前に`data/`のリンクをこの保存先に合わせる（後述「同期フォルダにバックアップする」） |
 | `PORT` | `8000` | 待ち受けるポート |
 | `BIND` | `127.0.0.1` | 待ち受けアドレス。`127.0.0.1`ならこのPCからのみ接続できる |
+| `BOOK_LOG_DB_PATH` | `~/.local/share/book_logs/book_log.sqlite3` | 蔵書・メモ・本棚などを保存するデータベース（SQLite）のファイル。同期の途中で壊れることがあるので、同期フォルダの中には置かない |
+| `BOOK_LOG_BACKUP_KEEP` | `30` | 残すデータベースのバックアップの数（後述「データの永続化とバックアップ」） |
 
 各項目は環境変数でも指定でき、環境変数が`.env`より優先されます（例: `PORT=9000 ./scripts/serve.sh`）。
 
 また、起動前に毎回`scripts/generate-highlights-index.sh`を実行し、ハイライトのインデックス（`data/highlights-index.json`と`data/HighlightsASCII/`）を作り直します。インデックスの作成に失敗した場合はサーバーを起動しません。
 
-`scripts/serve.sh`を使わずに起動する場合:
+サーバーは Python 3.10 以上の標準ライブラリだけで動きます。止めるときは Ctrl+C を押します（止めるときにもバックアップを作るので、端末をそのまま閉じずに止めてください）。
+
+`scripts/serve.sh`を使わずに起動する場合は、サーバーを直接起動します（どの引数も省けません。バックアップしない場合は`--backup-dir`と`--backup-keep`を両方省きます）。
 
 ```bash
-python -m http.server 8000 --bind 127.0.0.1
-# または（データをシンボリックリンクで置く場合は --symlinks が必要）
-npx serve . --symlinks
-# または
-php -S localhost:8000
+./scripts/generate-highlights-index.sh   # ハイライトのインデックスは自動では作られない
+python3 -m server --port 8000 --bind 127.0.0.1 \
+    --database ~/.local/share/book_logs/book_log.sqlite3 --static-root . \
+    --backup-dir <バックアップを置くフォルダ> --backup-keep 30
 ```
 
-`scripts/serve.sh`を使わない場合はハイライトのインデックスが自動では作られないため、起動前に次を実行してください。
-
-```bash
-./scripts/generate-highlights-index.sh
-```
+`python -m http.server`のような、ファイルを配るだけのサーバーでは、保存先がないため起動に失敗します。
 
 ### テスト
 
@@ -285,8 +290,15 @@ php -S localhost:8000
 npm test
 ```
 
+サーバー（`server/`）のテストは pytest で実行します。初回だけ pytest を入れます。
+
+```bash
+pip install -r requirements-dev.txt
+npm run test:server
+```
+
 E2E テスト（`tests/e2e/`）は Playwright で、ブラウザを実際に操作して画面を確かめます。
-初回だけ依存パッケージとブラウザを入れてから実行します。ページの配信に Python 3 を使います。
+初回だけ依存パッケージとブラウザを入れてから実行します。テストごとに、一時フォルダのデータベースを使うサーバー（`python3 -m server`）を起動するので、普段使いのデータベースには触れません。
 
 ```bash
 npm install
@@ -296,25 +308,42 @@ npm run test:e2e
 
 E2E テストは `data/` の蔵書を読まず、`tests/e2e/fixtures/` のテスト用データを使います。
 
-develop と main に向けた PR では、GitHub Actions（`.github/workflows/test.yml`）がユニットテストと E2E テストを自動で流します。
+develop と main に向けた PR では、GitHub Actions（`.github/workflows/test.yml`）がユニットテスト（サーバーのテストを含む）と E2E テストを自動で流します。
 どちらのジョブ（`unit-test`、`e2e-test`）も保護ルールの必須チェックにしているので、どちらかが失敗している PR はマージできません。
 
 E2E テストが失敗したときは、実行結果のページから、原因を調べるためのトレース（`playwright-test-results`、7 日間保持）をダウンロードできます。
 
 ## 💾 データフォーマット
 
-### ブラウザに保存されるデータ
+### データベースに保存されるデータ
 
-画面で変えた内容は、ブラウザの localStorage に次のキーで保存されます。
+画面で変えた内容は、サーバーを通して、この PC のデータベース（SQLite。既定`~/.local/share/book_logs/book_log.sqlite3`）に保存されます。
+どのブラウザ・どのポートで開いても、同じデータが見えます。
 
-| キー | 内容 |
+| 表 | 内容 |
 | --- | --- |
-| `bookLog_library` | 蔵書 |
-| `bookLog_userData` | 本棚・メモ・並び順・手動のシリーズ設定・表示設定 |
-| `bookLog_knownKindleBookIds` | 自動の取り込みで確かめ済みの Kindle の本の ID（`library.json`には書き出されません） |
+| `books` | 蔵書（1 冊が 1 行） |
+| `book_notes` | 本のメモ |
+| `bookshelves` | 本棚（中の本の並びを含む） |
+| `series_overrides` | 手動のシリーズ設定 |
+| `user_data_fields` | 表示設定、並び順など、ユーザーデータのそのほかの項目 |
+| `known_kindle_book_ids` | 自動の取り込みで確かめ済みの Kindle の本の ID（`library.json`には書き出されません） |
+| `store_state` | データベース全体の状態（取り込み済みか、書き込んだ回数、最後に取り込んだ日時） |
 
-アプリ名が Virtual Bookshelf だったころのキー（`virtualBookshelf_library`、`virtualBookshelf_userData`）で保存されたデータは、初めて開いたときに新しいキーへ自動で引き継ぎ、旧いキーは消します。
-旧いキーと新しいキーの両方にデータがある場合は、どちらかのデータを失わないように引き継ぎを止め、画面にエラーを出します。どちらを残すか決めて、もう片方をブラウザの開発者ツール（Application → Local Storage）で消してから開き直してください。
+本や本棚の中の項目は、JSON の文字列のまま持ちます。「💾 データエクスポート」で、データベースの中身を下の形式の`library.json`として書き出せます。
+
+### ブラウザに保存していたデータの引き継ぎ
+
+以前の版は、画面で変えた内容をブラウザの localStorage（`bookLog_library`、`bookLog_userData`、`bookLog_knownKindleBookIds`）に保存していました。
+データベースにまだ何も取り込んでいない状態で開くと、開いたブラウザの localStorage と`data/library.json`から、データベースへ自動で取り込みます。
+
+- 蔵書とユーザーデータは、localStorage にあるものを使い、ないものだけを`data/library.json`から補います（以前の起動と同じ決まりです）。**いつも使っていたブラウザとアドレス（ポート）で最初に開いてください**。localStorage はブラウザとアドレスの組ごとに別々なので、別のブラウザで先に開くと、`library.json`の内容だけが取り込まれます
+- 取り込みに失敗したら、データベースは空のまま、localStorage と`library.json`も変えずに、理由を画面に出します。原因を直して開き直せば、もう一度取り込みます
+- 取り込んだ後も、localStorage のデータは消しません。取り込み済みの印（`bookLog_importedToDatabaseAt`）だけを書き、以後は読み書きしません
+- データベースに取り込み済みの状態で、取り込んでいないデータが残っているブラウザから開くと、画面の上に知らせが出ます。「このブラウザのデータで置き換える」を押すと、データベースの中身を、そのブラウザのデータで上書きします（サーバーを起動した時点の内容は、バックアップに残っています）。「取り込まない」を押すと、以後は知らせを出しません
+- アプリ名が Virtual Bookshelf だったころのキー（`virtualBookshelf_library`、`virtualBookshelf_userData`）のデータも取り込めます。旧いキーと新しいキーの両方にデータがある場合は、どちらかのデータを失わないように取り込みを止め、画面にエラーを出します。どちらを残すか決めて、もう片方をブラウザの開発者ツール（Application → Local Storage）で消してから開き直してください
+
+移す前に、念のため、以前の版で「💾 データエクスポート」をして`library.json`を手元に残しておくことを勧めます。
 
 ### 蔵書データ (data/library.json)
 
@@ -543,7 +572,7 @@ npx playwright install chromium
 
 - 2 回目からは、前に読んだ一覧になかった本を蔵書に足します。一度一覧で確かめた本は、蔵書から消しても、次の起動で戻りません
 - 初めて自動で取り込むときは、蔵書にある、Kindle から取り込んだ本（「手動で本を追加」で入れた本は含みません）のどれよりも後に買った本だけを足します。それより前に買った本で蔵書にないものは、取り込まなかったか消した本とみなして足しません（足したい本は「📥 Kindleインポート」で`kindle.json`を選べば取り込めます）。Kindle から取り込んだ本が蔵書に 1 冊もなければ、一覧の本をすべて足します
-- 一覧で確かめた本の記録は、ブラウザごとに持ち、`library.json`には含まれません。別のブラウザで開いたときは、初めての扱いになります
+- 一覧で確かめた本の記録は、データベースに持ち、`library.json`には含まれません。どのブラウザで開いても、同じ記録を使います
 - 足すのは本だけです。前からある本のメモ・本棚・並び順・シリーズ設定は変えません
 - 取り込んだ本があると、画面の上に冊数が出ます。「💾 データエクスポート」で`library.json`に残すのは、これまでと同じです
 
@@ -574,12 +603,30 @@ npx playwright install chromium
 
 ### データの永続化とバックアップ
 
-ブラウザで付けたメモ・本棚は、まずブラウザのローカルストレージに保存されます。ファイルとして残すには次の手順を行います。
+画面で付けたメモ・本棚は、この PC のデータベース（既定`~/.local/share/book_logs/book_log.sqlite3`）に、変えるたびに保存されます。
+
+#### データベースのバックアップ
+
+`.env`の`BOOKSHELF_DATA_DIR`を設定していれば、`./scripts/serve.sh`の起動時と終了時に、データベースの写しを`BOOKSHELF_DATA_DIR/db-backups/`に残します。
+
+- 写しの名前は`book_log-<年月日>-<時分秒>.sqlite3`です。前の写しから何も変わっていなければ、写しを増やしません
+- 残す写しは新しいものから`BOOK_LOG_BACKUP_KEEP`個（既定 30）で、超えた分は古いものから消します
+- バックアップを作れないとき（保存先のフォルダに書けないなど）は、起動時はサーバーを起動せず、終了時は終了コードを 0 以外にして、理由を表示します
+- サーバーを起動したままの間は、バックアップを作りません。長く起動したままにするときは、ときどき起動し直してください
+- `BOOKSHELF_DATA_DIR`を設定していなければ、バックアップしません
+
+バックアップから戻すには、サーバーを止め、写しを`BOOK_LOG_DB_PATH`の場所（既定`~/.local/share/book_logs/book_log.sqlite3`）へコピーしてから起動します。
+
+データベースそのものは、同期フォルダに置かないでください。同期の途中でファイルが壊れることがあります。
+
+#### library.json にエクスポートして残す
+
+データベースとは別に、読める形のファイルとして残すこともできます。
 
 1. 「💾 データエクスポート」でlibrary.jsonをダウンロード
 2. ダウンロードしたファイルを`data/library.json`として保存
 
-ローカルストレージが空のとき（別のブラウザ、データ消去後など）は`data/library.json`から読み込まれるため、このファイルがバックアップ兼復元元になります。
+「🔄 サーバーデータを適用」を押すと、`data/library.json`の内容でデータベースを上書きします。エクスポートした時点の内容に戻したいときに使います。
 
 #### 個人データはGitで管理しない
 
@@ -604,20 +651,21 @@ npx playwright install chromium
 
 - 対象は`data/library.json`・`data/KindleHighlights/`・`data/kindle.json`です（`HighlightsASCII/`と`highlights-index.json`は`generate-highlights-index.sh`で再生成でき、`kindle-fetch-status.json`は取得のたびに書き換わるため対象外）
 - `data/`に実ファイルがあり、指定先に同名のものがなければ指定先へ移動します。両方にある場合は上書きせずに中断します
-- 以後は「💾 データエクスポート」したファイルを、指定したフォルダの`library.json`に上書き保存します
+- 「💾 データエクスポート」したファイルを残すときは、指定したフォルダの`library.json`に上書き保存します
+- データベースのバックアップは、指定したフォルダの`db-backups/`にできます（リンクは作りません）
 
 ## 📱 対応環境
 
 - **ブラウザ**: Chrome, Firefox, Safari, Edge (最新版)
 - **デバイス**: デスクトップ、タブレット、スマートフォン
-- **要件**: JavaScript有効、LocalStorage利用可能
+- **要件**: JavaScript有効。サーバーを動かすPCに Python 3.10 以上
 
 ## 🔒 プライバシー
 
-- 個人データはブラウザのローカルストレージに保存
+- 個人データは、この PC の中のデータベース（SQLite）に保存
 - 蔵書データ（`data/library.json`など）は既定でGit管理外（公開リポジトリにも含まれない）
 - 公開設定しない限り個人メモは非公開
-- サーバーサイド処理なし（完全クライアントサイド）
+- サーバーは、この PC の中で動くローカルサーバーだけ。既定では、この PC からしか接続できない（`BIND=127.0.0.1`）
 - Kindle の本の自動取得を使う場合、Amazon のサインインの情報はリポジトリの外のフォルダ（既定`~/.local/share/book_logs/kindle-profile`）にだけ保存
 
 ## 🤝 カスタマイズのヒント
@@ -653,7 +701,6 @@ MIT License
 ### 関連リソース
 
 - [元のVirtual Bookshelf](https://github.com/karaage0703/virtual-bookshelf)
-- [GitHub Pages Documentation](https://pages.github.com/)
 - [Amazon Associates Program](https://affiliate.amazon.com/)
 
 🎉 **Happy Reading!** あなただけの素敵な本棚を作成してください！
