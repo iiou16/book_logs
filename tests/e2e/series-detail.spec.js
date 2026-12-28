@@ -1,7 +1,7 @@
 // @ts-check
 // シリーズ詳細（巻の一覧、表示の切り替え、閉じ方、本棚への追加と削除、編集画面への移動）を、画面から操作して確かめる E2E テスト
 const fs = require('node:fs');
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./app-test');
 const {
     FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf,
     readAppData

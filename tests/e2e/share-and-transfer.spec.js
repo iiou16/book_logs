@@ -1,12 +1,12 @@
 // @ts-check
 // 共有ページを作る・開く操作と、エクスポート・サーバーデータの適用・蔵書のクリアを、画面から操作して確かめる E2E テスト
 const fs = require('node:fs');
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./app-test');
 const {
-    FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf, readShownBookCount
+    FIXTURE_BOOK_COUNT, SAVE_FAILURE_MESSAGE, serveFixtureData, waitForBookshelf, readShownBookCount, readStoredBooks,
+    readStoredUserData, writeStoredUserData, failLibrarySaves
 } = require('./fixture-data');
 
-const USER_DATA_KEY = 'bookLog_userData';
 const PUBLIC_SHELF = {
     id: 'bookshelf_1700000000000',
     name: '公開棚',
@@ -44,15 +44,12 @@ test.beforeEach(async ({ page }) => {
 });
 
 /**
- * ブラウザに保存されているユーザーデータの一部を書き換えてから、開き直す。
+ * データベースに保存されているユーザーデータの一部を書き換えてから、開き直す。
  * @param {import('@playwright/test').Page} page
  * @param {Object} changes - 書き換える項目と値
  */
 async function reloadWithStoredUserData(page, changes) {
-    await page.evaluate(([key, userDataChanges]) => {
-        const userData = { ...JSON.parse(localStorage.getItem(key)), ...userDataChanges };
-        localStorage.setItem(key, JSON.stringify(userData));
-    }, [USER_DATA_KEY, changes]);
+    await writeStoredUserData(page, changes);
     await page.reload();
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
 }
@@ -198,11 +195,7 @@ test.describe('共有ページを作る', () => {
     test('共有ページの情報を保存できなかったら、保存できなかったことを知らせて、作り直せる画面に戻す', async ({ page }) => {
         await reloadWithStoredUserData(page, { bookshelves: [PUBLIC_SHELF] });
         await page.locator('#manage-bookshelves').click();
-        await page.evaluate(() => {
-            Storage.prototype.setItem = () => {
-                throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
-            };
-        });
+        await failLibrarySaves(page);
 
         let downloadCount = 0;
         page.on('download', () => {
@@ -212,10 +205,12 @@ test.describe('共有ページを作る', () => {
         await page.locator('#bookshelves-list .share-bookshelf').click();
 
         await expect.poll(() => dialogMessages).toHaveLength(1);
-        expect(dialogMessages[0]).toContain('保存できませんでした');
+        expect(dialogMessages[0]).toContain('データベースに保存できませんでした');
+        expect(dialogMessages[0]).toContain(SAVE_FAILURE_MESSAGE);
         await expect(page.locator('#generate-static-page')).toBeEnabled();
         await expect(page.locator('#share-results')).toBeHidden();
         expect(downloadCount).toBe(0);
+        expect((await readStoredUserData(page)).bookshelves[0].staticPageInfo).toBeUndefined();
     });
 
     test('作っている間に画面を閉じると、共有ページを書き出さず、本棚にも保存しない', async ({ page }) => {
@@ -242,7 +237,7 @@ test.describe('共有ページを作る', () => {
 
         await expect(page.locator('#generate-static-page')).toBeEnabled();
         expect(downloadCount).toBe(0);
-        const [storedBookshelf] = await page.evaluate(key => JSON.parse(localStorage.getItem(key)).bookshelves, USER_DATA_KEY);
+        const [storedBookshelf] = (await readStoredUserData(page)).bookshelves;
         expect(storedBookshelf.staticPageInfo).toBeUndefined();
     });
 
@@ -255,8 +250,7 @@ test.describe('共有ページを作る', () => {
 
         expect((await downloadPromise).suggestedFilename()).toBe(`${PUBLIC_SHELF.id}.html`);
         await expect(page.locator('#share-results .success-message')).toBeVisible();
-        const { staticPageInfo } = await page.evaluate(
-            key => JSON.parse(localStorage.getItem(key)).bookshelves[0], USER_DATA_KEY);
+        const { staticPageInfo } = (await readStoredUserData(page)).bookshelves[0];
         expect(staticPageInfo.filename).toBe(`${PUBLIC_SHELF.id}.html`);
         expect(new URL(staticPageInfo.url).pathname).toBe(`/static/${PUBLIC_SHELF.id}.html`);
         expect(new Date(staticPageInfo.lastGenerated).toISOString()).toBe(staticPageInfo.lastGenerated);
@@ -420,17 +414,15 @@ test.describe('サーバーデータの適用と、蔵書のクリア', () => {
     });
 
     test('蔵書をクリアできなかったら、保存できなかったことを知らせて、クリアしたとは出さない', async ({ page }) => {
-        await page.evaluate(() => {
-            Storage.prototype.setItem = () => {
-                throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
-            };
-        });
+        await failLibrarySaves(page);
 
         await page.locator('#clear-library').click();
 
         await expect.poll(() => dialogMessages).toHaveLength(2);
-        expect(dialogMessages[1]).toContain('保存できませんでした');
+        expect(dialogMessages[1]).toContain('データベースに保存できませんでした');
+        expect(dialogMessages[1]).toContain(SAVE_FAILURE_MESSAGE);
         expect(await readShownBookCount(page)).toBe(FIXTURE_BOOK_COUNT);
+        expect((await readStoredBooks(page)).length).toBe(FIXTURE_BOOK_COUNT);
     });
 
     test('「蔵書をクリア」が終わると、一覧を空にして、クリアしたことを知らせる', async ({ page }) => {

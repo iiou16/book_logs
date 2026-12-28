@@ -1,8 +1,9 @@
 // @ts-check
 // 本を手で足す画面（商品コード、Google Play Books）を、画面から操作して確かめる E2E テスト
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./app-test');
 const {
-    FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf, readAppData, readShownBookCount
+    FIXTURE_BOOK_COUNT, serveFixtureData, waitForBookshelf, readAppData, readShownBookCount, readStoredBooks,
+    failLibrarySaves, SAVE_FAILURE_MESSAGE
 } = require('./fixture-data');
 
 const NEW_ASIN = 'B0NEWBOOK1';
@@ -55,18 +56,6 @@ async function serveGoogleBooksSearch(page, results) {
  */
 async function readBook(page, bookId) {
     return (await readAppData(page)).books[bookId];
-}
-
-/**
- * これ以降の、ブラウザへの保存を失敗させる。
- * @param {import('@playwright/test').Page} page
- */
-async function failStorageWrites(page) {
-    await page.evaluate(() => {
-        Storage.prototype.setItem = () => {
-            throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
-        };
-    });
 }
 
 /**
@@ -182,14 +171,15 @@ test.describe('商品コードで足す', () => {
     test('足した本を保存できなかったら、保存できなかったことを知らせて、足したとは出さない', async ({ page }) => {
         await page.locator('#manual-asin').fill(NEW_ASIN);
         await page.locator('#manual-title').fill('保存できない本');
-        await failStorageWrites(page);
+        await failLibrarySaves(page);
 
         await page.locator('#add-manually').click();
 
         await expect.poll(() => dialogMessages).toHaveLength(1);
-        expect(dialogMessages[0]).toContain('保存できませんでした');
+        expect(dialogMessages[0]).toContain(`データベースに保存できませんでした: ${SAVE_FAILURE_MESSAGE}`);
         await expect(page.locator('#add-book-results')).toBeHidden();
         expect(await readBook(page, NEW_ASIN)).toBeUndefined();
+        expect((await readStoredBooks(page)).map(book => book.bookId)).not.toContain(NEW_ASIN);
     });
 
     test('自動取得で見つかった本にタイトルも著者もないと、欄を空にして、手で入れるように欄の下に出す', async ({ page }) => {

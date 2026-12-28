@@ -1,10 +1,11 @@
 // @ts-check
 // 蔵書ファイル（library.json）の読み込み・エクスポート・「サーバーデータを適用」で、データが失われないかを確かめる E2E テスト
 const fs = require('node:fs');
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./app-test');
 const {
     FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, waitForBookshelf, serveLibraryJson,
-    exportLibrary, reloadFromLibraryJson, STORAGE_KEYS, readAppData, readShownBookCount
+    exportLibrary, reloadFromLibraryJson, STORAGE_KEYS, readAppData, readShownBookCount, readStoredData,
+    failLibrarySaves, SAVE_FAILURE_MESSAGE, readBrowserStorage, seedBrowserStorage
 } = require('./fixture-data');
 
 const NOTED_BOOK_ID = 'B000000006';
@@ -60,15 +61,6 @@ async function applyServerData(page) {
     return messages[messages.length - 1];
 }
 
-/**
- * localStorage に保存されている中身を、キーと値のまま返す。
- * @param {import('@playwright/test').Page} page
- * @returns {Promise<Object<string, string>>}
- */
-async function readStoredItems(page) {
-    return page.evaluate(() => ({ ...localStorage }));
-}
-
 test.beforeEach(async ({ page }) => {
     await serveFixtureData(page);
 });
@@ -88,7 +80,7 @@ test('library.json のメモ・本棚・並び順・シリーズ設定を、起�
     });
 });
 
-test('エクスポートした library.json から復元すると、メモ・本棚・並び順・シリーズ設定が元に戻る', async ({ page }) => {
+test('エクスポートした library.json から復元すると、メモ・本棚・並び順・シリーズ設定が元に戻る', async ({ page, appServer }) => {
     await serveLibraryJson(page, createLibraryWithUserData());
     await page.goto('/');
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
@@ -97,7 +89,7 @@ test('エクスポートした library.json から復元すると、メモ・本
     const exported = await exportLibrary(page);
     await serveLibraryJson(page, exported);
 
-    await reloadFromLibraryJson(page, FIXTURE_BOOK_COUNT);
+    await reloadFromLibraryJson(page, appServer, FIXTURE_BOOK_COUNT);
 
     expect(await readUserData(page)).toEqual(before);
     expect(Object.keys(exported.books)).toHaveLength(FIXTURE_BOOK_COUNT);
@@ -162,10 +154,10 @@ test('books のない library.json は適用せず、理由を出して今の蔵
     expect((await readUserData(page)).bookshelves).toEqual([]);
 });
 
-test('本のデータが不正な library.json は適用せず、どの本かを出して、蔵書も保存データも変えない', async ({ page }) => {
+test('本のデータが不正な library.json は適用せず、どの本かを出して、蔵書もデータベースも変えない', async ({ page }) => {
     await page.goto('/');
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
-    const storedBefore = await readStoredItems(page);
+    const storedBefore = await readStoredData(page);
     const library = createLibraryWithUserData();
     library.books.B000000001 = 'x';
     await serveLibraryJson(page, library);
@@ -176,7 +168,7 @@ test('本のデータが不正な library.json は適用せず、どの本かを
     expect(resultMessage).toContain('B000000001');
     expect(await readShownBookCount(page)).toBe(FIXTURE_BOOK_COUNT);
     expect((await readUserData(page)).bookshelves).toEqual([]);
-    expect(await readStoredItems(page)).toEqual(storedBefore);
+    expect(await readStoredData(page)).toEqual(storedBefore);
 });
 
 test('起動時に読む library.json の本のデータが不正なら、空の蔵書で始めずに、どの本かを画面に出す', async ({ page }) => {
@@ -190,52 +182,43 @@ test('起動時に読む library.json の本のデータが不正なら、空の
     await expect(page.locator('.error-message')).toContainText('B000000001');
 });
 
-test('ブラウザに保存した蔵書に ID のない本があれば、library.json に置き換えずに、理由を画面に出して保存データを保つ', async ({ page }) => {
-    await page.goto('/');
-    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+test('ブラウザに残っている蔵書に ID のない本があれば、library.json で代えて取り込まずに、理由を画面に出してブラウザのデータを保つ', async ({ page }) => {
     const storedLibrary = JSON.stringify({
         books: [{ bookId: 'S000000001', title: '保存済みの本' }, { title: 'ID のない本' }],
         metadata: { totalBooks: 2, manuallyAdded: 2, importedFromKindle: 0, lastImportDate: null }
     });
-    await page.evaluate(([key, library]) => localStorage.setItem(key, library), [STORAGE_KEYS.library, storedLibrary]);
+    await seedBrowserStorage(page, { [STORAGE_KEYS.library]: storedLibrary });
 
-    await page.reload();
+    await page.goto('/');
 
     await expect(page.locator('.error-message')).toContainText('ブラウザに保存されている蔵書');
     await expect(page.locator('.error-message')).toContainText('ID のない本');
-    expect(await page.evaluate(key => localStorage.getItem(key), STORAGE_KEYS.library)).toBe(storedLibrary);
+    expect(await readBrowserStorage(page)).toEqual({ [STORAGE_KEYS.library]: storedLibrary });
+    expect((await (await page.request.get('api/library')).json()).initialized).toBe(false);
 });
 
-test('サーバーデータの適用中にユーザーデータの保存に失敗したら、理由を出して、画面のデータも保存データも適用前のままにする', async ({ page }) => {
+test('サーバーデータの適用中に保存に失敗したら、理由を出して、画面のデータもデータベースも適用前のままにする', async ({ page }) => {
     await page.goto('/');
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
-    const storedBefore = await readStoredItems(page);
+    const storedBefore = await readStoredData(page);
     const library = createLibraryWithUserData();
     delete library.books.B000000001;
     await serveLibraryJson(page, library);
-    await page.evaluate(userDataKey => {
-        const setItem = Storage.prototype.setItem;
-        Storage.prototype.setItem = function (key, value) {
-            if (key === userDataKey) {
-                throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
-            }
-            setItem.call(this, key, value);
-        };
-    }, STORAGE_KEYS.userData);
+    await failLibrarySaves(page);
 
     const resultMessage = await applyServerData(page);
 
     expect(resultMessage).toContain('サーバーデータの適用に失敗しました');
-    expect(resultMessage).toContain('ユーザーデータをブラウザに保存できませんでした');
+    expect(resultMessage).toContain(`データベースに保存できませんでした: ${SAVE_FAILURE_MESSAGE}`);
     expect(await readShownBookCount(page)).toBe(FIXTURE_BOOK_COUNT);
     expect((await readUserData(page)).bookshelves).toEqual([]);
-    expect(await readStoredItems(page)).toEqual(storedBefore);
+    expect(await readStoredData(page)).toEqual(storedBefore);
 });
 
 test('library.json がないときにサーバーデータを適用すると、蔵書を空にせず、ファイルがないことを出す', async ({ page }) => {
     await page.goto('/');
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
-    const storedBefore = await readStoredItems(page);
+    const storedBefore = await readStoredData(page);
     await page.route('**/data/library.json', route => route.fulfill({ status: 404, body: '' }));
 
     const resultMessage = await applyServerData(page);
@@ -243,7 +226,7 @@ test('library.json がないときにサーバーデータを適用すると、�
     expect(resultMessage).toContain('サーバーデータの適用に失敗しました');
     expect(resultMessage).toContain('data/library.json がないか、中身が空です');
     expect(await readShownBookCount(page)).toBe(FIXTURE_BOOK_COUNT);
-    expect(await readStoredItems(page)).toEqual(storedBefore);
+    expect(await readStoredData(page)).toEqual(storedBefore);
 });
 
 test('「サーバーデータを適用」で表示の設定が変わったら、一覧と操作部品の両方に反映する', async ({ page }) => {
