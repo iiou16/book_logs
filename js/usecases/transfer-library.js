@@ -38,7 +38,8 @@ function createLibraryFileData(session, exportedAt) {
  * @param {import('../domain/library-file.js').ParsedLibraryFile} libraryFile
  * @param {Date} appliedAt - ファイルに書き出した日時がないときに、ユーザーデータに書く日時
  * @returns {Promise<void>} シリーズ設定が正しい形でなければ InvalidSeriesOverrideError、
- *     設定の値が不正なら InvalidSettingsError で拒否する。そのとき状態は変わらない
+ *     設定の値が不正なら InvalidSettingsError、本棚か、自動の振り分けの決まりと覚えが正しい形でなければ
+ *     InvalidUserDataError で拒否する。そのとき状態は変わらない
  */
 function applyLibraryFile(session, libraryFile, appliedAt) {
     return session.applyChange(snapshot => {

@@ -60,12 +60,21 @@ describe('createBookshelfRule: 決まりを作る', () => {
         });
     });
 
-    test('ID か本棚の ID が空の決まり、決められていない手がかりの決まり、オブジェクトでない値は断る', () => {
-        const valid = { id: 'rule_1', bookshelfId: 'shelf_1', clue: RULE_CLUES.TITLE, keyword: '入門' };
+    const validFields = Object.freeze({ id: 'rule_1', bookshelfId: 'shelf_1', clue: RULE_CLUES.TITLE, keyword: '入門' });
 
-        assert.throws(() => createBookshelfRule({ ...valid, id: '' }), InvalidBookshelfRuleError);
-        assert.throws(() => createBookshelfRule({ ...valid, bookshelfId: '' }), InvalidBookshelfRuleError);
-        assert.throws(() => createBookshelfRule({ ...valid, clue: 'genre' }), InvalidBookshelfRuleError);
+    test('ID が空の決まりは作らない', () => {
+        assert.throws(() => createBookshelfRule({ ...validFields, id: '' }), InvalidBookshelfRuleError);
+    });
+
+    test('本棚の ID が空の決まりは作らない', () => {
+        assert.throws(() => createBookshelfRule({ ...validFields, bookshelfId: '' }), InvalidBookshelfRuleError);
+    });
+
+    test('決められていない手がかりの決まりは作らない', () => {
+        assert.throws(() => createBookshelfRule({ ...validFields, clue: 'genre' }), InvalidBookshelfRuleError);
+    });
+
+    test('オブジェクトでない値からは、決まりを作らない', () => {
         assert.throws(() => createBookshelfRule(null), InvalidBookshelfRuleError);
     });
 });
@@ -118,5 +127,9 @@ describe('findMatchingRuleOrNull: 本に当たる決まりを探す', () => {
 
     test('タイトルや著者を持たない本は、言葉の決まりに当たらない', () => {
         assert.equal(findMatchingRuleOrNull({ bookId: 'A' }, [labelRule, titleRule, authorsRule]), null);
+    });
+
+    test('タイトルを持たない本は、レーベルもないので、「レーベルがない」の決まりに当たる', () => {
+        assert.equal(findMatchingRuleOrNull({ bookId: 'A' }, [noLabelRule]), noLabelRule);
     });
 });

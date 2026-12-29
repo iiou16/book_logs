@@ -1,6 +1,9 @@
 // 本棚への自動の振り分けのために、ユーザーデータに持つもの（決まり、自動で入れた覚え、手で外した覚え）と、それを変える操作。
 // どの操作も元のユーザーデータを書き換えず、新しいユーザーデータを返す。変えるものがなければ、渡されたユーザーデータをそのまま返す
-import { BookshelfNotFoundError, InvalidBookshelfRuleError, InvalidUserDataError } from './errors.js';
+import {
+    BookshelfNotFoundError, BookshelfRuleNotFoundError, DuplicateBookshelfRuleError, InvalidBookshelfRuleError,
+    InvalidUserDataError
+} from './errors.js';
 import { createBookshelfRule } from './bookshelf-rules.js';
 import { isPlainObject } from './plain-object.js';
 
@@ -115,6 +118,28 @@ function readStoredAutoAssign(stored) {
 }
 
 /**
+ * 決まりと覚えが指す本棚が、ユーザーデータにあることを確かめる。保存データや蔵書ファイルを読んだ直後に呼ぶ。
+ * ない本棚を指す決まりを残すと、その決まりに当たる本を足すたびに、振り分けが失敗するためである。
+ * @param {import('./user-data.js').UserData} userData - 本棚と、決まりと覚えを読み終えたユーザーデータ
+ * @throws {InvalidUserDataError} 決まりの行き先、自動で入れた覚え、手で外した覚えのどれかが、ない本棚を指しているとき
+ */
+function assertAutoAssignBookshelvesExist(userData) {
+    const { rules, assignments, exclusions } = getAutoAssign(userData);
+    const bookshelfIds = new Set(userData.bookshelves.map(bookshelf => bookshelf.id));
+    const referencedIds = [
+        ...rules.map(rule => rule.bookshelfId),
+        ...Object.values(assignments).map(record => record.bookshelfId),
+        ...Object.keys(exclusions)
+    ];
+    const missingIds = [...new Set(referencedIds.filter(bookshelfId => !bookshelfIds.has(bookshelfId)))];
+    if (missingIds.length > 0) {
+        throw new InvalidUserDataError(
+            `ユーザーデータの bookshelfAutoAssign が、ない本棚を指しています: ${missingIds.join(', ')}`
+        );
+    }
+}
+
+/**
  * ユーザーデータが持つ、決まりと覚えを返す。
  * @param {import('./user-data.js').UserData} userData
  * @returns {AutoAssignState} この機能を使う前に保存されたユーザーデータは項目を持たないので、決まりも覚えもない状態を返す
@@ -184,13 +209,13 @@ function assertRuleBookshelfExists(userData, rule) {
  * @param {import('./bookshelf-rules.js').BookshelfRule} rule - createBookshelfRule で作った決まり
  * @returns {import('./user-data.js').UserData}
  * @throws {BookshelfNotFoundError} 行き先の本棚がないとき
- * @throws {InvalidBookshelfRuleError} 同じ ID の決まりが、もうあるとき
+ * @throws {DuplicateBookshelfRuleError} 同じ ID の決まりが、もうあるとき
  */
 function addRule(userData, rule) {
     assertRuleBookshelfExists(userData, rule);
     return changeAutoAssign(userData, autoAssign => {
         if (autoAssign.rules.some(candidate => candidate.id === rule.id)) {
-            throw new InvalidBookshelfRuleError(`同じ ID の決まりが、もうあります: ${rule.id}`);
+            throw new DuplicateBookshelfRuleError(`同じ ID の決まりが、もうあります: ${rule.id}`);
         }
         return { ...autoAssign, rules: [...autoAssign.rules, rule] };
     });
@@ -202,7 +227,7 @@ function addRule(userData, rule) {
  * @param {import('./bookshelf-rules.js').BookshelfRule} rule - createBookshelfRule で作った決まり
  * @returns {import('./user-data.js').UserData}
  * @throws {BookshelfNotFoundError} 行き先の本棚がないとき
- * @throws {InvalidBookshelfRuleError} その ID の決まりがないとき
+ * @throws {BookshelfRuleNotFoundError} その ID の決まりがないとき
  */
 function replaceRule(userData, rule) {
     assertRuleBookshelfExists(userData, rule);
@@ -217,12 +242,12 @@ function replaceRule(userData, rule) {
  * @param {AutoAssignState} autoAssign
  * @param {string} ruleId
  * @returns {number} 0 から数えた位置
- * @throws {InvalidBookshelfRuleError} その ID の決まりがないとき
+ * @throws {BookshelfRuleNotFoundError} その ID の決まりがないとき
  */
 function getRuleIndex(autoAssign, ruleId) {
     const index = autoAssign.rules.findIndex(candidate => candidate.id === ruleId);
     if (index === -1) {
-        throw new InvalidBookshelfRuleError(`決まりが見つかりません: ${ruleId}`);
+        throw new BookshelfRuleNotFoundError(`決まりが見つかりません: ${ruleId}`);
     }
     return index;
 }
@@ -232,7 +257,7 @@ function getRuleIndex(autoAssign, ruleId) {
  * @param {import('./user-data.js').UserData} userData
  * @param {string} ruleId
  * @returns {import('./user-data.js').UserData}
- * @throws {InvalidBookshelfRuleError} その ID の決まりがないとき
+ * @throws {BookshelfRuleNotFoundError} その ID の決まりがないとき
  */
 function removeRule(userData, ruleId) {
     return changeAutoAssign(userData, autoAssign => {
@@ -247,7 +272,7 @@ function removeRule(userData, ruleId) {
  * @param {string} ruleId
  * @param {number} offset - 動かす数。-1 なら 1 つ先に試す側へ、1 なら 1 つ後に試す側へ。並びの端を越える分は、端で止める
  * @returns {import('./user-data.js').UserData}
- * @throws {InvalidBookshelfRuleError} その ID の決まりがないとき
+ * @throws {BookshelfRuleNotFoundError} その ID の決まりがないとき
  */
 function moveRule(userData, ruleId, offset) {
     return changeAutoAssign(userData, autoAssign => {
@@ -292,7 +317,7 @@ function forgetAssignments(userData, bookIds) {
  * 利用者が、本を本棚から手で外したことを覚える。その本棚への、自動で入れた覚えは消す。
  * @param {import('./user-data.js').UserData} userData
  * @param {string} bookshelfId
- * @param {readonly string[]} bookIds - 外した本
+ * @param {readonly string[]} bookIds - 外した本。外す前に、その本棚に入っていた本だけを渡すこと
  * @returns {import('./user-data.js').UserData}
  */
 function recordManualRemoval(userData, bookshelfId, bookIds) {
@@ -402,6 +427,7 @@ function clearAutoAssign(userData) {
 export {
     ASSIGNMENT_REASONS,
     readStoredAutoAssign,
+    assertAutoAssignBookshelvesExist,
     getAutoAssign,
     addRule,
     replaceRule,

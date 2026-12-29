@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getAutoAssign } from '../js/domain/bookshelf-auto-assign.js';
-import { BookshelfNotFoundError, InvalidBookshelfRuleError } from '../js/domain/errors.js';
+import { BookshelfNotFoundError, BookshelfRuleNotFoundError } from '../js/domain/errors.js';
 import { createLibrary } from '../js/domain/library.js';
 import {
     addBooksWithAutoAssign, applyBulkAssignment, planBulkAssignment
@@ -229,6 +229,16 @@ describe('手での出し入れと、振り分け', () => {
         assert.equal(Object.hasOwn(getAutoAssign(session.userData).assignments, 'M1'), false);
     });
 
+    test('本棚に入っていない本を外そうとしても、手で外した本としては覚えない', async () => {
+        const { session } = createSession(createSnapshot([VOLUME_1, VOLUME_2], createMangaRuleOnly(), ['M1']));
+
+        await session.removeBooksFromBookshelf('manga', ['M1', 'M2']);
+        const plan = await applyBulkAssignment(session);
+
+        assert.deepEqual(getAutoAssign(session.userData).exclusions, { manga: ['M1'] });
+        assert.deepEqual(plan.additions.map(addition => addition.bookId), ['M2']);
+    });
+
     test('手で外した本を、手で入れ直すと、外した覚えが消え、手で入れた本として残る', async () => {
         const { session } = createSession(createSnapshot([VOLUME_1], createMangaRuleOnly()));
         await applyBulkAssignment(session);
@@ -266,25 +276,62 @@ describe('手での出し入れと、振り分け', () => {
 });
 
 describe('LibrarySession: 決まりの操作', () => {
-    test('決まりを足す・直す・並べ替える・消す操作を、そのつど保存する', async () => {
+    const TITLE_RULE = Object.freeze({ id: 'rule_title', bookshelfId: 'manga', clue: 'title', keyword: '漫画' });
+
+    /** 決まりを 2 つ（漫画のレーベル、タイトル）持つセッションを作る */
+    function createSessionWithTwoRules() {
+        return createSession(createSnapshot([], { rules: [MANGA_RULE, TITLE_RULE], assignments: {}, exclusions: {} }));
+    }
+
+    test('addBookshelfRule は、決まりを足して保存する', async () => {
         const { session, repository } = createSession(createSnapshot([], null));
-        const titleRule = { id: 'rule_title', bookshelfId: 'manga', clue: 'title', keyword: '漫画' };
 
         await session.addBookshelfRule(MANGA_RULE);
-        await session.addBookshelfRule(titleRule);
-        await session.replaceBookshelfRule({ ...titleRule, keyword: 'まんが' });
-        await session.moveBookshelfRule(titleRule.id, -1);
-        await session.removeBookshelfRule(MANGA_RULE.id);
 
-        assert.deepEqual(getAutoAssign(session.userData).rules, [{ ...titleRule, keyword: 'まんが' }]);
-        assert.equal(repository.saved.length, 5);
+        assert.deepEqual(getAutoAssign(session.userData).rules, [MANGA_RULE]);
+        assert.equal(repository.saved.length, 1);
     });
 
-    test('ない本棚を行き先にする決まりと、ない決まりの操作は、断って、状態を変えない', async () => {
+    test('replaceBookshelfRule は、決まりを入れ替えて保存する', async () => {
+        const { session, repository } = createSessionWithTwoRules();
+        const edited = { ...TITLE_RULE, keyword: 'まんが' };
+
+        await session.replaceBookshelfRule(edited);
+
+        assert.deepEqual(getAutoAssign(session.userData).rules, [MANGA_RULE, edited]);
+        assert.equal(repository.saved.length, 1);
+    });
+
+    test('moveBookshelfRule は、決まりを試す順の中で動かして保存する', async () => {
+        const { session, repository } = createSessionWithTwoRules();
+
+        await session.moveBookshelfRule(TITLE_RULE.id, -1);
+
+        assert.deepEqual(getAutoAssign(session.userData).rules, [TITLE_RULE, MANGA_RULE]);
+        assert.equal(repository.saved.length, 1);
+    });
+
+    test('removeBookshelfRule は、決まりを消して保存する', async () => {
+        const { session, repository } = createSessionWithTwoRules();
+
+        await session.removeBookshelfRule(MANGA_RULE.id);
+
+        assert.deepEqual(getAutoAssign(session.userData).rules, [TITLE_RULE]);
+        assert.equal(repository.saved.length, 1);
+    });
+
+    test('ない本棚を行き先にする決まりは、断って、保存しない', async () => {
         const { session, repository } = createSession(createSnapshot([], null));
 
         await assert.rejects(session.addBookshelfRule({ ...MANGA_RULE, bookshelfId: 'missing' }), BookshelfNotFoundError);
-        await assert.rejects(session.removeBookshelfRule('missing'), InvalidBookshelfRuleError);
+
+        assert.deepEqual(repository.saved, []);
+    });
+
+    test('ない決まりを消す操作は、断って、保存しない', async () => {
+        const { session, repository } = createSession(createSnapshot([], null));
+
+        await assert.rejects(session.removeBookshelfRule('missing'), BookshelfRuleNotFoundError);
 
         assert.deepEqual(repository.saved, []);
     });

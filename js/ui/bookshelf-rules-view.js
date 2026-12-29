@@ -3,7 +3,7 @@
  */
 import { getAutoAssign } from '../domain/bookshelf-auto-assign.js';
 import { RULE_CLUES, createBookshelfRule } from '../domain/bookshelf-rules.js';
-import { InvalidBookshelfRuleError } from '../domain/errors.js';
+import { BookshelfRuleNotFoundError, InvalidBookshelfRuleError } from '../domain/errors.js';
 import { applyBulkAssignment, planBulkAssignment } from '../usecases/bookshelf-auto-assign.js';
 import { CLUE_OPTIONS, describeRuleCondition } from './bookshelf-rule-text.js';
 import { renderAssignmentPreview, renderBookshelfOptions, renderRuleList } from './bookshelf-rules-html.js';
@@ -153,12 +153,12 @@ class BookshelfRulesView {
     /**
      * @param {string} ruleId
      * @returns {import('../domain/bookshelf-rules.js').BookshelfRule}
-     * @throws {InvalidBookshelfRuleError} その ID の決まりがないとき
+     * @throws {BookshelfRuleNotFoundError} その ID の決まりがないとき
      */
     getRule(ruleId) {
         const rule = getAutoAssign(this.session.userData).rules.find(candidate => candidate.id === ruleId);
         if (rule === undefined) {
-            throw new InvalidBookshelfRuleError(`決まりが見つかりません: ${ruleId}`);
+            throw new BookshelfRuleNotFoundError(`決まりが見つかりません: ${ruleId}`);
         }
         return rule;
     }
@@ -208,17 +208,27 @@ class BookshelfRulesView {
             showMessage(error.message);
             return;
         }
-        if (this.editingRuleId === null) {
-            await this.session.addBookshelfRule(rule);
-        } else {
-            await this.session.replaceBookshelfRule(rule);
+        // 保存が終わる前にもう一度押されると、同じ決まりを、別の ID で重ねて足すため、終わるまで押せなくする
+        this.saveButton.disabled = true;
+        try {
+            if (this.editingRuleId === null) {
+                await this.session.addBookshelfRule(rule);
+            } else {
+                await this.session.replaceBookshelfRule(rule);
+            }
+        } finally {
+            this.saveButton.disabled = false;
         }
         this.resetForm();
     }
 
-    /** いまある本をまとめて振り分けたときに、入る本・外れる本・入らない本を、実行する前に出す。 */
+    /**
+     * いまある本をまとめて振り分けたときに、入る本・外れる本・入らない本を、実行する前に出す。
+     * 決まりがなくても、自動で入れた本が残っていれば、それを外すために出す。
+     */
     showPreview() {
-        if (getAutoAssign(this.session.userData).rules.length === 0) {
+        const { rules, assignments } = getAutoAssign(this.session.userData);
+        if (rules.length === 0 && Object.keys(assignments).length === 0) {
             showMessage('先に、決まりを足してください');
             return;
         }

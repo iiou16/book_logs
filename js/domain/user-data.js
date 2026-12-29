@@ -1,7 +1,8 @@
 // ユーザーデータ（本棚・メモ・並び順・シリーズ設定・表示の設定）の形と、それを変える操作。
 // どの操作も元のユーザーデータを書き換えず、新しいユーザーデータを返す
 import {
-    clearAutoAssign, forgetBook, forgetBookshelf, readStoredAutoAssign, renameBookInAutoAssign
+    assertAutoAssignBookshelvesExist, clearAutoAssign, forgetBook, forgetBookshelf, readStoredAutoAssign,
+    renameBookInAutoAssign
 } from './bookshelf-auto-assign.js';
 import { BookshelfNotFoundError, InvalidUserDataError } from './errors.js';
 import { isPlainObject } from './plain-object.js';
@@ -61,7 +62,7 @@ function createDefaultUserData(createdAt) {
  * @param {Date} createdAt - ファイルに書き出した日時がないときに使う、作った日時
  * @returns {UserData} 設定はファイルに書かれたまま（なければ空）。使う前に normalizeSettings で補うこと。
  *     シリーズ設定が正しい形かはまだ確かめていない
- * @throws {InvalidUserDataError} 本棚か、自動の振り分けの決まりと覚えが、正しい形でないとき
+ * @throws {InvalidUserDataError} 本棚か、自動の振り分けの決まりと覚えが、正しい形でないとき。決まりや覚えが、ない本棚を指しているとき
  */
 function createUserDataFromLibraryFile(libraryFile, createdAt) {
     const userData = {
@@ -74,8 +75,9 @@ function createUserDataFromLibraryFile(libraryFile, createdAt) {
         stats: libraryFile.stats || { totalBooks: 0, notesCount: 0 },
         version: libraryFile.version || USER_DATA_VERSION
     };
-    if (libraryFile.bookshelfAutoAssign !== null) {
+    if (libraryFile.hasBookshelfAutoAssign) {
         userData.bookshelfAutoAssign = readStoredAutoAssign(libraryFile.bookshelfAutoAssign);
+        assertAutoAssignBookshelvesExist(userData);
     }
     return userData;
 }
@@ -118,7 +120,7 @@ function readBookshelves(bookshelves) {
  * 保存されていたユーザーデータを、アプリの中で使う形にする。
  *
  * 古い版が保存したデータにない項目（本棚、メモ、並び順、シリーズ設定、設定、本棚の中の本）は、空として補う。
- * 自動の振り分けの決まりと覚えは、あれば形を確かめ、なければ、ないままにする。
+ * 自動の振り分けの決まりと覚えは、あれば、形と、指している本棚があることを確かめ、なければ、ないままにする。
  * ほかの項目はそのまま持つ。シリーズ設定の中身が正しいかは確かめない。
  *
  * @param {Object} stored - 保存されていたユーザーデータ
@@ -136,6 +138,7 @@ function readStoredUserData(stored) {
     };
     if (Object.hasOwn(stored, 'bookshelfAutoAssign')) {
         userData.bookshelfAutoAssign = readStoredAutoAssign(stored.bookshelfAutoAssign);
+        assertAutoAssignBookshelvesExist(userData);
     }
     return userData;
 }

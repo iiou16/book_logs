@@ -58,7 +58,7 @@ function planAll(userData, seriesGroups = []) {
 }
 
 describe('planBookshelfAssignment: 入れる本を決める', () => {
-    test('決まりに当たった本を、その決まりの本棚に入れる。どの決まりにも当たらない本は、どこにも入れず、数えられる', () => {
+    test('決まりに当たった本を、その決まりの本棚に入れる', () => {
         const plan = planAll(createUserData());
 
         assert.deepEqual(plan.additions, [
@@ -66,9 +66,15 @@ describe('planBookshelfAssignment: 入れる本を決める', () => {
             { bookId: 'M2', bookshelfId: 'manga', reason: 'rule', ruleId: 'rule_manga' },
             { bookId: 'N1', bookshelfId: 'novel', reason: 'rule', ruleId: 'rule_novel' }
         ]);
-        assert.deepEqual(plan.unmatchedBookIds, ['M3', 'X1']);
         assert.deepEqual(plan.removals, []);
         assert.deepEqual(plan.excludedBookIds, []);
+    });
+
+    test('どの決まりにも当たらない本は、どこにも入れず、当たらない本として数える', () => {
+        const plan = planAll(createUserData());
+
+        assert.deepEqual(plan.unmatchedBookIds, ['M3', 'X1']);
+        assert.ok(!plan.additions.some(addition => ['M3', 'X1'].includes(addition.bookId)));
     });
 
     test('行き先の本棚にもう入っている本は、入れる本にしない', () => {
@@ -217,7 +223,7 @@ describe('applyAssignmentPlan: 計画を当てはめる', () => {
         });
     });
 
-    test('外す本を本棚から外し、行き先がなくなった本の覚えを消す。行き先が変わった本の覚えは、新しい本棚に書き換える', () => {
+    test('外す本を本棚から外して覚えを消し、行き先が変わった本は、新しい本棚に入れて覚えを書き換える', () => {
         const userData = createUserData({
             rules: [{ ...NOVEL_RULE, keyword: 'コミック' }],
             shelved: { manga: ['M1', 'X1'] },

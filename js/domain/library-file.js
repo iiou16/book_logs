@@ -24,7 +24,8 @@ const SETTINGS_EXCLUDED_FROM_FILE = Object.freeze(['affiliateId']);
  * @property {Object[]} bookshelves - 本棚。ファイルになければ空
  * @property {Object<string, string[]>} bookOrder - 本棚ごとの並び順。ファイルになければ空
  * @property {*} seriesOverrides - 手動のシリーズ設定。ファイルになければ空。正しい形かは確かめていない
- * @property {*} bookshelfAutoAssign - 本棚への自動の振り分けの、決まりと覚え。ファイルになければ null。正しい形かは確かめていない
+ * @property {boolean} hasBookshelfAutoAssign - ファイルに、本棚への自動の振り分けの、決まりと覚えの項目があるか
+ * @property {*} bookshelfAutoAssign - 本棚への自動の振り分けの、決まりと覚え。項目がなければ undefined。正しい形かは確かめていない
  * @property {Object|null} settings - 表示の設定。ファイルになければ null
  * @property {string|null} exportDate - 書き出した日時（ISO 8601）。ファイルになければ null
  * @property {Object|null} stats - 書き出したときの冊数とメモの数。ファイルになければ null
@@ -119,7 +120,8 @@ function parseLibraryFile(fileData) {
         bookshelves: readOptionalField(fileData, 'bookshelves', Array.isArray, '配列') ?? [],
         bookOrder: readOptionalField(fileData, 'bookOrder', isPlainObject, 'オブジェクト') ?? {},
         seriesOverrides: Object.hasOwn(fileData, 'seriesOverrides') ? fileData.seriesOverrides : {},
-        bookshelfAutoAssign: fileData.bookshelfAutoAssign ?? null,
+        hasBookshelfAutoAssign: Object.hasOwn(fileData, 'bookshelfAutoAssign'),
+        bookshelfAutoAssign: fileData.bookshelfAutoAssign,
         settings: readOptionalField(fileData, 'settings', isPlainObject, 'オブジェクト'),
         exportDate: fileData.exportDate || null,
         stats: fileData.stats || null,

@@ -156,17 +156,26 @@ test.describe('決まりの設定', () => {
         await expect(page.locator('#bookshelf-rule-keyword')).toBeEnabled();
     });
 
-    test('言葉が空の決まりと、本棚を選んでいない決まりは、理由を知らせて、保存しない', async ({ page }) => {
+    test('言葉が空の決まりは、理由を知らせて、保存しない', async ({ page }) => {
         await openWith(page, {});
         await openRules(page);
 
         await page.locator('#bookshelf-rule-bookshelf').selectOption('shelf-manga');
         await page.locator('#save-bookshelf-rule').click();
-        await page.locator('#bookshelf-rule-bookshelf').selectOption('');
+
+        expect(dialogMessages).toEqual(['探す言葉を入力してください']);
+        await expect(ruleTexts(page)).toHaveCount(0);
+        expect((await readStoredUserData(page)).bookshelfAutoAssign).toBeUndefined();
+    });
+
+    test('本棚を選んでいない決まりは、理由を知らせて、保存しない', async ({ page }) => {
+        await openWith(page, {});
+        await openRules(page);
+
         await page.locator('#bookshelf-rule-keyword').fill('コミック');
         await page.locator('#save-bookshelf-rule').click();
 
-        expect(dialogMessages).toEqual(['探す言葉を入力してください', '入れる本棚を選んでください']);
+        expect(dialogMessages).toEqual(['入れる本棚を選んでください']);
         await expect(ruleTexts(page)).toHaveCount(0);
         expect((await readStoredUserData(page)).bookshelfAutoAssign).toBeUndefined();
     });
@@ -287,7 +296,22 @@ test.describe('いまある本を、まとめて振り分ける', () => {
         await expect(page.locator('#apply-bookshelf-assignment')).toHaveCount(0);
     });
 
-    test('決まりがないときは、先に決まりを足すように知らせる', async ({ page }) => {
+    test('ただ 1 つの決まりを消した後も、振り分けで、自動で入れた本を外せる', async ({ page }) => {
+        await openWith(page, { bookshelfAutoAssign: { rules: [MANGA_RULE], assignments: {}, exclusions: {} } });
+        await openRules(page);
+        await runBulkAssignment(page);
+        await page.locator('.bookshelf-rule-item[data-rule-id="rule_manga"] .delete-rule').click();
+        await expect(ruleTexts(page)).toHaveCount(0);
+
+        await page.locator('#preview-bookshelf-assignment').click();
+        await expect(page.locator('#assignment-removal-count')).toHaveText('3');
+        await page.locator('#apply-bookshelf-assignment').click();
+
+        await expect(page.locator('#bookshelf-assignment-preview')).toBeHidden();
+        expect((await readShelvedBooks(page))['shelf-manga']).toEqual([]);
+    });
+
+    test('決まりも、自動で入れた本もないときは、先に決まりを足すように知らせる', async ({ page }) => {
         await openWith(page, {});
         await openRules(page);
 

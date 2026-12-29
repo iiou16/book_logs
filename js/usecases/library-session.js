@@ -220,20 +220,25 @@ class LibrarySession {
     /**
      * 利用者の操作で、本棚から本を外す。外したことを覚えて、自動の振り分けが、その本棚に戻さないようにする。
      * @param {string} bookshelfId
-     * @param {string[]} bookIds
+     * @param {string[]} bookIds - 外す本。その本棚に入っていない本は、外したことにしない
      * @returns {Promise<void>} その ID の本棚がなければ BookshelfNotFoundError で拒否する
      */
     removeBooksFromBookshelf(bookshelfId, bookIds) {
-        return this.changeUserData(userData => autoAssignOperations.recordManualRemoval(
-            userDataOperations.removeBooksFromBookshelf(userData, bookshelfId, bookIds), bookshelfId, bookIds
-        ));
+        return this.changeUserData(userData => {
+            // 入っていなかった本まで覚えると、一度も外していない本が、その本棚に入らなくなる
+            const shelvedBookIds = userDataOperations.getBookshelf(userData, bookshelfId).books;
+            const removedBookIds = bookIds.filter(bookId => shelvedBookIds.includes(bookId));
+            return autoAssignOperations.recordManualRemoval(
+                userDataOperations.removeBooksFromBookshelf(userData, bookshelfId, bookIds), bookshelfId, removedBookIds
+            );
+        });
     }
 
     /**
      * 本棚への振り分けの決まりを、並びの最後に足す。本棚の中身は変えない。
      * @param {import('../domain/bookshelf-rules.js').BookshelfRule} rule - createBookshelfRule で作った決まり
      * @returns {Promise<void>} 行き先の本棚がなければ BookshelfNotFoundError、同じ ID の決まりがあれば
-     *     InvalidBookshelfRuleError で拒否する
+     *     DuplicateBookshelfRuleError で拒否する
      */
     addBookshelfRule(rule) {
         return this.changeUserData(userData => autoAssignOperations.addRule(userData, rule));
@@ -243,7 +248,7 @@ class LibrarySession {
      * 同じ ID の決まりを、並びの位置を変えずに入れ替える。本棚の中身は変えない。
      * @param {import('../domain/bookshelf-rules.js').BookshelfRule} rule - createBookshelfRule で作った決まり
      * @returns {Promise<void>} 行き先の本棚がなければ BookshelfNotFoundError、その ID の決まりがなければ
-     *     InvalidBookshelfRuleError で拒否する
+     *     BookshelfRuleNotFoundError で拒否する
      */
     replaceBookshelfRule(rule) {
         return this.changeUserData(userData => autoAssignOperations.replaceRule(userData, rule));
@@ -252,7 +257,7 @@ class LibrarySession {
     /**
      * 決まりを消す。その決まりで入れた本は、本棚に残す。
      * @param {string} ruleId
-     * @returns {Promise<void>} その ID の決まりがなければ InvalidBookshelfRuleError で拒否する
+     * @returns {Promise<void>} その ID の決まりがなければ BookshelfRuleNotFoundError で拒否する
      */
     removeBookshelfRule(ruleId) {
         return this.changeUserData(userData => autoAssignOperations.removeRule(userData, ruleId));
@@ -262,7 +267,7 @@ class LibrarySession {
      * 決まりを、試す順の中で動かす。
      * @param {string} ruleId
      * @param {number} offset - -1 なら 1 つ先に試す側へ、1 なら 1 つ後に試す側へ
-     * @returns {Promise<void>} その ID の決まりがなければ InvalidBookshelfRuleError で拒否する
+     * @returns {Promise<void>} その ID の決まりがなければ BookshelfRuleNotFoundError で拒否する
      */
     moveBookshelfRule(ruleId, offset) {
         return this.changeUserData(userData => autoAssignOperations.moveRule(userData, ruleId, offset));
