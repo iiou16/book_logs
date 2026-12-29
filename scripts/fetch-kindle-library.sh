@@ -48,7 +48,9 @@ MAX_TIME_LIMIT_SECONDS=2147483
 # 取得のプロセスを外から止めるまでに、制限時間に足す秒数。
 # プロセスが自分で時間切れを記録し、起動したブラウザを止めて終わるほうを、先にさせるためである
 KILL_MARGIN_SECONDS=5
-# timeout が、プロセスを止めたときに返す終了コード（128 + SIGKILL の番号）
+# timeout が、プロセスを止めたときに返す終了コード。timeout の版によって、時間切れを表す 124 を返すものと、
+# 止めるのに使った合図を表す 137（128 + SIGKILL の番号）を返すものがある
+EXIT_CODE_TIMED_OUT=124
 EXIT_CODE_KILLED=137
 REQUIRED_NODE_MAJOR=22
 # scripts/kindle-fetch/main.mjs が、引数の誤りのときに返す終了コード
@@ -118,7 +120,8 @@ else
     STARTED_AT_SECONDS=$SECONDS
     timeout --foreground --signal=KILL "$KILL_AFTER_SECONDS" "$NODE_BIN" "${NODE_ARGUMENTS[@]}" || EXIT_CODE=$?
     # 同じ終了コードは、ほかから止められたときにも返るので、かかった時間で、ここから止めたことを見分ける
-    if [ "$EXIT_CODE" -eq "$EXIT_CODE_KILLED" ] && [ $((SECONDS - STARTED_AT_SECONDS)) -ge "$KILL_AFTER_SECONDS" ]; then
+    if { [ "$EXIT_CODE" -eq "$EXIT_CODE_TIMED_OUT" ] || [ "$EXIT_CODE" -eq "$EXIT_CODE_KILLED" ]; } \
+        && [ $((SECONDS - STARTED_AT_SECONDS)) -ge "$KILL_AFTER_SECONDS" ]; then
         MESSAGE="一覧の取得が、制限時間を過ぎても終わらず、自分でも終われなかったので、外から止めました。個人データの保存先（同期フォルダなど）を読み書きできるかを確かめてください。取得のブラウザが残っていると、次の取得がブラウザを起動できないので、そのときは残ったブラウザを止めてください"
         echo "❌ $MESSAGE（制限時間: $TIME_LIMIT_SECONDS 秒）" >&2
         record_failure "$MESSAGE"
