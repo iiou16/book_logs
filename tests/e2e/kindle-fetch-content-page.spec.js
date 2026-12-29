@@ -235,6 +235,40 @@ test('waitForSignIn は、時間内にサインインが終わらなければ、
     expect(error.message).toContain('終わりませんでした');
 });
 
+test('waitForSignIn は、サインインの途中で画面の移動に 1 度失敗しても、待ち続けて、サインインが終われば成功する', async ({ page }) => {
+    const { waitForSignIn } = await loadScriptModules();
+    amazon.isSignedIn = false;
+
+    const signedIn = waitForSignIn(page, origin, 10_000);
+    await page.locator('#sign-in').waitFor();
+    // どこも待ち受けていないポートへ移ろうとして、移動に失敗する
+    await page.goto('http://127.0.0.1:1/').catch(() => undefined);
+    // 失敗した移動の後始末（失敗を知らせる画面への切り替え）が終わってから、次の移動を始める
+    await expect(page).toHaveURL(/^chrome-error:/);
+    amazon.isSignedIn = true;
+    await page.goto(`${origin}${CONTENT_LIST_PATH}`);
+    await signedIn;
+
+    expect(new URL(page.url()).pathname).toBe(CONTENT_LIST_PATH);
+});
+
+test('waitForSignIn は、最初の画面を開いている途中でウィンドウが閉じられても、閉じられたことを含む KindleSignInRequiredError を投げる', async ({ page }) => {
+    const { waitForSignIn, KindleSignInRequiredError } = await loadScriptModules();
+    let isRequested = false;
+    // 最初の画面の応答を返さずに止めておく
+    await page.route(`**${CONTENT_LIST_PATH}`, () => {
+        isRequested = true;
+    });
+
+    const signedIn = waitForSignIn(page, origin, 10_000).catch(caught => caught);
+    await expect.poll(() => isRequested).toBe(true);
+    await page.close();
+    const error = await signedIn;
+
+    expect(error).toBeInstanceOf(KindleSignInRequiredError);
+    expect(error.message).toContain('ウィンドウが閉じられました');
+});
+
 test('waitForSignIn は、サインインが終わる前にウィンドウが閉じられたら、閉じられたことを含む KindleSignInRequiredError を投げる', async ({ page }) => {
     const { waitForSignIn, KindleSignInRequiredError } = await loadScriptModules();
     amazon.isSignedIn = false;

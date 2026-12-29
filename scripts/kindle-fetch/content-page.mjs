@@ -11,6 +11,8 @@ const CONTENT_PATH_PREFIX = '/hz/mycd/';
 const HTTP_STATUS_OK = 200;
 const MILLISECONDS_PER_SECOND = 1000;
 const MILLISECONDS_PER_MINUTE = 60 * MILLISECONDS_PER_SECOND;
+/** 処理が失敗した後に、ウィンドウが閉じられた知らせが届くのを待つ時間の上限（ミリ秒） */
+const CLOSE_NOTICE_WAIT_MS = 1000;
 
 /**
  * 本の一覧を問い合わせるのに要る、開いた画面の情報。
@@ -64,32 +66,91 @@ async function openContentList(page, origin) {
 }
 
 /**
- * 開いたブラウザで利用者がサインインを終え、本の一覧の画面に着くまで待つ。
+ * ブラウザのウィンドウが閉じられたかを返す。処理が失敗した直後に、失敗の理由を見分けるのに使う。
  * @param {import('@playwright/test').Page} page
- * @param {string} origin - 画面を開くサイト。ふだんは AMAZON_ORIGIN を渡す
- * @param {number} timeoutMs - 待つ時間の上限（ミリ秒）
- * @returns {Promise<void>}
- * @throws {KindleSignInRequiredError} 上限の時間までにサインインが終わらなかったとき、途中でブラウザのウィンドウが閉じられたとき
- * @throws {KindleResponseFormatError} 着いた画面にトークンがないとき
+ * @returns {Promise<boolean>}
  */
-async function waitForSignIn(page, origin, timeoutMs) {
-    await page.goto(`${origin}${CONTENT_LIST_PATH}`);
+async function isWindowClosed(page) {
+    if (page.isClosed()) {
+        return true;
+    }
     try {
-        await page.waitForURL(isContentPage, { timeout: timeoutMs });
+        // 閉じられた知らせは、処理の失敗より少し後に届くことがあるので、短い時間だけ待つ
+        await page.waitForEvent('close', { timeout: CLOSE_NOTICE_WAIT_MS });
     } catch (error) {
-        // ブラウザを動かす部品の例外は、理由が利用者に伝わらないので、分かる 2 つの場合を、自分たちの例外に変える
-        if (error instanceof Error && error.name === 'TimeoutError') {
-            throw new KindleSignInRequiredError(
-                `Amazon のサインインが、${timeoutMs / MILLISECONDS_PER_MINUTE} 分たっても終わりませんでした。もう一度、やり直してください`
-            );
+        if (!(error instanceof Error) || error.name !== 'TimeoutError') {
+            throw error;
         }
-        if (page.isClosed()) {
+        return false;
+    }
+    return true;
+}
+
+/**
+ * サインインを待つ処理を行う。途中でブラウザのウィンドウが閉じられて失敗したら、そのことが分かる例外に変える。
+ * @template T
+ * @param {import('@playwright/test').Page} page
+ * @param {function(): Promise<T>} action - ページを使う処理
+ * @returns {Promise<T>} action の結果
+ * @throws {KindleSignInRequiredError} action が失敗し、ウィンドウが閉じられていたとき
+ * @throws {Error} action が、ほかの理由で失敗したとき。その例外をそのまま投げる
+ */
+async function failIfWindowClosed(page, action) {
+    try {
+        return await action();
+    } catch (error) {
+        // ウィンドウを閉じると、ブラウザを動かす部品は、処理ごとに違う文の例外を投げるので、閉じられたかどうかで見分ける
+        if (await isWindowClosed(page)) {
             throw new KindleSignInRequiredError(
                 'Amazon のサインインが終わる前に、ブラウザのウィンドウが閉じられました。もう一度、やり直してください'
             );
         }
         throw error;
     }
+}
+
+/**
+ * 本の一覧の画面に移るまで待つ。
+ * @param {import('@playwright/test').Page} page
+ * @param {number} timeoutMs - 待つ時間の上限（ミリ秒）
+ * @returns {Promise<void>}
+ * @throws {KindleSignInRequiredError} 上限の時間までに、本の一覧の画面に移らなかったとき
+ */
+async function waitForContentPage(page, timeoutMs) {
+    try {
+        // 画面の移動が終わったことだけを待つ。移動の失敗（読み込みの中止、一時の通信の切れ）では、待つのをやめない。
+        // サインインの途中で 1 度読み込みに失敗しただけで、ウィンドウを閉じてしまわないためである
+        await page.waitForEvent('framenavigated', {
+            predicate: frame => frame === page.mainFrame() && isContentPage(new URL(frame.url())),
+            timeout: timeoutMs
+        });
+    } catch (error) {
+        if (!(error instanceof Error) || error.name !== 'TimeoutError') {
+            throw error;
+        }
+        throw new KindleSignInRequiredError(
+            `Amazon のサインインが、${timeoutMs / MILLISECONDS_PER_MINUTE} 分たっても終わりませんでした。もう一度、やり直してください`
+        );
+    }
+    await page.waitForLoadState('load');
+}
+
+/**
+ * 開いたブラウザで利用者がサインインを終え、本の一覧の画面に着くまで待つ。
+ * @param {import('@playwright/test').Page} page
+ * @param {string} origin - 画面を開くサイト。ふだんは AMAZON_ORIGIN を渡す
+ * @param {number} timeoutMs - サインインを待つ時間の上限（ミリ秒）
+ * @returns {Promise<void>}
+ * @throws {KindleSignInRequiredError} 上限の時間までにサインインが終わらなかったとき、途中でブラウザのウィンドウが閉じられたとき
+ * @throws {KindleResponseFormatError} 着いた画面にトークンがないとき
+ */
+async function waitForSignIn(page, origin, timeoutMs) {
+    await failIfWindowClosed(page, async () => {
+        await page.goto(`${origin}${CONTENT_LIST_PATH}`);
+        if (!isContentPage(new URL(page.url()))) {
+            await waitForContentPage(page, timeoutMs);
+        }
+    });
     await readCsrfToken(page);
 }
 
