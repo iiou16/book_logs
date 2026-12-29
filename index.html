@@ -189,10 +189,55 @@
             <button class="modal-close" id="bookshelf-modal-close">×</button>
             <div class="modal-header">
                 <h2>📚 本棚管理</h2>
+                <button id="open-bookshelf-rules" class="btn btn-secondary">🧹 自動の振り分け</button>
                 <button id="add-bookshelf" class="btn btn-primary">+ 新しい本棚</button>
             </div>
             <div id="bookshelves-list">
                 <!-- Bookshelves will be inserted here -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Bookshelf Auto Assign Modal -->
+    <div id="bookshelf-rules-modal" class="modal">
+        <div class="modal-content">
+            <button class="modal-close" id="bookshelf-rules-modal-close">×</button>
+            <div class="modal-header">
+                <h2>🧹 本棚への自動の振り分け</h2>
+            </div>
+            <div class="modal-body">
+                <p class="bookshelf-rules-help">
+                    決まりは上から順に試し、最初に当たった決まりの本棚に、本を入れます。「レーベルがない」の決まりは、並びのどこにあっても、
+                    ほかの決まりと、同じシリーズの本に合わせる扱いで行き先が決まらなかった本に、最後に試します。新しく足した本は、足したときに振り分けます。
+                    決まりを変えても、いまある本は、「いまある本を振り分ける」を実行するまで動きません。
+                </p>
+                <div id="bookshelf-rules-list"></div>
+                <div class="bookshelf-rule-form">
+                    <h3 id="bookshelf-rule-form-title">決まりを足す</h3>
+                    <p id="bookshelf-rules-no-bookshelves" class="bookshelf-rules-empty" style="display: none;">
+                        入れる先の本棚がありません。先に、「本棚管理」で本棚を作ってください
+                    </p>
+                    <div class="form-group">
+                        <label for="bookshelf-rule-clue">手がかり</label>
+                        <select id="bookshelf-rule-clue"></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="bookshelf-rule-keyword">探す言葉</label>
+                        <input type="text" id="bookshelf-rule-keyword" placeholder="例: コミック、文庫">
+                    </div>
+                    <div class="form-group">
+                        <label for="bookshelf-rule-bookshelf">入れる本棚</label>
+                        <select id="bookshelf-rule-bookshelf"></select>
+                    </div>
+                    <div class="form-actions">
+                        <button id="cancel-bookshelf-rule-edit" class="btn btn-secondary" style="display: none;">キャンセル</button>
+                        <button id="save-bookshelf-rule" class="btn btn-primary">追加</button>
+                    </div>
+                </div>
+                <div class="bookshelf-assignment-start">
+                    <button id="preview-bookshelf-assignment" class="btn btn-primary">📋 いまある本を振り分ける</button>
+                </div>
+                <div id="bookshelf-assignment-preview" class="bookshelf-assignment-preview" style="display: none;"></div>
             </div>
         </div>
     </div>

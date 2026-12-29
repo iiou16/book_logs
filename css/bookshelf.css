@@ -2144,3 +2144,77 @@ body {
     justify-content: flex-end;
     gap: 0.5rem;
 }
+
+/* 本棚への自動の振り分け */
+.bookshelf-rules-help,
+.bookshelf-rules-empty {
+    color: #7f8c8d;
+    margin-bottom: 1rem;
+}
+
+.bookshelf-rule-items {
+    margin: 0 0 1.5rem 0;
+    padding-left: 1.5rem;
+}
+
+.bookshelf-rule-item {
+    padding: 0.5rem 0;
+    border-bottom: 1px solid #eee;
+}
+
+.bookshelf-rule-actions {
+    display: inline-flex;
+    gap: 0.25rem;
+    margin-left: 0.75rem;
+}
+
+.bookshelf-rule-form {
+    padding: 1rem;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+}
+
+.bookshelf-rule-form h3 {
+    margin: 0 0 1rem 0;
+}
+
+.bookshelf-rule-form .form-actions,
+.bookshelf-assignment-preview .form-actions {
+    display: flex;
+    gap: 1rem;
+    justify-content: flex-end;
+}
+
+.bookshelf-assignment-start {
+    margin-top: 1.5rem;
+}
+
+.bookshelf-assignment-preview {
+    margin-top: 1.5rem;
+    padding: 1rem;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+}
+
+.assignment-summary {
+    padding-left: 1.5rem;
+}
+
+.assignment-group {
+    margin: 0.5rem 0;
+}
+
+.assignment-group summary {
+    cursor: pointer;
+}
+
+.assignment-group ul {
+    max-height: 16rem;
+    overflow-y: auto;
+}
+
+.auto-assign-note {
+    color: #7f8c8d;
+    font-size: 0.9rem;
+    margin: 0.5rem 0;
+}

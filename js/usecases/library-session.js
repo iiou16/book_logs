@@ -1,8 +1,10 @@
 // 蔵書とユーザーデータを 1 つの状態として持ち、操作を受けて、保存し、購読者に知らせる
-import { addBooks, removeBook, updateBook } from '../domain/library.js';
+import * as autoAssignOperations from '../domain/bookshelf-auto-assign.js';
+import { removeBook, updateBook } from '../domain/library.js';
 import { normalizeSettings } from '../domain/settings.js';
 import { SeriesManager } from '../domain/series.js';
 import * as userDataOperations from '../domain/user-data.js';
+import { addBooksWithAutoAssign } from './bookshelf-auto-assign.js';
 import { importLegacyData } from './legacy-data.js';
 
 /**
@@ -203,27 +205,78 @@ class LibrarySession {
     }
 
     /**
-     * 本棚に本を足す。すでに入っている本は足さない。
+     * 利用者の操作で、本棚に本を足す。すでに入っている本は足さない。
+     * 足した本は、手で入れた本として扱う。前に、その本棚から手で外した本なら、外した覚えを消し、
+     * 自動の振り分けが外さないように、その本棚へ自動で入れた覚えも消す。
      * @param {string} bookshelfId
      * @param {string[]} bookIds
      * @returns {Promise<void>} その ID の本棚がなければ BookshelfNotFoundError で拒否する
      */
     addBooksToBookshelf(bookshelfId, bookIds) {
-        return this.changeUserData(
-            userData => userDataOperations.addBooksToBookshelf(userData, bookshelfId, bookIds)
-        );
+        return this.changeUserData(userData => {
+            // すでに入っている本まで手で入れた本にすると、自動で入った本が、決まりを変えても外れなくなる
+            const shelvedBookIds = userDataOperations.getBookshelf(userData, bookshelfId).books;
+            const addedBookIds = bookIds.filter(bookId => !shelvedBookIds.includes(bookId));
+            return autoAssignOperations.recordManualAddition(
+                userDataOperations.addBooksToBookshelf(userData, bookshelfId, bookIds), bookshelfId, addedBookIds
+            );
+        });
     }
 
     /**
-     * 本棚から本を外す。
+     * 利用者の操作で、本棚から本を外す。外したことを覚えて、自動の振り分けが、その本棚に戻さないようにする。
      * @param {string} bookshelfId
-     * @param {string[]} bookIds
+     * @param {string[]} bookIds - 外す本。その本棚に入っていない本は、外したことにしない
      * @returns {Promise<void>} その ID の本棚がなければ BookshelfNotFoundError で拒否する
      */
     removeBooksFromBookshelf(bookshelfId, bookIds) {
-        return this.changeUserData(
-            userData => userDataOperations.removeBooksFromBookshelf(userData, bookshelfId, bookIds)
-        );
+        return this.changeUserData(userData => {
+            // 入っていなかった本まで覚えると、一度も外していない本が、その本棚に入らなくなる
+            const shelvedBookIds = userDataOperations.getBookshelf(userData, bookshelfId).books;
+            const removedBookIds = bookIds.filter(bookId => shelvedBookIds.includes(bookId));
+            return autoAssignOperations.recordManualRemoval(
+                userDataOperations.removeBooksFromBookshelf(userData, bookshelfId, bookIds), bookshelfId, removedBookIds
+            );
+        });
+    }
+
+    /**
+     * 本棚への振り分けの決まりを、並びの最後に足す。本棚の中身は変えない。
+     * @param {import('../domain/bookshelf-rules.js').BookshelfRule} rule - createBookshelfRule で作った決まり
+     * @returns {Promise<void>} 行き先の本棚がなければ BookshelfNotFoundError、同じ ID の決まりがあれば
+     *     DuplicateBookshelfRuleError で拒否する
+     */
+    addBookshelfRule(rule) {
+        return this.changeUserData(userData => autoAssignOperations.addRule(userData, rule));
+    }
+
+    /**
+     * 同じ ID の決まりを、並びの位置を変えずに入れ替える。本棚の中身は変えない。
+     * @param {import('../domain/bookshelf-rules.js').BookshelfRule} rule - createBookshelfRule で作った決まり
+     * @returns {Promise<void>} 行き先の本棚がなければ BookshelfNotFoundError、その ID の決まりがなければ
+     *     BookshelfRuleNotFoundError で拒否する
+     */
+    replaceBookshelfRule(rule) {
+        return this.changeUserData(userData => autoAssignOperations.replaceRule(userData, rule));
+    }
+
+    /**
+     * 決まりを消す。その決まりで入れた本は、本棚に残す。
+     * @param {string} ruleId
+     * @returns {Promise<void>} その ID の決まりがなければ BookshelfRuleNotFoundError で拒否する
+     */
+    removeBookshelfRule(ruleId) {
+        return this.changeUserData(userData => autoAssignOperations.removeRule(userData, ruleId));
+    }
+
+    /**
+     * 決まりを、試す順の中で動かす。
+     * @param {string} ruleId
+     * @param {number} offset - -1 なら 1 つ先に試す側へ、1 なら 1 つ後に試す側へ
+     * @returns {Promise<void>} その ID の決まりがなければ BookshelfRuleNotFoundError で拒否する
+     */
+    moveBookshelfRule(ruleId, offset) {
+        return this.changeUserData(userData => autoAssignOperations.moveRule(userData, ruleId, offset));
     }
 
     /**
@@ -261,13 +314,19 @@ class LibrarySession {
     }
 
     /**
-     * 蔵書に本を足す。
+     * 蔵書に本を足し、足した本を、決まりに従って本棚に入れる。
      * @param {import('../domain/book.js').BookRecord[]} books
      * @param {number|null} importedAt - 取り込みで足すなら、取り込んだ日時（1970 年からのミリ秒）。取り込みでなければ null
-     * @returns {Promise<void>} ID が重なる本があれば DuplicateBookError で拒否する
+     * @returns {Promise<number>} 本棚に入れた冊数。ID が重なる本があれば DuplicateBookError で拒否する
      */
-    addBooks(books, importedAt) {
-        return this.applyChange(snapshot => ({ ...snapshot, library: addBooks(snapshot.library, books, importedAt) }));
+    async addBooks(books, importedAt) {
+        let assignedCount;
+        await this.applyChange(snapshot => {
+            const added = addBooksWithAutoAssign(snapshot, books, importedAt);
+            ({ assignedCount } = added);
+            return added.snapshot;
+        });
+        return assignedCount;
     }
 
     /**

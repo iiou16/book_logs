@@ -18,6 +18,8 @@ const MEMO_PLACEHOLDER = 'この本についてのメモやおすすめポイン
  * @property {import('../domain/book.js').BookRecord} book
  * @property {{memo: string}} note - 本のメモ。付けていなければ、空のメモ
  * @property {readonly {id: string, name: string, emoji?: string, books: readonly string[]}[]} bookshelves - すべての本棚
+ * @property {string|null} assignmentNote - 振り分けが、この本をどの本棚に、どの決まりで入れたかを知らせる文。
+ *     自動で入れた本棚がなければ null
  * @property {string|null} coverImageUrl - 表紙画像の URL。画像のない本は null
  * @property {{url: string, label: string, icon: string}} storeLink - ストアのページへのリンク
  * @property {string|null} readerUrl - Kindle for Web の URL。Kindle の本以外では null
@@ -86,7 +88,7 @@ function renderActions({ storeLink, readerUrl, isEditMode }) {
     `;
 }
 
-function renderBookshelfActions({ book, bookshelves, isEditMode }) {
+function renderBookshelfActions({ book, bookshelves, assignmentNote, isEditMode }) {
     const containingBookshelves = bookshelves.filter(bookshelf => bookshelf.books.includes(book.bookId));
     return html`
         <div class="bookshelf-actions" style="margin-top: 1rem; ${isEditMode ? '' : HIDDEN_STYLE}">
@@ -116,6 +118,7 @@ function renderBookshelfActions({ book, bookshelves, isEditMode }) {
                 ${containingBookshelves.length === 0
                     ? html`<p style="color: #888; font-style: italic; margin: 0.5rem 0;">この本はまだどの本棚にも追加されていません</p>`
                     : ''}
+                ${assignmentNote !== null ? html`<p class="auto-assign-note">${assignmentNote}</p>` : ''}
             </div>
         </div>
     `;

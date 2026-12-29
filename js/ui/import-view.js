@@ -191,7 +191,8 @@ class ImportView {
                         <span class="stat-label">スキップ</span>
                     </div>
                 </div>
-                <p class="import-note">✅ インポートが完了しました。新規追加: ${result.added}冊</p>
+                <p class="import-note">✅ インポートが完了しました。新規追加: ${result.added}冊${
+                    result.assigned > 0 ? `（うち ${result.assigned}冊を本棚に入れました）` : ''}</p>
             </div>
         `);
         this.results.style.display = 'block';

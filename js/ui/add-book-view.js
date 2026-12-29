@@ -2,6 +2,7 @@
  * 本を手で足す画面。商品コード（Amazon / Kindle）の欄か、Google Play Books の欄に入れた本を、蔵書に足す。
  */
 import { DuplicateBookError } from '../domain/errors.js';
+import { describeAssignmentOrNull } from './bookshelf-rule-text.js';
 import { showMessage } from './dialogs.js';
 import { GoogleBookForm } from './google-book-form.js';
 import { html, setHtml } from './html.js';
@@ -70,7 +71,7 @@ class AddBookView {
     }
 
     /**
-     * 本を蔵書に足して、結果を出す。同じ ID の本が蔵書にあるときは、知らせて足さない。
+     * 本を蔵書に足して、結果を出す。決まりに従って本棚に入ったときは、そのことも出す。同じ ID の本が蔵書にあるときは、知らせて足さない。
      * @param {import('../domain/book.js').BookRecord} book
      * @param {string} failurePrefix - 足せなかったときの知らせの、先頭に付ける印
      * @returns {Promise<boolean>} 足したら true。同じ ID の本があって足さなかったら false
@@ -86,6 +87,7 @@ class AddBookView {
             return false;
         }
 
+        const assignmentNote = describeAssignmentOrNull(this.session.userData, book.bookId);
         setHtml(this.results, html`
             <div class="add-success">
                 <h3>✅ 書籍を追加しました</h3>
@@ -93,6 +95,7 @@ class AddBookView {
                     <p><strong>タイトル:</strong> ${book.title}</p>
                     <p><strong>著者:</strong> ${book.authors}</p>
                     <p><strong>商品コード:</strong> ${book.bookId}</p>
+                    ${assignmentNote !== null ? html`<p class="auto-assign-note">${assignmentNote}</p>` : ''}
                 </div>
             </div>
         `);

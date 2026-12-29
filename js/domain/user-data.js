@@ -1,5 +1,9 @@
 // ユーザーデータ（本棚・メモ・並び順・シリーズ設定・表示の設定）の形と、それを変える操作。
 // どの操作も元のユーザーデータを書き換えず、新しいユーザーデータを返す
+import {
+    assertAutoAssignMatchesBookshelves, clearAutoAssign, forgetBook, forgetBookshelf, readStoredAutoAssign,
+    renameBookInAutoAssign
+} from './bookshelf-auto-assign.js';
 import { BookshelfNotFoundError, InvalidUserDataError } from './errors.js';
 import { isPlainObject } from './plain-object.js';
 
@@ -27,6 +31,8 @@ const USER_DATA_VERSION = '2.0';
  * @property {Object<string, Object>} seriesOverrides - bookId をキーにした手動のシリーズ設定
  * @property {import('./settings.js').Settings} settings
  * @property {string[]} [hiddenBooks] - 隠す本の bookId。古いデータにだけある
+ * @property {import('./bookshelf-auto-assign.js').AutoAssignState} [bookshelfAutoAssign] - 本棚への自動の振り分けの、
+ *     決まりと覚え。項目を持たない保存データや蔵書ファイルから作ったユーザーデータには、ないことがある。読むときは getAutoAssign を使う
  * @property {string} exportDate - このユーザーデータを作った日時（ISO 8601）
  * @property {{totalBooks: number, notesCount: number}} stats - 蔵書ファイルに書かれていた冊数とメモの数
  * @property {string} version - 形式の版
@@ -56,10 +62,10 @@ function createDefaultUserData(createdAt) {
  * @param {Date} createdAt - ファイルに書き出した日時がないときに使う、作った日時
  * @returns {UserData} 設定はファイルに書かれたまま（なければ空）。使う前に normalizeSettings で補うこと。
  *     シリーズ設定が正しい形かはまだ確かめていない
- * @throws {InvalidUserDataError} 本棚が正しい形でないとき
+ * @throws {InvalidUserDataError} 本棚か、自動の振り分けの決まりと覚えが、正しい形でないとき。決まりや覚えが、本棚と食い違っているとき
  */
 function createUserDataFromLibraryFile(libraryFile, createdAt) {
-    return {
+    const userData = {
         exportDate: libraryFile.exportDate || createdAt.toISOString(),
         bookshelves: readBookshelves(libraryFile.bookshelves),
         notes: libraryFile.notes,
@@ -69,6 +75,11 @@ function createUserDataFromLibraryFile(libraryFile, createdAt) {
         stats: libraryFile.stats || { totalBooks: 0, notesCount: 0 },
         version: libraryFile.version || USER_DATA_VERSION
     };
+    if (libraryFile.hasBookshelfAutoAssign) {
+        userData.bookshelfAutoAssign = readStoredAutoAssign(libraryFile.bookshelfAutoAssign);
+        assertAutoAssignMatchesBookshelves(userData);
+    }
+    return userData;
 }
 
 /**
@@ -109,6 +120,7 @@ function readBookshelves(bookshelves) {
  * 保存されていたユーザーデータを、アプリの中で使う形にする。
  *
  * 古い版が保存したデータにない項目（本棚、メモ、並び順、シリーズ設定、設定、本棚の中の本）は、空として補う。
+ * 自動の振り分けの決まりと覚えは、あれば、形と、指している本棚があることを確かめ、なければ、ないままにする。
  * ほかの項目はそのまま持つ。シリーズ設定の中身が正しいかは確かめない。
  *
  * @param {Object} stored - 保存されていたユーザーデータ
@@ -116,7 +128,7 @@ function readBookshelves(bookshelves) {
  * @throws {InvalidUserDataError} 項目が正しい形でないとき
  */
 function readStoredUserData(stored) {
-    return {
+    const userData = {
         ...stored,
         bookshelves: readBookshelves(readStoredField(stored, 'bookshelves', Array.isArray, [])),
         notes: readStoredField(stored, 'notes', isPlainObject, {}),
@@ -124,6 +136,11 @@ function readStoredUserData(stored) {
         seriesOverrides: readStoredField(stored, 'seriesOverrides', () => true, {}),
         settings: readStoredField(stored, 'settings', isPlainObject, {})
     };
+    if (Object.hasOwn(stored, 'bookshelfAutoAssign')) {
+        userData.bookshelfAutoAssign = readStoredAutoAssign(stored.bookshelfAutoAssign);
+        assertAutoAssignMatchesBookshelves(userData);
+    }
+    return userData;
 }
 
 /**
@@ -181,7 +198,7 @@ function updateBookshelf(userData, bookshelfId, changes) {
 }
 
 /**
- * 本棚を消す。本棚に入っていた本は消さない。
+ * 本棚を消す。本棚に入っていた本は消さない。その本棚を行き先にする振り分けの決まりと、その本棚への覚えも消す。
  * @param {UserData} userData
  * @param {string} bookshelfId
  * @returns {UserData}
@@ -189,7 +206,8 @@ function updateBookshelf(userData, bookshelfId, changes) {
  */
 function removeBookshelf(userData, bookshelfId) {
     getBookshelf(userData, bookshelfId);
-    return { ...userData, bookshelves: userData.bookshelves.filter(bookshelf => bookshelf.id !== bookshelfId) };
+    const remaining = { ...userData, bookshelves: userData.bookshelves.filter(bookshelf => bookshelf.id !== bookshelfId) };
+    return forgetBookshelf(remaining, bookshelfId);
 }
 
 /**
@@ -292,7 +310,7 @@ function convertBookIdLists(userData, convert) {
 
 /**
  * 蔵書から消した本を、ユーザーデータからも消す。
- * メモ、シリーズ設定、本棚の中身、並び順、隠す本から、その本を取り除く。
+ * メモ、シリーズ設定、本棚の中身、並び順、隠す本、自動の振り分けの覚えから、その本を取り除く。
  * @param {UserData} userData
  * @param {string} bookId - 消した本
  * @returns {UserData}
@@ -300,11 +318,11 @@ function convertBookIdLists(userData, convert) {
 function removeBookReferences(userData, bookId) {
     const { [bookId]: removedNote, ...notes } = userData.notes;
     const { [bookId]: removedOverride, ...seriesOverrides } = userData.seriesOverrides;
-    return {
+    return forgetBook({
         ...convertBookIdLists(userData, bookIds => bookIds.filter(candidate => candidate !== bookId)),
         notes,
         seriesOverrides
-    };
+    }, bookId);
 }
 
 /**
@@ -324,7 +342,7 @@ function renameKey(object, oldKey, newKey) {
 
 /**
  * 本の ID を変えたときに、ユーザーデータを新しい ID に付け替える。
- * メモ、シリーズ設定、本棚の中身、並び順、隠す本が、新しい ID を指すようにする。
+ * メモ、シリーズ設定、本棚の中身、並び順、隠す本、自動の振り分けの覚えが、新しい ID を指すようにする。
  * @param {UserData} userData
  * @param {string} oldBookId
  * @param {string} newBookId
@@ -332,15 +350,15 @@ function renameKey(object, oldKey, newKey) {
  */
 function renameBookReferences(userData, oldBookId, newBookId) {
     const rename = bookIds => bookIds.map(candidate => (candidate === oldBookId ? newBookId : candidate));
-    return {
+    return renameBookInAutoAssign({
         ...convertBookIdLists(userData, rename),
         notes: renameKey(userData.notes, oldBookId, newBookId),
         seriesOverrides: renameKey(userData.seriesOverrides, oldBookId, newBookId)
-    };
+    }, oldBookId, newBookId);
 }
 
 /**
- * 蔵書を空にしたときに、本に付いていたデータをすべて消す。表示の設定は残す。
+ * 蔵書を空にしたときに、本に付いていたデータをすべて消す。本棚がなくなるので、振り分けの決まりも消す。表示の設定は残す。
  * @param {UserData} userData
  * @returns {UserData}
  */
@@ -356,7 +374,7 @@ function clearBookData(userData) {
     if (Object.hasOwn(userData, 'hiddenBooks')) {
         cleared.hiddenBooks = [];
     }
-    return cleared;
+    return clearAutoAssign(cleared);
 }
 
 export {

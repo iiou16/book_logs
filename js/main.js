@@ -24,6 +24,7 @@ import { BookListView } from './ui/book-list-view.js';
 import { BookshelfManagerView } from './ui/bookshelf-manager-view.js';
 import { BookshelfMembership } from './ui/bookshelf-membership.js';
 import { BookshelfOverviewView } from './ui/bookshelf-overview-view.js';
+import { BookshelfRulesView } from './ui/bookshelf-rules-view.js';
 import { BookshelfSelectorView } from './ui/bookshelf-selector-view.js';
 import { DataTransferView } from './ui/data-transfer-view.js';
 import { ImportView } from './ui/import-view.js';
@@ -56,6 +57,7 @@ import { hideLoading, showStartupError } from './ui/startup-view.js';
  * @property {SeriesDetailView} [seriesDetailView]
  * @property {BookshelfManagerView} [bookshelfManagerView]
  * @property {BookshelfOverviewView} [bookshelfOverviewView]
+ * @property {BookshelfRulesView} [bookshelfRulesView]
  * @property {BookshelfMembership} [bookshelfMembership]
  * @property {BookshelfSelectorView} [bookshelfSelectorView]
  * @property {ShareView} [shareView]
@@ -161,7 +163,7 @@ function createBookViews(parts) {
 }
 
 /**
- * 本棚の管理画面、本棚の一覧、本棚の選択欄、本棚への追加と削除を作り、本棚が変わったら選択欄を作り直すようにする。
+ * 本棚の管理画面、自動の振り分けの画面、本棚の一覧、本棚の選択欄、本棚への追加と削除を作り、本棚が変わったら選択欄を作り直すようにする。
  * 前提: createBookViews を呼び終えていること。
  * @param {AppParts} parts
  */
@@ -172,6 +174,7 @@ function createBookshelfViews(parts) {
         getNow: parts.getNow,
         onShareBookshelf: bookshelfId => parts.shareView.open(bookshelfId)
     });
+    parts.bookshelfRulesView = new BookshelfRulesView({ session, getNow: parts.getNow, onAssigned: parts.refreshBookList });
     parts.bookshelfSelectorView = new BookshelfSelectorView({
         session,
         getCurrentBookshelfId: () => parts.bookListView.currentBookshelfId,
@@ -265,6 +268,7 @@ function createTransferViews(parts) {
 function bindControls(parts) {
     parts.bookListView.bindControls();
     parts.bookshelfManagerView.bindControls();
+    parts.bookshelfRulesView.bindControls();
     parts.bookshelfOverviewView.bindControls();
     parts.shareView.bindControls();
     parts.dataTransferView.bindControls();

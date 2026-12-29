@@ -1,8 +1,8 @@
 // 画面のどこにも受けられなかった、操作の失敗の知らせ
 import { StoredDataWriteError } from '../adapters/errors.js';
 import {
-    BookNotFoundError, BookshelfNotFoundError, DuplicateBookError, InvalidBookRecordError, InvalidSettingsError,
-    SeriesNotFoundError
+    BookNotFoundError, BookshelfNotFoundError, BookshelfRuleNotFoundError, DuplicateBookError,
+    DuplicateBookshelfRuleError, InvalidBookRecordError, InvalidSettingsError, SeriesNotFoundError
 } from '../domain/errors.js';
 import { InvalidSeriesOverrideError } from '../domain/series.js';
 import { SnapshotListenerError } from '../usecases/library-session.js';
@@ -11,8 +11,9 @@ import { InvalidHtmlValueError } from './html.js';
 
 /** 蔵書やユーザーデータを変える操作が、変えられなかったときに投げる例外 */
 const REJECTED_OPERATION_ERRORS = [
-    BookNotFoundError, BookshelfNotFoundError, DuplicateBookError, InvalidBookRecordError, InvalidSettingsError,
-    InvalidSeriesOverrideError, SeriesNotFoundError
+    BookNotFoundError, BookshelfNotFoundError, BookshelfRuleNotFoundError, DuplicateBookError,
+    DuplicateBookshelfRuleError, InvalidBookRecordError, InvalidSettingsError, InvalidSeriesOverrideError,
+    SeriesNotFoundError
 ];
 
 /**

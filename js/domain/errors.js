@@ -138,6 +138,45 @@ class InvalidKindleFetchStatusError extends Error {
     }
 }
 
+/**
+ * 指定した ID の、本を本棚へ振り分ける決まりがないことを表す。
+ */
+class BookshelfRuleNotFoundError extends Error {
+    /**
+     * @param {string} message - どの ID の決まりがないかを含むメッセージ
+     */
+    constructor(message) {
+        super(message);
+        this.name = 'BookshelfRuleNotFoundError';
+    }
+}
+
+/**
+ * 同じ ID の、本を本棚へ振り分ける決まりが、すでにあることを表す。
+ */
+class DuplicateBookshelfRuleError extends Error {
+    /**
+     * @param {string} message - どの ID が重なったかを含むメッセージ
+     */
+    constructor(message) {
+        super(message);
+        this.name = 'DuplicateBookshelfRuleError';
+    }
+}
+
+/**
+ * 本を本棚へ振り分ける決まりが、決められた形でないことを表す。
+ */
+class InvalidBookshelfRuleError extends Error {
+    /**
+     * @param {string} message - 決まりのどの項目が、なぜ不正かを含むメッセージ
+     */
+    constructor(message) {
+        super(message);
+        this.name = 'InvalidBookshelfRuleError';
+    }
+}
+
 export {
     InvalidBookRecordError,
     IncompleteLegacyDataError,
@@ -148,5 +187,8 @@ export {
     SeriesNotFoundError,
     InvalidUserDataError,
     InvalidSettingsError,
-    InvalidKindleFetchStatusError
+    InvalidKindleFetchStatusError,
+    InvalidBookshelfRuleError,
+    BookshelfRuleNotFoundError,
+    DuplicateBookshelfRuleError
 };
