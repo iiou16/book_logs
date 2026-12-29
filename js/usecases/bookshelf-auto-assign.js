@@ -5,6 +5,16 @@ import { addBooks } from '../domain/library.js';
 import { SeriesManager } from '../domain/series.js';
 
 /**
+ * 利用者が確かめた振り分けの計画が、実行する時点の状態から作った計画と違うことを表す。
+ */
+class StaleAssignmentPreviewError extends Error {
+    constructor() {
+        super('確かめた後に、蔵書か、決まりか、本棚が変わったので、振り分けの計画が変わりました');
+        this.name = 'StaleAssignmentPreviewError';
+    }
+}
+
+/**
  * 今の蔵書から、シリーズを判定する。
  * @param {import('./library-session.js').LibrarySnapshot} snapshot
  * @returns {import('../domain/series.js').SeriesInfo[]}
@@ -61,19 +71,26 @@ function planBulkAssignment(snapshot) {
 }
 
 /**
- * いまある本を、まとめて振り分けて保存する。
+ * 利用者が確かめた計画のとおりに、いまある本を、まとめて振り分けて保存する。
+ *
+ * 順番を待っている変更が先に状態を変えることがあるので、保存する時点の状態から計画を作り直す。
+ * 作り直した計画が、確かめた計画と違えば、利用者が確かめていない本を動かすことになるので、何も変えない。
+ *
  * @param {import('./library-session.js').LibrarySession} session
- * @returns {Promise<import('../domain/bookshelf-assignment-plan.js').AssignmentPlan>} 当てはめた計画。
- *     順番を待っている変更が先に状態を変えることがあるので、保存する時点の状態から作り直したものである。
- *     保存できなければ、状態を変えずに、保存先の例外で拒否する
+ * @param {import('../domain/bookshelf-assignment-plan.js').AssignmentPlan} previewedPlan - 利用者が確かめた計画。
+ *     planBulkAssignment が返したもの
+ * @returns {Promise<void>} 確かめた計画が、保存する時点の計画と違えば StaleAssignmentPreviewError で、
+ *     保存できなければ保存先の例外で拒否する。どちらのときも状態は変わらない
  */
-async function applyBulkAssignment(session) {
-    let plan;
-    await session.applyChange(snapshot => {
-        plan = planBulkAssignment(snapshot);
+function applyBulkAssignment(session, previewedPlan) {
+    return session.applyChange(snapshot => {
+        const plan = planBulkAssignment(snapshot);
+        // 計画は、配列と文字列だけからなり、並びも入力から決まるので、文字列にして比べられる
+        if (JSON.stringify(plan) !== JSON.stringify(previewedPlan)) {
+            throw new StaleAssignmentPreviewError();
+        }
         return { library: snapshot.library, userData: applyAssignmentPlan(snapshot.userData, plan) };
     });
-    return plan;
 }
 
-export { addBooksWithAutoAssign, planBulkAssignment, applyBulkAssignment };
+export { StaleAssignmentPreviewError, addBooksWithAutoAssign, planBulkAssignment, applyBulkAssignment };

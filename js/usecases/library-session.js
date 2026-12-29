@@ -206,15 +206,21 @@ class LibrarySession {
 
     /**
      * 利用者の操作で、本棚に本を足す。すでに入っている本は足さない。
-     * 前に、その本棚から手で外した本なら、外した覚えを消して、自動の振り分けが、また入れられるようにする。
+     * 足した本は、手で入れた本として扱う。前に、その本棚から手で外した本なら、外した覚えを消し、
+     * 自動の振り分けが外さないように、その本棚へ自動で入れた覚えも消す。
      * @param {string} bookshelfId
      * @param {string[]} bookIds
      * @returns {Promise<void>} その ID の本棚がなければ BookshelfNotFoundError で拒否する
      */
     addBooksToBookshelf(bookshelfId, bookIds) {
-        return this.changeUserData(userData => autoAssignOperations.recordManualAddition(
-            userDataOperations.addBooksToBookshelf(userData, bookshelfId, bookIds), bookshelfId, bookIds
-        ));
+        return this.changeUserData(userData => {
+            // すでに入っている本まで手で入れた本にすると、自動で入った本が、決まりを変えても外れなくなる
+            const shelvedBookIds = userDataOperations.getBookshelf(userData, bookshelfId).books;
+            const addedBookIds = bookIds.filter(bookId => !shelvedBookIds.includes(bookId));
+            return autoAssignOperations.recordManualAddition(
+                userDataOperations.addBooksToBookshelf(userData, bookshelfId, bookIds), bookshelfId, addedBookIds
+            );
+        });
     }
 
     /**

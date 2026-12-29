@@ -127,6 +127,21 @@ async function openBookDetailForEdit(page, bookId) {
 
 const ruleTexts = page => page.locator('#bookshelf-rules-list .bookshelf-rule-text');
 
+const SLOW_SAVE_MS = 500;
+
+/**
+ * これ以降の、蔵書とユーザーデータの保存を遅らせる。保存が終わる前の操作を確かめるために使う。
+ * @param {import('@playwright/test').Page} page
+ */
+async function slowDownSaving(page) {
+    await page.route('**/api/library', async route => {
+        if (route.request().method() === 'PUT') {
+            await new Promise(resolve => setTimeout(resolve, SLOW_SAVE_MS));
+        }
+        await route.fallback();
+    });
+}
+
 test.describe('決まりの設定', () => {
     test('決まりを足すと、並びに出て、データベースに保存される。本棚の中身は変わらない', async ({ page }) => {
         await openWith(page, {});
@@ -154,6 +169,25 @@ test.describe('決まりの設定', () => {
 
         await page.locator('#bookshelf-rule-clue').selectOption('title');
         await expect(page.locator('#bookshelf-rule-keyword')).toBeEnabled();
+    });
+
+    test('保存が終わる前に Enter キーをもう一度押しても、決まりを重ねて足さない', async ({ page }) => {
+        await openWith(page, {});
+        await openRules(page);
+        await slowDownSaving(page);
+        await page.locator('#bookshelf-rule-bookshelf').selectOption('shelf-manga');
+        await page.locator('#bookshelf-rule-keyword').fill('コミック');
+
+        await page.locator('#bookshelf-rule-keyword').press('Enter');
+        await page.locator('#bookshelf-rule-keyword').press('Enter');
+        // 保存は順番に行われるので、後から足した決まりが出た時点で、Enter キーによる保存は、すべて終わっている
+        await expect(ruleTexts(page)).toHaveCount(1);
+        await submitRule(page, { clue: 'title', keyword: '入門', bookshelfId: 'shelf-manga' });
+
+        await expect(ruleTexts(page)).toHaveText([
+            'レーベルに「コミック」を含む → 🎨 漫画', 'タイトルに「入門」を含む → 🎨 漫画'
+        ]);
+        expect(dialogMessages).toEqual([]);
     });
 
     test('言葉が空の決まりは、理由を知らせて、保存しない', async ({ page }) => {
@@ -311,6 +345,21 @@ test.describe('いまある本を、まとめて振り分ける', () => {
         expect((await readShelvedBooks(page))['shelf-manga']).toEqual([]);
     });
 
+    test('確かめた後に決まりが変わっていたら、本棚を変えずに、確かめを出し直して知らせる', async ({ page }) => {
+        await openWith(page, { bookshelfAutoAssign: BOTH_RULES });
+        await openRules(page);
+        await page.locator('#preview-bookshelf-assignment').click();
+        await expect(page.locator('#assignment-addition-count')).toHaveText('4');
+        await slowDownSaving(page);
+
+        await page.locator('.bookshelf-rule-item[data-rule-id="rule_novel"] .delete-rule').click();
+        await page.locator('#apply-bookshelf-assignment').click();
+
+        await expect(page.locator('#assignment-addition-count')).toHaveText('3');
+        expect(dialogMessages.at(-1)).toContain('確かめた後に、蔵書か決まりが変わりました');
+        expect(await readShelvedBooks(page)).toEqual({ 'shelf-manga': [], 'shelf-novel': [] });
+    });
+
     test('決まりも、自動で入れた本もないときは、先に決まりを足すように知らせる', async ({ page }) => {
         await openWith(page, {});
         await openRules(page);
@@ -347,7 +396,7 @@ test.describe('手で直した結果と、入れた理由', () => {
 
         await openBookDetailForEdit(page, 'B00000M001');
         await expect(page.locator('#modal-body .auto-assign-note'))
-            .toHaveText('🧹 「漫画」には、決まり（レーベルに「コミック」を含む）で入りました');
+            .toHaveText('🧹 「漫画」には、決まりで入りました（いまの決まり: レーベルに「コミック」を含む）');
 
         await page.locator('#modal-close').click();
         await page.locator('.book-item[data-book-id="B00000M003"] .detail-link').first().click();
@@ -442,7 +491,7 @@ test.describe('本を足したときの振り分け', () => {
         await page.locator('#add-manually').click();
 
         await expect(page.locator('#add-book-results .auto-assign-note'))
-            .toHaveText('🧹 「漫画」には、決まり（レーベルに「コミック」を含む）で入りました');
+            .toHaveText('🧹 「漫画」には、決まりで入りました（いまの決まり: レーベルに「コミック」を含む）');
         expect((await readShelvedBooks(page))['shelf-manga']).toEqual(['B00000M005']);
     });
 });

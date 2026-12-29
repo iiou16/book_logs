@@ -112,6 +112,12 @@ describe('findMatchingRuleOrNull: 本に当たる決まりを探す', () => {
         assert.equal(findMatchingRuleOrNull({ title: 'ある小説 (講談社ＢＯＸ)' }, [boxRule]), boxRule);
     });
 
+    test('決まりの言葉が全角の大文字でも、半角の小文字のレーベルに当たる', () => {
+        const wideRule = { id: 'wide', bookshelfId: 'novel', clue: RULE_CLUES.LABEL, keyword: 'ＢＯＸ' };
+
+        assert.equal(findMatchingRuleOrNull({ title: 'ある小説 (講談社box)' }, [wideRule]), wideRule);
+    });
+
     test('複数の決まりに当たる本には、並びの上にある決まりを返す', () => {
         const essayRule = { id: 'essay', bookshelfId: 'essay', clue: RULE_CLUES.LABEL, keyword: 'コミックエッセイ' };
         const book = { title: 'ある本 (コミックエッセイ)' };

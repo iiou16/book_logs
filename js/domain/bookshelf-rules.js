@@ -44,7 +44,8 @@ function normalizeForMatch(text) {
  * 数字だけの括弧は巻数なので、飛ばす。
  *
  * @param {unknown} title - 本のタイトル。文字列でなければ、レーベルなしとする
- * @returns {string|null} レーベル。終わりに括弧がないとき、数字だけの括弧しかないときは null
+ * @returns {string|null} レーベル。終わりに括弧がないとき、数字だけか空の括弧しかないときは null。
+ *     括弧の中に括弧がある括弧は読まず、そこで探すのをやめる
  * @example
  * findLabelOrNull('メダリスト（１５） (アフタヌーンコミックス)') // 'アフタヌーンコミックス'
  * findLabelOrNull('ある本 (16)') // null
@@ -89,7 +90,7 @@ function isNonEmptyString(value) {
  * 決まりを作る。言葉の前後の空白は取り除く。
  * @param {{id: string, bookshelfId: string, clue: string, keyword?: string}} fields - keyword は、clue が NO_LABEL なら使わない
  * @returns {BookshelfRule}
- * @throws {InvalidBookshelfRuleError} ID か本棚の ID が空のとき、clue が RULE_CLUES の値でないとき、
+ * @throws {InvalidBookshelfRuleError} fields がオブジェクトでないとき、ID か本棚の ID が空のとき、clue が RULE_CLUES の値でないとき、
  *     言葉が要る clue なのに、言葉が空か、文字列でないとき
  */
 function createBookshelfRule(fields) {

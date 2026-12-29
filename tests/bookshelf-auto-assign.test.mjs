@@ -45,7 +45,7 @@ function createUserData() {
     });
 }
 
-/** 決まりが 3 つ、自動で入れた覚えが A・B・C に、手で外した覚えが D にある、凍結したユーザーデータ */
+/** 決まりが 3 つ、自動で入れた覚えが A・B・C に、手で外した覚えが A・D にある、凍結したユーザーデータ */
 function createUserDataWithRecords() {
     return deepFreeze({
         ...createUserData(),

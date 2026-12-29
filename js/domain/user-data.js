@@ -32,7 +32,7 @@ const USER_DATA_VERSION = '2.0';
  * @property {import('./settings.js').Settings} settings
  * @property {string[]} [hiddenBooks] - 隠す本の bookId。古いデータにだけある
  * @property {import('./bookshelf-auto-assign.js').AutoAssignState} [bookshelfAutoAssign] - 本棚への自動の振り分けの、
- *     決まりと覚え。決まりを作ったことも、手で本棚から本を外したこともないデータにはない。読むときは getAutoAssign を使う
+ *     決まりと覚え。項目を持たない保存データや蔵書ファイルから作ったユーザーデータには、ないことがある。読むときは getAutoAssign を使う
  * @property {string} exportDate - このユーザーデータを作った日時（ISO 8601）
  * @property {{totalBooks: number, notesCount: number}} stats - 蔵書ファイルに書かれていた冊数とメモの数
  * @property {string} version - 形式の版

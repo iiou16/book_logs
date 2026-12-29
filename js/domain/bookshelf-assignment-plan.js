@@ -75,7 +75,7 @@ function addSeriesDestinations(destinations, seriesGroups) {
 /**
  * 決まりに従って、本を本棚に入れる・外す計画を作る。ユーザーデータは変えない。
  *
- * 決まりで決まる行き先は、1 冊につき 1 つ。行き先の本棚にもう入っている本は、計画に入れない。
+ * 決まりで決まる行き先は、1 冊につき 1 つ。行き先の本棚にもう入っている本は、「入れる本」に入れない。
  * 行き先の本棚がユーザーデータにない決まりに当たった本も、「入れる本」に入る（当てはめるときに BookshelfNotFoundError になる）。
  *
  * @param {AssignmentPlanInput} input

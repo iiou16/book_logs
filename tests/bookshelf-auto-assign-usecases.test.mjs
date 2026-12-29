@@ -4,7 +4,7 @@ import { getAutoAssign } from '../js/domain/bookshelf-auto-assign.js';
 import { BookshelfNotFoundError, BookshelfRuleNotFoundError } from '../js/domain/errors.js';
 import { createLibrary } from '../js/domain/library.js';
 import {
-    addBooksWithAutoAssign, applyBulkAssignment, planBulkAssignment
+    StaleAssignmentPreviewError, addBooksWithAutoAssign, applyBulkAssignment, planBulkAssignment
 } from '../js/usecases/bookshelf-auto-assign.js';
 import { autoImportKindleBooks, importKindleBooks } from '../js/usecases/import-books.js';
 import { LibrarySession } from '../js/usecases/library-session.js';
@@ -70,6 +70,16 @@ function createSession(snapshot) {
 }
 
 /** 「漫画」の本棚に入っている本を読む */
+/**
+ * いまの状態から作った計画を、確かめたものとして、まとめての振り分けを実行する。
+ * @returns {Promise<Object>} 当てはめた計画
+ */
+async function applyPlanned(session) {
+    const plan = planBulkAssignment(session.snapshot);
+    await applyBulkAssignment(session, plan);
+    return plan;
+}
+
 function readMangaBooks(session) {
     return session.userData.bookshelves[0].books;
 }
@@ -195,33 +205,77 @@ describe('まとめての振り分け', () => {
     test('applyBulkAssignment は、いまある本を本棚に入れて保存し、当てはめた計画を返す', async () => {
         const { session, repository } = createSession(createSnapshot([VOLUME_1, UNMATCHED], createMangaRuleOnly()));
 
-        const plan = await applyBulkAssignment(session);
+        const plan = await applyPlanned(session);
 
         assert.deepEqual(readMangaBooks(session), ['M1']);
         assert.deepEqual(plan.additions.map(addition => addition.bookId), ['M1']);
         assert.equal(repository.saved.length, 1);
     });
 
-    test('applyBulkAssignment は、順番を待っている変更の後の状態から、計画を作る', async () => {
-        const { session } = createSession(createSnapshot([VOLUME_1], createMangaRuleOnly()));
-        const queued = session.addBooks([{ ...VOLUME_2, title: '冒険 2' }], null);
+    test('applyBulkAssignment は、確かめた後に、順番を待っている変更で計画が変わっていたら、断って、何も変えない', async () => {
+        const { session, repository } = createSession(createSnapshot([VOLUME_1], createMangaRuleOnly()));
+        const previewedPlan = planBulkAssignment(session.snapshot);
+        const queued = session.removeBookshelfRule(MANGA_RULE.id);
 
-        const plan = await applyBulkAssignment(session);
+        await assert.rejects(applyBulkAssignment(session, previewedPlan), StaleAssignmentPreviewError);
 
         await queued;
-        // 先に足された 2 巻は、足したときにはシリーズの相手がどの本棚にも向かっていたので、1 巻と一緒に入っている
-        assert.deepEqual(readMangaBooks(session), ['M2', 'M1']);
-        assert.deepEqual(plan.additions.map(addition => addition.bookId), ['M1']);
+        assert.deepEqual(readMangaBooks(session), []);
+        assert.equal(repository.saved.length, 1);
+    });
+
+    test('シリーズに合わせて入った巻を手で外すと、次の振り分けで戻らない', async () => {
+        const { session } = createSession(createSnapshot([VOLUME_1, VOLUME_2, VOLUME_3], createMangaRuleOnly()));
+        await applyPlanned(session);
+
+        await session.removeBooksFromBookshelf('manga', ['M3']);
+        const plan = await applyPlanned(session);
+
+        assert.deepEqual(readMangaBooks(session), ['M1', 'M2']);
+        assert.deepEqual(plan.excludedBookIds, ['M3']);
+    });
+
+    test('手動のシリーズ設定でシリーズから外した巻は、シリーズに合わせて入れない', () => {
+        const snapshot = createSnapshot([VOLUME_1, VOLUME_2, VOLUME_3], createMangaRuleOnly());
+        const excludedFromSeries = {
+            ...snapshot, userData: { ...snapshot.userData, seriesOverrides: { M3: { excluded: true } } }
+        };
+
+        const plan = planBulkAssignment(excludedFromSeries);
+
+        assert.deepEqual(plan.additions.map(addition => addition.bookId), ['M1', 'M2']);
+        assert.deepEqual(plan.unmatchedBookIds, ['M3']);
+    });
+
+    test('自動で入れた覚えだけが残っている本を手で入れると、手で入れた本になり、振り分けで外れない', async () => {
+        const staleRecords = { rules: [], assignments: { M1: { bookshelfId: 'manga', reason: 'series' } }, exclusions: {} };
+        const { session } = createSession(createSnapshot([VOLUME_1], staleRecords));
+
+        await session.addBooksToBookshelf('manga', ['M1']);
+        const plan = await applyPlanned(session);
+
+        assert.deepEqual(getAutoAssign(session.userData).assignments, {});
+        assert.deepEqual(plan.removals, []);
+        assert.deepEqual(readMangaBooks(session), ['M1']);
+    });
+
+    test('自動で入っている本を、もう一度手で入れても、自動で入れた覚えは残る', async () => {
+        const { session } = createSession(createSnapshot([VOLUME_1], createMangaRuleOnly()));
+        await applyPlanned(session);
+
+        await session.addBooksToBookshelf('manga', ['M1']);
+
+        assert.deepEqual(Object.keys(getAutoAssign(session.userData).assignments), ['M1']);
     });
 });
 
 describe('手での出し入れと、振り分け', () => {
     test('自動で入れた本を手で外すと、まとめて振り分けても、その本棚に戻らない', async () => {
         const { session } = createSession(createSnapshot([VOLUME_1, VOLUME_2], createMangaRuleOnly()));
-        await applyBulkAssignment(session);
+        await applyPlanned(session);
 
         await session.removeBooksFromBookshelf('manga', ['M1']);
-        const plan = await applyBulkAssignment(session);
+        const plan = await applyPlanned(session);
 
         assert.deepEqual(readMangaBooks(session), ['M2']);
         assert.deepEqual(plan.excludedBookIds, ['M1']);
@@ -233,7 +287,7 @@ describe('手での出し入れと、振り分け', () => {
         const { session } = createSession(createSnapshot([VOLUME_1, VOLUME_2], createMangaRuleOnly(), ['M1']));
 
         await session.removeBooksFromBookshelf('manga', ['M1', 'M2']);
-        const plan = await applyBulkAssignment(session);
+        const plan = await applyPlanned(session);
 
         assert.deepEqual(getAutoAssign(session.userData).exclusions, { manga: ['M1'] });
         assert.deepEqual(plan.additions.map(addition => addition.bookId), ['M2']);
@@ -241,12 +295,12 @@ describe('手での出し入れと、振り分け', () => {
 
     test('手で外した本を、手で入れ直すと、外した覚えが消え、手で入れた本として残る', async () => {
         const { session } = createSession(createSnapshot([VOLUME_1], createMangaRuleOnly()));
-        await applyBulkAssignment(session);
+        await applyPlanned(session);
         await session.removeBooksFromBookshelf('manga', ['M1']);
 
         await session.addBooksToBookshelf('manga', ['M1']);
         await session.removeBookshelfRule(MANGA_RULE.id);
-        const plan = await applyBulkAssignment(session);
+        const plan = await applyPlanned(session);
 
         assert.deepEqual(getAutoAssign(session.userData).exclusions, {});
         assert.deepEqual(plan.removals, []);
@@ -257,18 +311,18 @@ describe('手での出し入れと、振り分け', () => {
         const { session } = createSession(createSnapshot([UNMATCHED], createMangaRuleOnly()));
 
         await session.addBooksToBookshelf('manga', ['X1']);
-        await applyBulkAssignment(session);
+        await applyPlanned(session);
 
         assert.deepEqual(readMangaBooks(session), ['X1']);
     });
 
     test('決まりを消しただけでは本棚を変えず、まとめての振り分けで、自動で入れた本を外す', async () => {
         const { session } = createSession(createSnapshot([VOLUME_1], createMangaRuleOnly()));
-        await applyBulkAssignment(session);
+        await applyPlanned(session);
 
         await session.removeBookshelfRule(MANGA_RULE.id);
         assert.deepEqual(readMangaBooks(session), ['M1']);
-        const plan = await applyBulkAssignment(session);
+        const plan = await applyPlanned(session);
 
         assert.deepEqual(plan.removals, [{ bookId: 'M1', bookshelfId: 'manga' }]);
         assert.deepEqual(readMangaBooks(session), []);

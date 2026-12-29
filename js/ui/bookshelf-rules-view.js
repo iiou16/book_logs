@@ -4,7 +4,9 @@
 import { getAutoAssign } from '../domain/bookshelf-auto-assign.js';
 import { RULE_CLUES, createBookshelfRule } from '../domain/bookshelf-rules.js';
 import { BookshelfRuleNotFoundError, InvalidBookshelfRuleError } from '../domain/errors.js';
-import { applyBulkAssignment, planBulkAssignment } from '../usecases/bookshelf-auto-assign.js';
+import {
+    StaleAssignmentPreviewError, applyBulkAssignment, planBulkAssignment
+} from '../usecases/bookshelf-auto-assign.js';
 import { CLUE_OPTIONS, describeRuleCondition } from './bookshelf-rule-text.js';
 import { renderAssignmentPreview, renderBookshelfOptions, renderRuleList } from './bookshelf-rules-html.js';
 import { confirmAction, showMessage } from './dialogs.js';
@@ -39,6 +41,8 @@ class BookshelfRulesView {
         this.cancelEditButton = document.getElementById('cancel-bookshelf-rule-edit');
         this.preview = document.getElementById('bookshelf-assignment-preview');
         /** @type {string|null} フォームで直している決まりの ID。新しい決まりを作っているときは null */
+        /** @type {import('../domain/bookshelf-assignment-plan.js').AssignmentPlan|null} 確かめに出している計画。出していなければ null */
+        this.previewedPlan = null;
         this.editingRuleId = null;
         this.session.subscribe(() => {
             if (this.modal.classList.contains('show')) {
@@ -193,6 +197,10 @@ class BookshelfRulesView {
 
     /** フォームの内容で、決まりを足すか、直している決まりを入れ替える。保存できない内容なら、理由を知らせて、入力を続けさせる。 */
     async saveRule() {
+        // 言葉の欄の Enter キーは、ボタンを通らずにここへ来るので、保存中かどうかをここで確かめる
+        if (this.saveButton.disabled) {
+            return;
+        }
         let rule;
         try {
             rule = createBookshelfRule({
@@ -208,8 +216,7 @@ class BookshelfRulesView {
             showMessage(error.message);
             return;
         }
-        // 保存が終わる前にもう一度押されると、同じ決まりを、別の ID で重ねて足すため、終わるまで押せなくする
-        this.saveButton.disabled = true;
+        this.setFormSaving(true);
         try {
             if (this.editingRuleId === null) {
                 await this.session.addBookshelfRule(rule);
@@ -217,9 +224,26 @@ class BookshelfRulesView {
                 await this.session.replaceBookshelfRule(rule);
             }
         } finally {
-            this.saveButton.disabled = false;
+            this.setFormSaving(false);
         }
         this.resetForm();
+    }
+
+    /**
+     * 決まりの保存の間、フォームを使えなくする。
+     * 保存が終わる前にもう一度保存されると、同じ決まりを、別の ID で重ねて足す。
+     * 保存が終わるとフォームを空に戻すので、その間に入れた次の決まりの内容も、消えてしまう。
+     * @param {boolean} isSaving - 保存の間なら true。false なら、手がかりに合わせた、使える状態に戻す
+     */
+    setFormSaving(isSaving) {
+        this.saveButton.disabled = isSaving;
+        this.clueSelect.disabled = isSaving;
+        this.bookshelfSelect.disabled = isSaving;
+        if (isSaving) {
+            this.keywordInput.disabled = true;
+        } else {
+            this.updateKeywordInput();
+        }
     }
 
     /**
@@ -233,27 +257,37 @@ class BookshelfRulesView {
             return;
         }
         const { snapshot } = this.session;
-        setHtml(this.preview, renderAssignmentPreview(planBulkAssignment(snapshot), {
+        this.previewedPlan = planBulkAssignment(snapshot);
+        setHtml(this.preview, renderAssignmentPreview(this.previewedPlan, {
             books: snapshot.library.books, bookshelves: snapshot.userData.bookshelves
         }));
         this.preview.style.display = 'block';
     }
 
     hidePreview() {
+        this.previewedPlan = null;
         this.preview.style.display = 'none';
         this.preview.replaceChildren();
     }
 
     /**
-     * いまある本をまとめて振り分けて、結果を知らせる。
+     * 確かめに出した計画のとおりに、いまある本をまとめて振り分けて、結果を知らせる。
+     * 確かめた後に状態が変わって、計画が変わっていたら、何も変えずに、確かめを出し直す。
      * @param {HTMLButtonElement} applyButton - 押された「実行する」のボタン。終わるまで押せなくする
      */
     async applyAssignment(applyButton) {
-        // 終わる前にもう一度押されると、同じ振り分けを 2 回保存するため、終わるまで押せなくする
+        const plan = this.previewedPlan;
+        // 終わる前にもう一度押されると、後の回が、計画が変わったという知らせを重ねて出すため、終わるまで押せなくする
         applyButton.disabled = true;
-        let plan;
         try {
-            plan = await applyBulkAssignment(this.session);
+            await applyBulkAssignment(this.session, plan);
+        } catch (error) {
+            if (!(error instanceof StaleAssignmentPreviewError)) {
+                throw error;
+            }
+            this.showPreview();
+            showMessage('確かめた後に、蔵書か決まりが変わりました。出し直した内容を確かめてから、もう一度実行してください');
+            return;
         } finally {
             applyButton.disabled = false;
         }

@@ -32,16 +32,19 @@ function describeRuleCondition(rule) {
 
 /**
  * 自動で入れた覚えから、入れた理由を文にする。
+ * 決まりは、入れた後に中身を直されていることがあるので、入れたときの条件としてではなく、いまの決まりとして出す。
  * @param {import('../domain/bookshelf-auto-assign.js').AssignmentRecord} record
  * @param {readonly import('../domain/bookshelf-rules.js').BookshelfRule[]} rules - 今の決まり
- * @returns {string} 「〜入りました」の前に置く、理由の句
+ * @returns {string} 「〜には、」の後に置く、理由の文
  */
 function describeAssignmentReason(record, rules) {
     if (record.reason === ASSIGNMENT_REASONS.SERIES) {
-        return '同じシリーズの本に合わせて';
+        return '同じシリーズの本に合わせて入りました';
     }
     const rule = rules.find(candidate => candidate.id === record.ruleId);
-    return rule === undefined ? 'いまはない決まりで' : `決まり（${describeRuleCondition(rule)}）で`;
+    return rule === undefined
+        ? 'いまはない決まりで入りました'
+        : `決まりで入りました（いまの決まり: ${describeRuleCondition(rule)}）`;
 }
 
 /**
@@ -61,7 +64,7 @@ function describeAssignmentOrNull(userData, bookId) {
     if (bookshelf === undefined || !bookshelf.books.includes(bookId)) {
         return null;
     }
-    return `🧹 「${bookshelf.name}」には、${describeAssignmentReason(record, rules)}入りました`;
+    return `🧹 「${bookshelf.name}」には、${describeAssignmentReason(record, rules)}`;
 }
 
 export { CLUE_OPTIONS, describeRuleCondition, describeAssignmentOrNull };

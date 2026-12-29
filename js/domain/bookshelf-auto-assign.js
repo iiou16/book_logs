@@ -1,5 +1,6 @@
 // 本棚への自動の振り分けのために、ユーザーデータに持つもの（決まり、自動で入れた覚え、手で外した覚え）と、それを変える操作。
-// どの操作も元のユーザーデータを書き換えず、新しいユーザーデータを返す。変えるものがなければ、渡されたユーザーデータをそのまま返す
+// どの操作も元のユーザーデータを書き換えず、新しいユーザーデータを返す。覚えを消す・付け替える操作は、変えるものがなければ、
+// 渡されたユーザーデータをそのまま返す
 import {
     BookshelfNotFoundError, BookshelfRuleNotFoundError, DuplicateBookshelfRuleError, InvalidBookshelfRuleError,
     InvalidUserDataError
@@ -20,7 +21,8 @@ const ASSIGNMENT_REASONS = Object.freeze({
  * @typedef {Object} AssignmentRecord
  * @property {string} bookshelfId - 入れた本棚
  * @property {string} reason - 入れた理由。ASSIGNMENT_REASONS の値
- * @property {string} [ruleId] - 当たった決まり。reason が RULE のときだけ持つ。その決まりは、後で消されていることがある
+ * @property {string} [ruleId] - 当たった決まり。reason が RULE のときだけ持つ。その決まりは、後で消されているか、
+ *     中身を直されていることがある
  */
 
 /**
@@ -142,7 +144,7 @@ function assertAutoAssignBookshelvesExist(userData) {
 /**
  * ユーザーデータが持つ、決まりと覚えを返す。
  * @param {import('./user-data.js').UserData} userData
- * @returns {AutoAssignState} この機能を使う前に保存されたユーザーデータは項目を持たないので、決まりも覚えもない状態を返す
+ * @returns {AutoAssignState} 項目を持たないユーザーデータでは、決まりも覚えもない状態
  */
 function getAutoAssign(userData) {
     return userData.bookshelfAutoAssign ?? EMPTY_AUTO_ASSIGN;
@@ -333,10 +335,11 @@ function recordManualRemoval(userData, bookshelfId, bookIds) {
 }
 
 /**
- * 利用者が、本を本棚に手で入れたことを受けて、その本棚の、手で外した覚えを消す。
+ * 利用者が、本を本棚に手で入れたことを受けて、その本棚の、手で外した覚えと、その本棚へ自動で入れた覚えを消す。
+ * 自動で入れた覚えを残すと、手で入れた本が、振り分けで外れる。
  * @param {import('./user-data.js').UserData} userData
  * @param {string} bookshelfId
- * @param {readonly string[]} bookIds - 入れた本
+ * @param {readonly string[]} bookIds - 入れた本。入れる前に、その本棚に入っていなかった本だけを渡すこと
  * @returns {import('./user-data.js').UserData}
  */
 function recordManualAddition(userData, bookshelfId, bookIds) {
@@ -344,7 +347,10 @@ function recordManualAddition(userData, bookshelfId, bookIds) {
         const exclusions = convertExclusions(
             autoAssign.exclusions, bookshelfId, excluded => excluded.filter(bookId => !bookIds.includes(bookId))
         );
-        return exclusions === autoAssign.exclusions ? autoAssign : { ...autoAssign, exclusions };
+        const assignedHere = bookIds.filter(bookId => autoAssign.assignments[bookId]?.bookshelfId === bookshelfId);
+        const assignments = omitKeys(autoAssign.assignments, assignedHere);
+        const isUnchanged = exclusions === autoAssign.exclusions && assignments === autoAssign.assignments;
+        return isUnchanged ? autoAssign : { ...autoAssign, exclusions, assignments };
     });
 }
 
