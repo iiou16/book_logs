@@ -37,6 +37,20 @@
 - 完了の条件
   - `npm test`、`npm run test:server`、`npm run test:e2e` がすべて通る
 
+## タスク 3: 取得が固まったときに、制限時間で止める
+
+- ブランチ: `feature/kindle-fetch-timeout`
+- 要件: R-失敗-5
+- 内容
+  - 取得のスクリプトに、取得の全体の制限時間（`--time-limit-seconds`、`scripts/kindle-fetch/time-limit.mjs`）を足す。
+    過ぎたら、時間切れを失敗として記録し、プロセスを終わらせて、起動したブラウザも止める
+  - `scripts/fetch-kindle-library.sh` が、`.env` の `KINDLE_FETCH_TIME_LIMIT_SECONDS`（既定 600）を確かめて渡す。
+    `.env.example` に足す
+  - README に、制限時間と、時間切れのときの対処を書く
+- 完了の条件
+  - `npm test`、`npm run test:server`、`npm run test:e2e` がすべて通る
+  - ブラウザの起動が終わらない状態で `fetch` を実行すると、制限時間で終わり、時間切れが記録され、ブラウザのプロセスが残らない
+
 ## 利用者が行う確認
 
 実際の Amazon にサインインした状態での取得は、利用者の環境でだけ確かめられる。
