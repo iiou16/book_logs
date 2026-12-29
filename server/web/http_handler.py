@@ -176,7 +176,10 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
     _is_serving_static_file: bool = False
 
     def end_headers(self) -> None:
-        """ヘッダーを送り終える。ファイルの配信の応答には、使う前に問い合わせさせる Cache-Control を足す。"""
+        """ヘッダーを送り終える。ファイルの配信の応答には、使う前に問い合わせさせる Cache-Control を足す。
+
+        ファイルの配信では、親クラスがヘッダーの組み立てから送り終えるまでを行うので、足せる場所はここになる。
+        """
         if self._is_serving_static_file:
             self.send_header("Cache-Control", STATIC_FILE_CACHE_CONTROL)
         super().end_headers()
