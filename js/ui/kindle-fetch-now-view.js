@@ -6,7 +6,8 @@ import { KindleFetchRequestError } from '../adapters/errors.js';
 
 const IDLE_LABEL = '🔄 Kindle を今すぐ取得';
 const FETCHING_LABEL = '⏳ Kindle を取得中…';
-const FETCHING_MESSAGE = '⏳ Kindle の本の一覧を取得しています。終わると、新しい本を蔵書に足します';
+const FETCHING_MESSAGE = '⏳ Kindle の本の一覧を取得しています。Amazon のサインインが要るときは、サーバーを動かしている PC の画面に'
+    + 'ブラウザのウィンドウが開くので、そこでサインインしてください。終わると、新しい本を蔵書に足します';
 const NO_NEW_BOOKS_MESSAGE = '✅ Kindle の本の一覧を取得しました。新しい本はありませんでした';
 
 /**

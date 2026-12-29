@@ -46,13 +46,13 @@ def test_succeeded_run_shows_nothing(fake_command_dir: Path, capsys: pytest.Capt
     assert capsys.readouterr().err == ""
 
 
-def test_run_passes_only_the_fetch_subcommand(fake_command_dir: Path) -> None:
-    """スクリプトには、一覧の取得を表す fetch だけを渡す（サインインのためにブラウザを開く login は渡さない）。"""
+def test_run_passes_fetch_with_sign_in_if_needed(fake_command_dir: Path) -> None:
+    """スクリプトには、一覧の取得（fetch）と、サインインが要るときに利用者のサインインを待つ指定を渡す（R-即時-6）。"""
     (fake_command_dir / "exit-code").write_text("0", encoding="utf-8")
 
     KindleFetchProcess(FAKE_COMMAND_PATH).run()
 
-    assert (fake_command_dir / "calls").read_text(encoding="utf-8").splitlines() == ["fetch"]
+    assert (fake_command_dir / "calls").read_text(encoding="utf-8").splitlines() == ["fetch --sign-in-if-needed"]
 
 
 def test_missing_command_file_is_a_launch_error(tmp_path: Path) -> None:

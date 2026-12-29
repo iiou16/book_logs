@@ -14,6 +14,8 @@ const FETCHING_LABEL = '⏳ Kindle を取得中…';
 const SIGN_IN_REQUIRED_MESSAGE = 'Amazon にサインインしていないか、サインインの期限が切れています。'
     + '「scripts/fetch-kindle-library.sh login」を実行して、サインインし直してください';
 const EXIT_CODE_FAILED = 1;
+/** サーバーが、取得のスクリプトを 1 度起動するときに渡す引数 */
+const FETCH_CALL = 'fetch --sign-in-if-needed';
 /** ページを開くより前に試みた取得の日時 */
 const EARLIER_ATTEMPTED_AT = '2026-12-01T04:00:00.000Z';
 const WITHOUT_RECORD_MESSAGE = '今回の失敗の理由が記録されていない';
@@ -126,7 +128,7 @@ test('ボタンを押すと、サーバーが取得を 1 度動かし、ペー�
     await waitForFetchFinished(page);
     await expect(page.locator(`.book-item[data-book-id="${NEW_BOOK.asin}"]`)).toHaveCount(1);
     await expect(notice(page)).toContainText('Kindle から新しい本を 1 冊取り込みました');
-    expect(appServer.readKindleFetchCalls()).toEqual(['fetch']);
+    expect(appServer.readKindleFetchCalls()).toEqual([FETCH_CALL]);
     expect((await readAppData(page)).books[NEW_BOOK.asin]).toMatchObject({ title: 'さっき買った本', source: 'kindle_import' });
 });
 
@@ -149,6 +151,7 @@ test('取得の途中は、途中であることを知らせ、ボタンを押�
     await expect(fetchButton(page)).toHaveText(FETCHING_LABEL);
     await expect(fetchButton(page)).toBeDisabled();
     await expect(notice(page)).toContainText('Kindle の本の一覧を取得しています');
+    await expect(notice(page)).toContainText('ブラウザのウィンドウが開くので、そこでサインインしてください');
     await expect.poll(() => kindleFetch.requestCount()).toBe(1);
     // 押せないボタンは、押そうとしても、サーバーへ 2 つ目の求めを送らない
     await fetchButton(page).click({ force: true });
@@ -170,7 +173,7 @@ test('続けて押すと、2 回目は間隔が空いていないと知らせ、
 
     await expect(notice(page)).toContainText('Kindle の本の一覧を取得できませんでした: 前の取得から間隔が空いていません');
     await waitForFetchFinished(page);
-    expect(appServer.readKindleFetchCalls()).toEqual(['fetch']);
+    expect(appServer.readKindleFetchCalls()).toEqual([FETCH_CALL]);
 });
 
 test('取得が失敗したら、記録にある日時と理由（サインインし直す方法）を知らせる（R-即時-3、R-即時-6）', async ({ page, appServer }) => {

@@ -514,7 +514,7 @@ class TestServerProcess:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """取得の求めを受けると、引数で渡したスクリプトを fetch で 1 度起動し、その結果を返す。続く求めは、間隔が空くまで断る（R-即時-1、R-即時-4）。"""
+        """取得の求めを受けると、引数で渡したスクリプトを、取得の引数で 1 度起動し、その結果を返す。続く求めは、間隔が空くまで断る（R-即時-1、R-即時-4）。"""
         fake_command_dir = tmp_path / "fake-kindle-fetch"
         fake_command_dir.mkdir()
         (fake_command_dir / "exit-code").write_text("0", encoding="utf-8")
@@ -530,7 +530,7 @@ class TestServerProcess:
         assert (status, result["succeeded"]) == (HTTPStatus.OK, True)
         assert datetime.fromisoformat(result["startedAt"]).utcoffset() is not None
         assert second_request.value.code == HTTPStatus.TOO_MANY_REQUESTS
-        assert (fake_command_dir / "calls").read_text(encoding="utf-8").splitlines() == ["fetch"]
+        assert (fake_command_dir / "calls").read_text(encoding="utf-8").splitlines() == ["fetch --sign-in-if-needed"]
 
     def test_sigterm_exits_with_success_and_leaves_backup(
         self,
