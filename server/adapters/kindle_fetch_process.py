@@ -1,6 +1,7 @@
 """Kindle の本の一覧を取得するスクリプトの起動。"""
 
 import subprocess
+import sys
 from pathlib import Path
 
 from server.domain.errors import KindleFetchLaunchError
@@ -15,6 +16,7 @@ class KindleFetchProcess:
     """取得のスクリプトを、別のプロセスとして動かす。
 
     スクリプトの表示（標準出力と標準エラー出力）は、このサーバーの表示にそのまま出る。
+    スクリプトが失敗で終わったときは、終了コードも、このサーバーの表示に出す。
     """
 
     def __init__(self, command_path: Path) -> None:
@@ -43,4 +45,12 @@ class KindleFetchProcess:
             raise KindleFetchLaunchError(
                 f"Kindle の本の一覧を取得するスクリプト（{self._command_path}）を起動できません: {error}"
             ) from error
-        return completed.returncode == EXIT_CODE_SUCCESS
+        if completed.returncode == EXIT_CODE_SUCCESS:
+            return True
+        # スクリプトが何も表示せずに終わっても（シグナルで止められたときなど）、失敗の手がかりが残るようにする
+        print(
+            f"❌ Kindle の本の一覧を取得するスクリプトが、終了コード {completed.returncode} で終わりました",
+            file=sys.stderr,
+            flush=True,
+        )
+        return False

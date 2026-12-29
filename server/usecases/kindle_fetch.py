@@ -24,7 +24,12 @@ class KindleFetchService:
             command: 一覧を取得する処理。
             min_interval_seconds: 前の取得が終わってから、次の取得を始められるまでの秒数。0 以上。
             get_monotonic_seconds: 巻き戻らない時計の、今の秒数を返す関数。間隔を測るのに使う。
+
+        Raises:
+            ValueError: min_interval_seconds が負のとき。
         """
+        if min_interval_seconds < 0:
+            raise ValueError(f"取得と取得の間に空ける秒数は、0 以上にします（渡された値: {min_interval_seconds}）")
         self._command = command
         self._min_interval_seconds = min_interval_seconds
         self._get_monotonic_seconds = get_monotonic_seconds
@@ -36,7 +41,7 @@ class KindleFetchService:
         """一覧を取得し、終わるまで待つ。
 
         Returns:
-            取得に成功したら True、失敗したら False。失敗の理由は、取得の処理が記録に書く。
+            取得に成功したら True、失敗したら False。失敗の理由は、取得の処理が記録に書く（書けずに終わることもある）。
 
         Raises:
             KindleFetchInProgressError: ほかの呼び出しによる取得が、まだ終わっていないとき。取得は始めない。

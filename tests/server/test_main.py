@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
@@ -525,7 +526,9 @@ class TestServerProcess:
         with pytest.raises(urllib.error.HTTPError) as second_request:
             _request(port, "POST", "/api/kindle-fetch", {})
 
-        assert (status, json.loads(body)) == (HTTPStatus.OK, {"succeeded": True})
+        result = json.loads(body)
+        assert (status, result["succeeded"]) == (HTTPStatus.OK, True)
+        assert datetime.fromisoformat(result["startedAt"]).utcoffset() is not None
         assert second_request.value.code == HTTPStatus.TOO_MANY_REQUESTS
         assert (fake_command_dir / "calls").read_text(encoding="utf-8").splitlines() == ["fetch"]
 

@@ -28,6 +28,24 @@ def test_run_reports_success_only_for_exit_code_zero(fake_command_dir: Path, exi
     assert KindleFetchProcess(FAKE_COMMAND_PATH).run() is succeeded
 
 
+def test_failed_run_shows_the_exit_code(fake_command_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """スクリプトが失敗で終わったら、何も表示せずに終わっても手がかりが残るように、終了コードを標準エラー出力に出す。"""
+    (fake_command_dir / "exit-code").write_text("2", encoding="utf-8")
+
+    KindleFetchProcess(FAKE_COMMAND_PATH).run()
+
+    assert "終了コード 2" in capsys.readouterr().err
+
+
+def test_succeeded_run_shows_nothing(fake_command_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """スクリプトが成功で終わったら、何も出さない。"""
+    (fake_command_dir / "exit-code").write_text("0", encoding="utf-8")
+
+    KindleFetchProcess(FAKE_COMMAND_PATH).run()
+
+    assert capsys.readouterr().err == ""
+
+
 def test_run_passes_only_the_fetch_subcommand(fake_command_dir: Path) -> None:
     """スクリプトには、一覧の取得を表す fetch だけを渡す（サインインのためにブラウザを開く login は渡さない）。"""
     (fake_command_dir / "exit-code").write_text("0", encoding="utf-8")

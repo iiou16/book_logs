@@ -9,7 +9,7 @@ import signal
 import sys
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import FrameType
@@ -239,12 +239,17 @@ def _print_startup_notice(options: ServerOptions, port: int) -> None:
     print(f"🗄️ データベース: {options.database_path}", flush=True)
 
 
+def _get_now() -> datetime:
+    """今の日時を、タイムゾーンつきで返す。"""
+    return datetime.now(UTC)
+
+
 def _create_api_services(store: SqliteLibraryStore, kindle_fetch: KindleFetchOptions) -> ApiServices:
     """API が使う処理を作る。"""
     kindle_fetch_service = KindleFetchService(
         KindleFetchProcess(kindle_fetch.command_path), kindle_fetch.min_interval_seconds, time.monotonic
     )
-    return ApiServices(store=store, kindle_fetch=kindle_fetch_service)
+    return ApiServices(store=store, kindle_fetch=kindle_fetch_service, get_now=_get_now)
 
 
 def run_server(options: ServerOptions) -> None:

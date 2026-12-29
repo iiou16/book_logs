@@ -168,3 +168,22 @@ def test_launch_failure_is_passed_on_and_does_not_leave_the_fetch_in_progress(cl
         service.fetch_now()
 
     assert command.run_count == 2
+
+
+def test_fetch_right_after_a_launch_failure_is_rejected_without_running(clock: FakeClock) -> None:
+    """取得の処理を起動できなかった後も、間隔が空くまでは、次の取得を断り、起動を試みない。"""
+    command = FailingToLaunchCommand()
+    service = KindleFetchService(command, MIN_INTERVAL_SECONDS, clock.now)
+    with pytest.raises(KindleFetchLaunchError):
+        service.fetch_now()
+
+    with pytest.raises(KindleFetchTooSoonError):
+        service.fetch_now()
+
+    assert command.run_count == 1
+
+
+def test_negative_interval_is_rejected(clock: FakeClock) -> None:
+    """間隔が負なら、間隔の制限が効かないオブジェクトを作らずに、ValueError で知らせる。"""
+    with pytest.raises(ValueError, match="-1"):
+        KindleFetchService(RecordingCommand(succeeded=True), -1, clock.now)

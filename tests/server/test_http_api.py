@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator, Mapping, Set
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -34,6 +35,7 @@ from server.web.http_handler import (
     ApiServices,
     BookLogRequestHandler,
     create_request_handler_class,
+    is_local_client,
     is_loopback_address,
 )
 
@@ -69,6 +71,10 @@ KINDLE_FETCH_MIN_INTERVAL_SECONDS = 3600
 """テストの間には過ぎない、取得と取得の間隔。"""
 NO_INTERVAL = 0
 ADDRESS_OUTSIDE_THIS_PC = "192.0.2.10"
+LAN_ADDRESS_OF_THIS_PC = "192.168.1.5"
+KINDLE_FETCH_STARTED_AT = datetime(2026, 12, 1, 4, 0, 0, 123000, tzinfo=UTC)
+"""サーバーの時計が返す日時。取得を始めた日時として、応答に入る。"""
+KINDLE_FETCH_STARTED_AT_TEXT = "2026-12-01T04:00:00.123+00:00"
 """この PC の外の端末のアドレスの例（文書用に取ってあるアドレス）。"""
 WAIT_TIMEOUT_SECONDS = 10
 """別スレッドの取得が、始まるのと終わるのを待つ時間の上限。"""
@@ -157,8 +163,13 @@ class BlockingKindleFetchCommand:
         return True
 
 
-def _kindle_fetch_service(command: KindleFetchCommand, min_interval_seconds: int) -> KindleFetchService:
-    return KindleFetchService(command, min_interval_seconds, time.monotonic)
+def _api_services(library_store: LibraryStore, command: KindleFetchCommand, min_interval_seconds: int) -> ApiServices:
+    """API が使う部品を、決まった日時を返す時計で組み立てる。"""
+    return ApiServices(
+        store=library_store,
+        kindle_fetch=KindleFetchService(command, min_interval_seconds, time.monotonic),
+        get_now=lambda: KINDLE_FETCH_STARTED_AT,
+    )
 
 
 def _send(
@@ -327,10 +338,7 @@ def start_server(
     """保存先を渡すと、別スレッドでサーバーを立てて待ち受け先を返す関数。"""
 
     def start(library_store: LibraryStore, allowed_host_names: Set[str] = ONLY_LOOPBACK_ADDRESS) -> ServerAddress:
-        services = ApiServices(
-            store=library_store,
-            kindle_fetch=_kindle_fetch_service(FakeKindleFetchCommand(succeeded=True), NO_INTERVAL),
-        )
+        services = _api_services(library_store, FakeKindleFetchCommand(succeeded=True), NO_INTERVAL)
         return serve_handler_class(create_request_handler_class(services, static_root, allowed_host_names))
 
     return start
@@ -365,7 +373,7 @@ def start_kindle_fetch_server(
     def start(
         command: KindleFetchCommand, min_interval_seconds: int = KINDLE_FETCH_MIN_INTERVAL_SECONDS
     ) -> ServerAddress:
-        services = ApiServices(store=store, kindle_fetch=_kindle_fetch_service(command, min_interval_seconds))
+        services = _api_services(store, command, min_interval_seconds)
         return serve_handler_class(create_request_handler_class(services, static_root, ONLY_LOOPBACK_ADDRESS))
 
     return start
@@ -773,14 +781,14 @@ class TestKindleFetch:
     def test_runs_the_fetch_and_returns_whether_it_succeeded(
         self, start_kindle_fetch_server: StartKindleFetchServer, succeeded: bool
     ) -> None:
-        """取得を 1 度動かし、終わってから、成功したかを 200 で返す（R-即時-1）。"""
+        """取得を 1 度動かし、終わってから、成功したかと、取得を始めた日時を 200 で返す（R-即時-1）。"""
         command = FakeKindleFetchCommand(succeeded)
         api = start_kindle_fetch_server(command)
 
         response = _send_json(api, "POST", KINDLE_FETCH_PATH, {})
 
         assert response.status == HTTPStatus.OK
-        assert response.json() == {"succeeded": succeeded}
+        assert response.json() == {"succeeded": succeeded, "startedAt": KINDLE_FETCH_STARTED_AT_TEXT}
         assert response.headers["Cache-Control"] == "no-store"
         assert command.run_count == 1
 
@@ -798,10 +806,13 @@ class TestKindleFetch:
         assert command.run_count == 1
 
     def test_fetch_during_another_fetch_is_rejected(self, start_kindle_fetch_server: StartKindleFetchServer) -> None:
-        """取得の途中の求めは、409 の kindle_fetch_in_progress で断る（R-即時-4）。"""
+        """取得の途中の求めは、409 の kindle_fetch_in_progress で断る。先の求めは、そのまま終わる（R-即時-4）。"""
         command = BlockingKindleFetchCommand()
         api = start_kindle_fetch_server(command)
-        first_request = threading.Thread(target=_send_json, args=(api, "POST", KINDLE_FETCH_PATH, {}))
+        first_responses: list[HttpResponse] = []
+        first_request = threading.Thread(
+            target=lambda: first_responses.append(_send_json(api, "POST", KINDLE_FETCH_PATH, {}))
+        )
         first_request.start()
         try:
             assert command.started.wait(timeout=WAIT_TIMEOUT_SECONDS)
@@ -812,6 +823,7 @@ class TestKindleFetch:
             first_request.join(timeout=WAIT_TIMEOUT_SECONDS)
 
         _assert_failure(response, HTTPStatus.CONFLICT, "kindle_fetch_in_progress")
+        assert [first_response.status for first_response in first_responses] == [HTTPStatus.OK]
 
     def test_launch_failure_is_returned_with_its_reason(
         self, start_kindle_fetch_server: StartKindleFetchServer
@@ -861,7 +873,7 @@ class TestKindleFetch:
     ) -> None:
         """この PC の外の端末からの求めは、403 の forbidden_remote_client で断り、取得を動かさない（R-即時-5）。"""
         command = FakeKindleFetchCommand(succeeded=True)
-        services = ApiServices(store=store, kindle_fetch=_kindle_fetch_service(command, NO_INTERVAL))
+        services = _api_services(store, command, NO_INTERVAL)
 
         class RequestFromAnotherDevice(create_request_handler_class(services, static_root, ONLY_LOOPBACK_ADDRESS)):  # type: ignore[misc]
             """どの要求も、この PC の外の端末から届いたものとして扱う。"""
@@ -890,6 +902,23 @@ class TestKindleFetch:
 
         _assert_failure(response, HTTPStatus.METHOD_NOT_ALLOWED, "method_not_allowed")
         assert command.run_count == 0
+
+
+class TestIsLocalClient:
+    """要求が、この PC の中から届いたかの見分け（R-即時-5）。"""
+
+    @pytest.mark.parametrize("client_address", ["127.0.0.1", "::1"])
+    def test_loopback_client_is_local(self, client_address: str) -> None:
+        """接続元が、この PC 自身を指すアドレスなら、True を返す。"""
+        assert is_local_client(client_address, "127.0.0.1") is True
+
+    def test_client_with_the_address_that_accepted_the_connection_is_local(self) -> None:
+        """この PC のページを LAN のアドレスで開いたとき（接続元が、接続を受けたアドレスと同じ）は、True を返す。"""
+        assert is_local_client(LAN_ADDRESS_OF_THIS_PC, LAN_ADDRESS_OF_THIS_PC) is True
+
+    def test_client_with_another_address_is_not_local(self) -> None:
+        """接続元が、接続を受けたアドレスと違う、ほかの端末のアドレスなら、False を返す。"""
+        assert is_local_client(ADDRESS_OUTSIDE_THIS_PC, LAN_ADDRESS_OF_THIS_PC) is False
 
 
 class TestIsLoopbackAddress:

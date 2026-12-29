@@ -5,6 +5,7 @@ import sys
 import traceback
 from collections.abc import Callable, Set
 from dataclasses import dataclass
+from datetime import datetime
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
@@ -77,10 +78,12 @@ class ApiServices:
     Attributes:
         store: 蔵書・ユーザーデータ・確かめ済みの Kindle の本の ID の保存先。
         kindle_fetch: Kindle の本の一覧の取得。
+        get_now: 今の日時を、タイムゾーンつきで返す関数。取得を始めた日時を、画面に伝えるのに使う。
     """
 
     store: LibraryStore
     kindle_fetch: KindleFetchService
+    get_now: Callable[[], datetime]
 
 
 def is_loopback_address(address: str) -> bool:
@@ -101,13 +104,30 @@ def is_loopback_address(address: str) -> bool:
     return parsed.is_loopback
 
 
-def _require_local_client(client_address: str) -> None:
+def is_local_client(client_address: str, server_side_address: str) -> bool:
+    """要求が、この PC の中から届いたかを返す。
+
+    Args:
+        client_address: 接続元のアドレス。
+        server_side_address: その接続を受けた、この PC の側のアドレス。
+
+    Returns:
+        接続元が、この PC 自身を指すアドレスか、接続を受けたアドレスと同じなら True。
+        この PC のページを LAN のアドレスで開くと、接続元は、接続を受けたのと同じ LAN のアドレスになる。
+
+    Raises:
+        ValueError: 接続元が、アドレスとして読めないとき。
+    """
+    return client_address == server_side_address or is_loopback_address(client_address)
+
+
+def _require_local_client(client_address: str, server_side_address: str) -> None:
     """要求が、この PC の中から届いたことを確かめる。
 
     Raises:
         ApiFailure: 要求が、この PC の外の端末から届いたとき。
     """
-    if not is_loopback_address(client_address):
+    if not is_local_client(client_address, server_side_address):
         raise ApiFailure(
             HTTPStatus.FORBIDDEN,
             "forbidden_remote_client",
@@ -260,10 +280,11 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
     def _post_kindle_fetch(self) -> dict[str, Any]:
         """Kindle の本の一覧を取得し、終わってから結果を返す。取得を始めないときは、理由を表す例外を投げる。"""
         # ほかの端末から開けるように待ち受けていても、この PC の利用者の Amazon のサインインを使う取得は、ほかの端末に起動させない
-        _require_local_client(self.client_address[0])
+        _require_local_client(self.client_address[0], self.connection.getsockname()[0])
         # 本文の中身は使わない。ほかのサイトのページが、確かめの要求（preflight）なしには送れない形の要求だけを受け付けるために読む
         self._read_json_body()
-        return kindle_fetch_result_to_json(self.services.kindle_fetch.fetch_now())
+        started_at = self.services.get_now()
+        return kindle_fetch_result_to_json(self.services.kindle_fetch.fetch_now(), started_at)
 
     def _is_allowed_host(self) -> bool:
         """要求の Host が、このサーバーを開くときの名前とポートかを返す。

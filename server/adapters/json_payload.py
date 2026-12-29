@@ -1,5 +1,6 @@
 """API の本文（JSON の値）と、保存するデータの型の相互変換。形の確かめは、ここで行う。"""
 
+from datetime import datetime
 from typing import Any
 
 from server.domain.errors import InvalidStoredDataError
@@ -295,13 +296,14 @@ def known_kindle_book_ids_to_json(book_ids: tuple[str, ...] | None) -> dict[str,
     return {"bookIds": None if book_ids is None else list(book_ids)}
 
 
-def kindle_fetch_result_to_json(succeeded: bool) -> dict[str, Any]:
+def kindle_fetch_result_to_json(succeeded: bool, started_at: datetime) -> dict[str, Any]:
     """Kindle の本の一覧の取得の結果を、応答の形にする。
 
     Args:
         succeeded: 取得に成功したか。
+        started_at: 取得を始めた日時。タイムゾーンつきであること。
 
     Returns:
-        `{"succeeded": true}` か `{"succeeded": false}`。
+        `{"succeeded": 真偽, "startedAt": ISO 8601 の日時（ミリ秒まで）}`。
     """
-    return {"succeeded": succeeded}
+    return {"succeeded": succeeded, "startedAt": started_at.isoformat(timespec="milliseconds")}
