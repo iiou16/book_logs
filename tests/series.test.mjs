@@ -8,6 +8,14 @@ function createBook(bookId, title) {
     return { bookId, title, authors: '著者A' };
 }
 
+/**
+ * 巻だけを持つシリーズを作る。
+ * @param {Array<[string, number|null]>} volumes - 巻の bookId と巻数の組。巻数の小さい順に並べ、巻数のない巻は後ろに置く
+ */
+function createSeries(volumes) {
+    return { volumes: volumes.map(([bookId, volumeNumber]) => ({ book: { bookId }, volumeNumber })) };
+}
+
 function detect(books, seriesOverrides) {
     return new SeriesManager().detectAndGroupSeries(books, seriesOverrides);
 }
@@ -269,10 +277,6 @@ describe('planSeriesAssignment: 「シリーズにまとめる」画面の選択
 });
 
 describe('selectSeriesCoverBook', () => {
-    function createSeries(volumes) {
-        return { volumes: volumes.map(([bookId, volumeNumber]) => ({ book: { bookId }, volumeNumber })) };
-    }
-
     test("'first' なら、巻数のいちばん小さい巻の本を返す", () => {
         const series = createSeries([['b0', 0], ['b1', 1], ['b2', 2]]);
 
@@ -315,10 +319,6 @@ describe('selectSeriesCoverBook', () => {
 });
 
 describe('selectLatestVolumeBook', () => {
-    function createSeries(volumes) {
-        return { volumes: volumes.map(([bookId, volumeNumber]) => ({ book: { bookId }, volumeNumber })) };
-    }
-
     test('巻数のいちばん大きい巻の本を返す', () => {
         const series = createSeries([['b1', 1], ['b2', 2], ['b3', 3]]);
 
