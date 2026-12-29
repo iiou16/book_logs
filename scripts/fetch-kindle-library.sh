@@ -1,6 +1,7 @@
 #!/bin/bash
 # Kindle の購入済みの本の一覧を Amazon から取得し、kindle.json として保存する。
 # アプリは起動時に data/kindle.json を読み、新しい本を蔵書に足す。
+# 画面の「Kindle を今すぐ取得」のボタンが押されたときは、ローカルサーバーが fetch で呼ぶ。
 #
 # 使い方:
 #   scripts/fetch-kindle-library.sh login            # 初回と、サインインの期限が切れたとき。ブラウザが開くのでサインインする
