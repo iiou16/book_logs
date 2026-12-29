@@ -55,6 +55,19 @@ class KindleRequestTimeoutError extends Error {
 }
 
 /**
+ * 一覧の取得の全体が、決めた制限時間のうちに終わらなかったことを表す。
+ */
+class KindleFetchTimeLimitError extends Error {
+    /**
+     * @param {string} message - 制限時間が何秒だったかと、対処を含むメッセージ
+     */
+    constructor(message) {
+        super(message);
+        this.name = 'KindleFetchTimeLimitError';
+    }
+}
+
+/**
  * 取得した一覧を、前の一覧と置き換えてはいけないことを表す。
  */
 class KindleListRejectedError extends Error {
@@ -124,5 +137,5 @@ function createBrowserLaunchError(error, headless) {
 
 export {
     KindleSignInRequiredError, KindleResponseFormatError, KindleFetchArgumentError, KindleRequestTimeoutError,
-    KindleListRejectedError, KindleFetchRecordError, KindleBrowserLaunchError, createBrowserLaunchError
+    KindleFetchTimeLimitError, KindleListRejectedError, KindleFetchRecordError, KindleBrowserLaunchError, createBrowserLaunchError
 };

@@ -12,6 +12,9 @@
 #                                                    # サインインが要るときは、ブラウザの画面を出してサインインを待ち、取得を続ける。
 #                                                    # 画面の前に人がいるとき用。ローカルサーバーは、これで呼ぶ
 #
+# fetch は、全体（ブラウザの起動から終了まで。サインインを待つ時間も含む）が KINDLE_FETCH_TIME_LIMIT_SECONDS 秒のうちに
+# 終わらなければ、失敗を記録し、起動したブラウザを止めて、終了コード 1 で終わる。login には、この制限時間はかからない
+#
 # 保存するもの:
 #   kindle.json                     本の一覧。BOOKSHELF_DATA_DIR があればその中、なければ data/ に書く
 #   data/kindle-fetch-status.json   取得の結果（成功か失敗か、失敗の理由）。アプリが読んで、失敗を画面に出す
@@ -22,6 +25,8 @@
 #                        同期フォルダやリポジトリの中には置かない
 #   KINDLE_NODE_BIN      node の場所（既定 node）。ローカルサーバーを systemd のサービスとして動かしているときなど、
 #                        node に PATH が通っていないときに、絶対パスで書く
+#   KINDLE_FETCH_TIME_LIMIT_SECONDS
+#                        fetch の全体にかけてよい秒数（既定 600）。1 以上の整数
 
 set -euo pipefail
 
@@ -33,6 +38,8 @@ PROFILE_DIR="${KINDLE_PROFILE_DIR:-$HOME/.local/share/book_logs/kindle-profile}"
 BOOKS_FILE="${BOOKSHELF_DATA_DIR:-data}/kindle.json"
 STATUS_FILE="data/kindle-fetch-status.json"
 NODE_BIN="${KINDLE_NODE_BIN:-node}"
+# サインインを待つ時間（最大 4 分）と、本が多いときの初回の取得を合わせても、ふつうは届かない長さにする
+TIME_LIMIT_SECONDS="${KINDLE_FETCH_TIME_LIMIT_SECONDS:-600}"
 REQUIRED_NODE_MAJOR=22
 # scripts/kindle-fetch/main.mjs が、引数の誤りのときに返す終了コード
 EXIT_CODE_INVALID_ARGUMENTS=2
@@ -55,6 +62,13 @@ record_failure() {
     fi
 }
 
+if ! [[ "$TIME_LIMIT_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
+    MESSAGE="取得の制限時間が正しくありません。.env の KINDLE_FETCH_TIME_LIMIT_SECONDS を、1 以上の整数にしてください"
+    echo "❌ $MESSAGE（書かれていた値: $TIME_LIMIT_SECONDS）" >&2
+    record_failure "$MESSAGE"
+    exit 1
+fi
+
 if ! command -v "$NODE_BIN" >/dev/null 2>&1; then
     MESSAGE="node が見つかりません。.env の KINDLE_NODE_BIN に node の場所を書いてください"
     echo "❌ $MESSAGE（探した場所: $NODE_BIN）" >&2
@@ -74,7 +88,8 @@ EXIT_CODE=0
 "$NODE_BIN" scripts/kindle-fetch/main.mjs "$@" \
     --profile-dir "$PROFILE_DIR" \
     --books-file "$BOOKS_FILE" \
-    --status-file "$STATUS_FILE" || EXIT_CODE=$?
+    --status-file "$STATUS_FILE" \
+    --time-limit-seconds "$TIME_LIMIT_SECONDS" || EXIT_CODE=$?
 
 # 引数の誤りは、node の側では記録の場所が分からないことがあるので、ここで記録する
 if [ "$EXIT_CODE" -eq "$EXIT_CODE_INVALID_ARGUMENTS" ]; then

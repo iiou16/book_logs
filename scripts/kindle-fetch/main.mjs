@@ -2,13 +2,14 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import { AMAZON_ORIGIN, openContentList, requestOwnershipBatch, waitForSignIn } from './content-page.mjs';
 import {
-    KindleBrowserLaunchError, KindleFetchArgumentError, KindleFetchRecordError, KindleListRejectedError,
-    KindleRequestTimeoutError, KindleResponseFormatError, KindleSignInRequiredError
+    KindleBrowserLaunchError, KindleFetchArgumentError, KindleFetchRecordError, KindleFetchTimeLimitError,
+    KindleListRejectedError, KindleRequestTimeoutError, KindleResponseFormatError, KindleSignInRequiredError
 } from './errors.mjs';
 import { saveFetchedBooks } from './fetch-record.mjs';
 import { readOptions } from './options.mjs';
 import { collectOwnedBooks } from './ownership-data.mjs';
 import { fetchAfterSignInIfNeeded } from './sign-in-on-demand.mjs';
+import { withTimeLimit } from './time-limit.mjs';
 
 /** login で、開いたブラウザで利用者がサインインを終えるのを待つ時間の上限（ミリ秒） */
 const SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000;
@@ -21,13 +22,14 @@ const SIGN_IN_DURING_FETCH_TIMEOUT_MS = 4 * 60 * 1000;
 const BATCH_INTERVAL_MS = 1000;
 /** 1 回の問い合わせで、Amazon の応答を待つ時間の上限（ミリ秒） */
 const REQUEST_TIMEOUT_MS = 60 * 1000;
+const MILLISECONDS_PER_SECOND = 1000;
 const EXIT_CODE_FAILED = 1;
 /** 引数の誤りの終了コード。scripts/fetch-kindle-library.sh が、この値を見て失敗を記録する */
 const EXIT_CODE_INVALID_ARGUMENTS = 2;
 /** 理由と対処をメッセージに持つ、起こりうる失敗。これ以外の例外は、起きた場所も表示する */
 const EXPECTED_ERRORS = [
-    KindleBrowserLaunchError, KindleFetchArgumentError, KindleFetchRecordError, KindleListRejectedError, KindleRequestTimeoutError,
-    KindleResponseFormatError, KindleSignInRequiredError
+    KindleBrowserLaunchError, KindleFetchArgumentError, KindleFetchRecordError, KindleFetchTimeLimitError, KindleListRejectedError,
+    KindleRequestTimeoutError, KindleResponseFormatError, KindleSignInRequiredError
 ];
 
 /**
@@ -64,9 +66,15 @@ async function runLogin(options, timeoutMs) {
 /**
  * 購入済みの本の一覧を取得して書き出し、結果を記録する。前に取得した一覧があれば、そこにない本だけを問い合わせる。
  * options.signInIfNeeded なら、サインインが要ると分かったときに、ブラウザの画面を出してサインインを待ち、取得を続ける。
+ *
+ * 取得が options.timeLimitSeconds 秒のうちに終わらなければ、失敗として記録して、待つのをやめる。
+ * そのときは、ブラウザの起動や終了が終わらないまま残っていることがあるので、呼び出した側がプロセスを終わらせること。
+ *
  * @param {import('./options.mjs').KindleFetchOptions} options
  * @param {Date} attemptedAt - 取得を試みた日時として記録する時刻
  * @returns {Promise<void>}
+ * @throws {KindleFetchTimeLimitError} 取得が制限時間のうちに終わらなかったとき
+ * @throws {Error} そのほかの理由で取得か書き出しに失敗したとき（saveFetchedBooks と同じ）
  */
 async function runFetch(options, attemptedAt) {
     let requestCount = 0;
@@ -87,7 +95,17 @@ async function runFetch(options, attemptedAt) {
     const fetchEntries = options.signInIfNeeded
         ? previousEntries => fetchAfterSignInIfNeeded(() => fetchOnce(previousEntries), () => runLogin(options, SIGN_IN_DURING_FETCH_TIMEOUT_MS))
         : fetchOnce;
-    const bookCount = await saveFetchedBooks(options, fetchEntries, attemptedAt);
+    // 1 回の問い合わせの打ち切りでは止まらない、ブラウザの起動や終了が終わらないときにも、取得を終わらせる
+    const fetchEntriesWithinTimeLimit = previousEntries => withTimeLimit(
+        () => fetchEntries(previousEntries),
+        options.timeLimitSeconds * MILLISECONDS_PER_SECOND,
+        () => new KindleFetchTimeLimitError(
+            `一覧の取得が、制限時間（${options.timeLimitSeconds} 秒）のうちに終わらなかったので、打ち切りました。`
+            + 'もう一度試しても同じなら、「./scripts/fetch-kindle-library.sh fetch --headed」でブラウザの画面を出して、どこで止まるかを確かめてください。'
+            + '制限時間は、.env の KINDLE_FETCH_TIME_LIMIT_SECONDS で変えられます'
+        )
+    );
+    const bookCount = await saveFetchedBooks(options, fetchEntriesWithinTimeLimit, attemptedAt);
     console.log(`✅ ${bookCount} 冊の一覧を ${options.booksFile} に書き出しました（一覧の問い合わせ ${requestCount} 回）`);
 }
 
@@ -125,4 +143,6 @@ async function main(argv) {
     }
 }
 
-process.exitCode = await main(process.argv.slice(2));
+// 制限時間で打ち切ったときは、ブラウザの起動や終了が終わらないまま残っていて、待っていてもプロセスが終わらないので、ここで終わらせる。
+// プロセスが終わるときに、ブラウザを起動する部品（Playwright）が、起動したブラウザも止める
+process.exit(await main(process.argv.slice(2)));
