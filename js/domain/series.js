@@ -504,6 +504,29 @@ class SeriesManager {
 }
 
 /**
+ * シリーズの巻のうち、最初の巻や最新刊を選ぶ候補にする巻。
+ * @param {SeriesInfo} series - 巻が巻数の小さい順に並んだシリーズ
+ * @returns {Array<{book: Object, volumeNumber: number|null}>} 巻数のある巻。巻数の小さい順。
+ *     どの巻にも巻数がなければ、すべての巻
+ */
+function listOrderedVolumes(series) {
+    const numberedVolumes = series.volumes.filter(volume => volume.volumeNumber !== null);
+    return numberedVolumes.length > 0 ? numberedVolumes : series.volumes;
+}
+
+/**
+ * シリーズの最新刊を選ぶ。
+ *
+ * 絞り込みで一部の巻だけが一覧に残っていても、シリーズの全巻から選ぶ。
+ *
+ * @param {SeriesInfo} series - 巻が巻数の小さい順に並んだシリーズ
+ * @returns {Object} 巻数のいちばん大きい巻の本。巻数のない巻は、どの巻にも巻数がないときにだけ選び、並びの最後の巻にする
+ */
+function selectLatestVolumeBook(series) {
+    return listOrderedVolumes(series).at(-1).book;
+}
+
+/**
  * シリーズのカードに表紙を出す本を選ぶ。
  *
  * 絞り込みで一部の巻だけが一覧に残っていても、シリーズの全巻から選ぶ。
@@ -515,15 +538,13 @@ class SeriesManager {
  * @throws {Error} seriesCoverVolume が 'first' でも 'latest' でもないとき（呼び出し側の誤り）
  */
 function selectSeriesCoverBook(series, seriesCoverVolume) {
-    const numberedVolumes = series.volumes.filter(volume => volume.volumeNumber !== null);
-    const candidates = numberedVolumes.length > 0 ? numberedVolumes : series.volumes;
     if (seriesCoverVolume === 'first') {
-        return candidates[0].book;
+        return listOrderedVolumes(series)[0].book;
     }
     if (seriesCoverVolume === 'latest') {
-        return candidates.at(-1).book;
+        return selectLatestVolumeBook(series);
     }
     throw new Error(`シリーズの表紙に出す巻の指定が不正です: ${JSON.stringify(seriesCoverVolume)}`);
 }
 
-export { SeriesManager, InvalidSeriesOverrideError, selectSeriesCoverBook };
+export { SeriesManager, InvalidSeriesOverrideError, selectLatestVolumeBook, selectSeriesCoverBook };

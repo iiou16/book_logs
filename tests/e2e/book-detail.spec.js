@@ -147,7 +147,9 @@ test('タイトル・著者・購入日を書き換えて保存すると、詳�
     await expect(page.locator('#book-modal .book-edit-section')).toBeHidden();
     const acquiredDate = await formatDisplayedDate(page, new Date('2020-01-02').getTime());
     await expect(page.locator('#book-modal .book-info-section')).toContainText(`購入日: ${acquiredDate}`);
-    await expect(page.locator(`.book-item[data-book-id="${BOOK_ID}"] .book-title`)).toHaveText('書き換えた本');
+    const card = page.locator(`.book-item[data-book-id="${BOOK_ID}"]`);
+    await expect(card.locator('.book-title')).toHaveText('書き換えた本');
+    await expect(card.locator('.book-acquired-date')).toHaveText(`購入日: ${acquiredDate}`);
     const book = await readBook(page, BOOK_ID);
     expect({ title: book.title, authors: book.authors, acquiredTime: book.acquiredTime }).toEqual({
         title: '書き換えた本', authors: '著者Z', acquiredTime: new Date('2020-01-02').getTime()

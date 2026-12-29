@@ -361,6 +361,12 @@ body {
     overflow: hidden;
 }
 
+.book-acquired-date {
+    font-size: 0.7rem;
+    color: #888;
+    margin-top: 0.15rem;
+}
+
 .book-memo {
     font-size: 0.7rem;
     color: var(--accent-color);
@@ -408,6 +414,10 @@ body {
 
 .bookshelf.view-list .book-author {
     font-size: 0.85rem;
+}
+
+.bookshelf.view-list .book-acquired-date {
+    font-size: 0.8rem;
 }
 
 /* Status Badges */

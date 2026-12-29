@@ -1,6 +1,7 @@
 /**
  * 一覧とシリーズ詳細に並べる、本とシリーズのカード。
  */
+import { formatAcquiredDate } from './date-text.js';
 import { html, setHtml } from './html.js';
 import { renderMemo } from './memo-html.js';
 
@@ -60,6 +61,10 @@ function renderCover(coverImageUrl, displayType, { name, placeholderIcon }) {
     return html`<div class="book-cover-placeholder">${isCoverView(displayType) ? name : placeholderIcon}</div>`;
 }
 
+function renderAcquiredDate(acquiredTime) {
+    return html`<div class="book-acquired-date">購入日: ${formatAcquiredDate(acquiredTime)}</div>`;
+}
+
 /**
  * リンク欄の先頭に置くリンク。
  * 本棚の Kindle の本はすべて購入済みなので、カードには「読む」だけを置く。商品ページへは詳細画面から移動できる。
@@ -96,6 +101,7 @@ function createBookCardElement({ book, note, linkTargets, coverImageUrl }, displ
         <div class="book-info">
             <div class="book-title">${book.title}</div>
             <div class="book-author">${book.authors}</div>
+            ${renderAcquiredDate(book.acquiredTime)}
             <div class="book-links">
                 ${renderPrimaryLink(linkTargets)}
                 <a href="#" class="book-link detail-link">詳細</a>
@@ -116,13 +122,15 @@ function createBookCardElement({ book, note, linkTargets, coverImageUrl }, displ
  *
  * 表紙を押すとシリーズ詳細を開く。どの巻を読むかは詳細画面で選ぶので、特定の巻へのリンクは置かない。
  *
- * @param {{series: Object, coverImageUrl: string|null}} content - series は一覧のシリーズ（絞り込みに残った巻 filteredVolumes を持つ）。
+ * @param {{series: Object, latestVolumeBook: import('../domain/book.js').BookRecord, coverImageUrl: string|null}} content -
+ *     series は一覧のシリーズ（絞り込みに残った巻 filteredVolumes を持つ）。
+ *     latestVolumeBook は、シリーズの最新刊。カードには、この本の購入日を出す。
  *     coverImageUrl は、シリーズの表紙に出す巻の表紙画像の URL。画像がなければ null
  * @param {string} displayType - 'covers'（または 'cover'）なら表紙表示、それ以外はリスト表示
  * @param {function(): void} onShowDetail - 表紙を押したときに呼ぶ処理
  * @returns {HTMLElement} class="book-item series-item" の要素
  */
-function createSeriesCardElement({ series, coverImageUrl }, displayType, onShowDetail) {
+function createSeriesCardElement({ series, latestVolumeBook, coverImageUrl }, displayType, onShowDetail) {
     const seriesElement = document.createElement('div');
     seriesElement.className = 'book-item series-item';
     seriesElement.dataset.seriesId = series.seriesId;
@@ -138,6 +146,7 @@ function createSeriesCardElement({ series, coverImageUrl }, displayType, onShowD
         <div class="book-info">
             <div class="book-title">${series.seriesName}</div>
             <div class="book-author">${series.authors}</div>
+            ${renderAcquiredDate(latestVolumeBook.acquiredTime)}
         </div>
     `);
 

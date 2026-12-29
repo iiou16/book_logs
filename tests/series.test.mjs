@@ -1,9 +1,19 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SeriesManager, InvalidSeriesOverrideError, selectSeriesCoverBook } from '../js/domain/series.js';
+import {
+    SeriesManager, InvalidSeriesOverrideError, selectLatestVolumeBook, selectSeriesCoverBook
+} from '../js/domain/series.js';
 
 function createBook(bookId, title) {
     return { bookId, title, authors: '著者A' };
+}
+
+/**
+ * 巻だけを持つシリーズを作る。
+ * @param {Array<[string, number|null]>} volumes - 巻の bookId と巻数の組。巻数の小さい順に並べ、巻数のない巻は後ろに置く
+ */
+function createSeries(volumes) {
+    return { volumes: volumes.map(([bookId, volumeNumber]) => ({ book: { bookId }, volumeNumber })) };
 }
 
 function detect(books, seriesOverrides) {
@@ -267,10 +277,6 @@ describe('planSeriesAssignment: 「シリーズにまとめる」画面の選択
 });
 
 describe('selectSeriesCoverBook', () => {
-    function createSeries(volumes) {
-        return { volumes: volumes.map(([bookId, volumeNumber]) => ({ book: { bookId }, volumeNumber })) };
-    }
-
     test("'first' なら、巻数のいちばん小さい巻の本を返す", () => {
         const series = createSeries([['b0', 0], ['b1', 1], ['b2', 2]]);
 
@@ -309,5 +315,25 @@ describe('selectSeriesCoverBook', () => {
         const series = createSeries([['b1', 1], ['b2', 2]]);
 
         assert.throws(() => selectSeriesCoverBook(series, 'newest'), error => error.message.includes('"newest"'));
+    });
+});
+
+describe('selectLatestVolumeBook', () => {
+    test('巻数のいちばん大きい巻の本を返す', () => {
+        const series = createSeries([['b1', 1], ['b2', 2], ['b3', 3]]);
+
+        assert.equal(selectLatestVolumeBook(series).bookId, 'b3');
+    });
+
+    test('巻数のない巻は選ばない', () => {
+        const series = createSeries([['b1', 1], ['b2', 2], ['unknown', null]]);
+
+        assert.equal(selectLatestVolumeBook(series).bookId, 'b2');
+    });
+
+    test('どの巻にも巻数がなければ、並びの最後の巻の本を返す', () => {
+        const series = createSeries([['x', null], ['y', null]]);
+
+        assert.equal(selectLatestVolumeBook(series).bookId, 'y');
     });
 });

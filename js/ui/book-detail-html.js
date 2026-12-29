@@ -3,6 +3,7 @@
  */
 import { toDateInputValue } from './book-edit-form.js';
 import { formatBookshelfLabel } from './bookshelf-label.js';
+import { formatAcquiredDate } from './date-text.js';
 import { html } from './html.js';
 import { renderMemo } from './memo-html.js';
 
@@ -31,7 +32,7 @@ function renderInfo(book, isEditMode) {
                 <button class="btn btn-primary edit-mode-btn" style="margin-left: 1rem; padding: 0.5rem 1rem; font-size: 0.9rem;">✏️ 編集</button>
             </div>
             <p style="${INFO_LINE_STYLE}"><strong>著者:</strong> ${book.authors}</p>
-            <p style="${INFO_LINE_STYLE}"><strong>購入日:</strong> ${new Date(book.acquiredTime).toLocaleDateString('ja-JP')}</p>
+            <p style="${INFO_LINE_STYLE}"><strong>購入日:</strong> ${formatAcquiredDate(book.acquiredTime)}</p>
             <p style="${INFO_LINE_STYLE}"><strong>商品コード:</strong> ${book.bookId}</p>
             ${book.updatedBookId ? html`<p style="${INFO_LINE_STYLE}"><strong>変更後商品コード:</strong> ${book.updatedBookId}</p>` : ''}
         </div>
