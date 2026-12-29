@@ -2,7 +2,13 @@
 
 import pytest
 
-from server.web.host_check import HostCheck, check_host, forbidden_host_log_text, forbidden_host_page
+from server.web.host_check import (
+    HostCheck,
+    check_host,
+    forbidden_host_api_message,
+    forbidden_host_log_text,
+    forbidden_host_page,
+)
 
 ALLOWED_HOST_NAMES = frozenset({"127.0.0.1", "localhost", "::1"})
 SERVER_PORT = 8000
@@ -129,6 +135,26 @@ class TestForbiddenHostPage:
         assert ALLOWED_HOSTS_SETTING_NAME in page
         assert "起動し直して" in page
 
+    def test_other_name_page_warns_not_to_allow_unfamiliar_name(self) -> None:
+        """許していない名前のページは、見覚えのない名前なら足さないように伝える。"""
+        page = forbidden_host_page(_check("evil.example:8000"))
+
+        assert "見覚えのない名前なら、足さないでください" in page
+
+    def test_name_with_unusable_characters_is_not_suggested_for_setting(self) -> None:
+        """名前に使えない文字の入った名前は、%XX の形で見せるだけで、設定に足すようには言わない。"""
+        page = forbidden_host_page(_check("evil!example:8000"))
+
+        assert "<code>evil%21example</code>" in page
+        assert "名前にできません" in page
+        assert ALLOWED_HOSTS_SETTING_NAME not in page
+
+    def test_ipv6_address_is_suggested_without_brackets(self) -> None:
+        """許していない IPv6 のアドレスは、設定に書く形（角かっこなし）で、足す名前として見せる。"""
+        page = forbidden_host_page(_check("[fe80::1]:8000"))
+
+        assert "<code>fe80::1</code> を足して" in page
+
     def test_other_name_page_does_not_mention_port_when_port_is_expected(self) -> None:
         """名前だけが違うページは、ポートが違うとは言わない。"""
         page = forbidden_host_page(_check("myshelf.localhost:8000"))
@@ -175,10 +201,11 @@ class TestForbiddenHostPage:
         assert "読めなかった" in page
 
     def test_missing_host_page_tells_host_is_missing(self) -> None:
-        """Host ヘッダーのない要求のページは、Host が付いていなかったと伝える。"""
+        """Host ヘッダーのない要求のページは、Host が付いていなかったと伝え、読めなかったとは言わない。"""
         page = forbidden_host_page(_check(None))
 
         assert "付いていませんでした" in page
+        assert "読めなかった" not in page
 
     def test_page_declares_japanese_and_utf8(self) -> None:
         """ページは、日本語の文書で、文字コードが UTF-8 だと宣言する。"""
@@ -186,3 +213,43 @@ class TestForbiddenHostPage:
 
         assert '<html lang="ja">' in page
         assert '<meta charset="utf-8">' in page
+
+
+class TestForbiddenHostApiMessage:
+    """API が Host を断るときの文。"""
+
+    def test_other_name_message_tells_setting_and_warns_about_unfamiliar_name(self) -> None:
+        """許していない名前のときの文は、設定の名前を伝え、見覚えのない名前は書かないように伝える。"""
+        message = forbidden_host_api_message(_check("myshelf.localhost:8000"))
+
+        assert ALLOWED_HOSTS_SETTING_NAME in message
+        assert "見覚えのない名前は書かないでください" in message
+
+    def test_other_port_message_tells_both_ports_and_not_the_setting(self) -> None:
+        """名前が合っていてポートが違うときの文は、両方のポートを伝え、名前を書くようには言わない。"""
+        message = forbidden_host_api_message(_check(f"localhost:{OTHER_PORT}"))
+
+        assert str(SERVER_PORT) in message
+        assert str(OTHER_PORT) in message
+        assert ALLOWED_HOSTS_SETTING_NAME not in message
+
+    def test_other_name_and_port_message_tells_both(self) -> None:
+        """名前もポートも違うときの文は、設定の名前と、待ち受けているポートの両方を伝える。"""
+        message = forbidden_host_api_message(_check(f"myshelf.localhost:{OTHER_PORT}"))
+
+        assert ALLOWED_HOSTS_SETTING_NAME in message
+        assert str(SERVER_PORT) in message
+
+    @pytest.mark.parametrize("received", [None, "127.0.0.1:abc"], ids=["missing", "broken_port"])
+    def test_unreadable_host_message_does_not_tell_to_change_setting(self, received: str | None) -> None:
+        """Host がないときと読めないときの文は、読めないことを伝え、名前を書くようには言わない。"""
+        message = forbidden_host_api_message(_check(received))
+
+        assert "読めない" in message
+        assert ALLOWED_HOSTS_SETTING_NAME not in message
+
+    def test_message_does_not_contain_text_from_host(self) -> None:
+        """文には、Host から来た文字列を入れない。"""
+        message = forbidden_host_api_message(_check("<script>evil</script>.example:8000"))
+
+        assert "script" not in message

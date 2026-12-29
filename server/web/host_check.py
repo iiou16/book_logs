@@ -12,7 +12,10 @@ ALLOWED_HOSTS_SETTING_NAME = "BOOK_LOG_ALLOWED_HOSTS"
 """開くときに使ってよい名前を足す、.env の設定の名前。"""
 
 HOST_CHARACTERS_SHOWN_AS_IS = ":[]"
-"""Host から来た値を見せるときに、そのまま書く記号。「名前:ポート」と、IPv6 のアドレスの角かっこに使われる。"""
+"""Host から来た値を見せるときに、英数字と `-` `.` `_` `~`（`quote` がいつも残す文字）に加えて、そのまま書く記号。
+
+「名前:ポート」の区切りと、IPv6 のアドレスの角かっこに使われる。
+"""
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,7 @@ def check_host(received: str | None, allowed_host_names: Set[str], expected_port
 
     Returns:
         確かめた結果。Host がないときと、「名前:ポート」として読めないときは、受け付けない結果になる。
+        読み方は `urllib.parse.urlsplit` に従う（`user@` や、`/` から後ろが付いていても、名前とポートだけを見る）。
     """
     unreadable = HostCheck(received, name=None, port=None, is_name_allowed=False, expected_port=expected_port)
     if received is None:
@@ -92,6 +96,33 @@ def forbidden_host_log_text(check: HostCheck) -> str:
     if check.received is None:
         return "（Host ヘッダーなし）"
     return _printable_ascii(check.received)
+
+
+def forbidden_host_api_message(check: HostCheck) -> str:
+    """API が Host を断るときに、失敗の応答に入れる、理由と直し方の文を作る。
+
+    Args:
+        check: 断った Host を確かめた結果。
+
+    Returns:
+        名前が許されていないのか、ポートが違うのか、Host を読めないのかに合わせた文。
+        Host から来た文字列は含まない。
+    """
+    if check.name is None:
+        return "要求の Host がないか、名前とポートとして読めないので、受け付けません"
+    sentences = []
+    if not check.is_name_allowed:
+        sentences.append(
+            "このサーバーを開くときの名前ではない名前で呼ばれました。"
+            f"自分で付けた名前や、この PC の名前で開くなら、.env の {ALLOWED_HOSTS_SETTING_NAME} にその名前を書いてください"
+            "（見覚えのない名前は書かないでください）"
+        )
+    if not check.is_port_expected:
+        sentences.append(
+            f"サーバーが待ち受けているポート（{check.expected_port}）とは違うポート（{check.port}）で呼ばれました。"
+            "待ち受けているポートで開いてください"
+        )
+    return "。".join(sentences)
 
 
 def forbidden_host_page(check: HostCheck) -> str:
@@ -136,22 +167,38 @@ def _received_host_sentence(check: HostCheck) -> str:
 
 
 def _reason_paragraphs(check: HostCheck) -> str:
+    if check.received is None:
+        return "<p>どの名前で開かれたかが分からないので、断りました。</p>"
     if check.name is None:
         return "<p>名前とポートとして読めなかったので、断りました。</p>"
     paragraphs = []
     if not check.is_name_allowed:
-        name = _code(_printable_ascii(check.name))
-        paragraphs.append(
-            f"<p>名前 {name} は、開くときに使ってよい名前に入っていません。"
-            f"この名前で開くなら、{_code('.env')} の {_code(ALLOWED_HOSTS_SETTING_NAME)} に"
-            f" {name} を足して（ほかの名前がすでに書いてあれば、空白で区切って足します）、"
-            "サーバーを起動し直してください。</p>"
-        )
+        paragraphs.append(_forbidden_name_paragraphs(check.name))
     if not check.is_port_expected:
+        lead_in = "名前は合っていますが、" if check.is_name_allowed else "また、"
         paragraphs.append(
-            f"<p>{'名前は合っていますが、' if check.is_name_allowed else 'また、'}ポートが違います。"
+            f"<p>{lead_in}ポートが違います。"
             f"サーバーはポート {check.expected_port} で待ち受けていますが、ポート {check.port} で開かれました。"
             "ポートの転送などを通して開くときは、ブラウザで開くポートを、サーバーが待ち受けているポートと"
             "同じにしてください。</p>"
         )
     return "\n".join(paragraphs)
+
+
+def _forbidden_name_paragraphs(name_from_host: str) -> str:
+    shown_name = _printable_ascii(name_from_host)
+    if shown_name != name_from_host:
+        # %XX に直した形を設定に書いても、もとの名前とは合わないので、足す案内はしない
+        return f"<p>名前 {_code(shown_name)} には、名前に使えない文字が入っているので、開くときの名前にできません。</p>"
+    name = _code(shown_name)
+    return (
+        f"<p>名前 {name} は、開くときに使ってよい名前に入っていません。"
+        "これが、自分で付けた名前か、この PC の名前やアドレスなら、"
+        f"{_code('.env')} の {_code(ALLOWED_HOSTS_SETTING_NAME)} に"
+        f" {name} を足して（ほかの名前がすでに書いてあれば、空白で区切って足します）、"
+        "サーバーを起動し直してください。</p>\n"
+        "<p><strong>見覚えのない名前なら、足さないでください。</strong>"
+        "ほかのサイトが、自分の名前をこの PC に向けて、このサーバーを呼ばせようとしていることがあります。"
+        "足すと、そのサイトから蔵書とメモを読み書きできるようになります。"
+        f"いつも使っている名前（{_code('localhost')} など）で開き直してください。</p>"
+    )

@@ -29,6 +29,7 @@ from server.web.http_handler import MAX_REQUEST_BODY_BYTES, create_request_handl
 
 LOOPBACK_HOST = "127.0.0.1"
 REQUEST_TIMEOUT_SECONDS = 10
+RECEIVE_BUFFER_BYTES = 65536
 SERVER_STOP_TIMEOUT_SECONDS = 10
 SHUTDOWN_POLL_INTERVAL_SECONDS = 0.01
 """サーバーが、止める合図を見に行く間隔。既定の間隔のままだと、テストごとの後始末に時間がかかる。"""
@@ -207,17 +208,14 @@ def _send_without_host(address: ServerAddress, method: str, path: str) -> HttpRe
         return HttpResponse(response.status, response.headers, response.read())
 
 
-def _send_with_raw_host(address: ServerAddress, method: str, path: str, raw_host: bytes) -> HttpResponse:
-    """Host ヘッダーの値を、渡したバイト列そのままにして送る。
+def _receive_raw_head_response(address: ServerAddress, path: str, host: str) -> bytes:
+    """HEAD の要求を送り、サーバーが接続を閉じるまでに送ってきたバイト列を、そのまま返す。
 
-    http.client は、制御文字の入ったヘッダーの値を送らせないので、要求を自分で書く。
+    http.client は、HEAD の応答の本文を読まずに捨てるので、本文が送られていないことを確かめられない。
     """
-    request = f"{method} {path} HTTP/1.0\r\nHost: ".encode("ascii") + raw_host + b"\r\n\r\n"
     with socket.create_connection((address.host, address.port), timeout=REQUEST_TIMEOUT_SECONDS) as connection:
-        connection.sendall(request)
-        response = http.client.HTTPResponse(connection, method=method)
-        response.begin()
-        return HttpResponse(response.status, response.headers, response.read())
+        connection.sendall(f"HEAD {path} HTTP/1.0\r\nHost: {host}\r\n\r\n".encode("ascii"))
+        return b"".join(iter(lambda: connection.recv(RECEIVE_BUFFER_BYTES), b""))
 
 
 def _assert_failure(response: HttpResponse, status: HTTPStatus, code: str) -> None:
@@ -1197,8 +1195,8 @@ class TestHost:
         assert f"ポート {other_port} " in page
         assert ALLOWED_HOSTS_SETTING_NAME not in page
 
-    def test_head_rejection_has_page_headers_and_no_body(self, loopback_names_api: ServerAddress) -> None:
-        """断った HEAD の応答は、GET と同じページの長さを伝え、本文は送らない。"""
+    def test_head_rejection_tells_page_type_and_length(self, loopback_names_api: ServerAddress) -> None:
+        """断った HEAD の応答は、GET と同じページの種類と長さを伝える。"""
         host = f"{FORBIDDEN_HOST_NAME}:{loopback_names_api.port}"
         page_length = len(_send_raw(loopback_names_api, "GET", "/", host=host).body)
 
@@ -1207,7 +1205,17 @@ class TestHost:
         assert response.status == HTTPStatus.FORBIDDEN
         assert response.headers["Content-Type"] == "text/html; charset=utf-8"
         assert response.headers["Content-Length"] == str(page_length)
-        assert response.body == b""
+
+    def test_head_rejection_sends_no_body(self, loopback_names_api: ServerAddress) -> None:
+        """断った HEAD の応答は、ヘッダーだけを送り、ページの本文は送らない。"""
+        host = f"{FORBIDDEN_HOST_NAME}:{loopback_names_api.port}"
+
+        received = _receive_raw_head_response(loopback_names_api, "/", host)
+
+        headers, separator, body = received.partition(b"\r\n\r\n")
+        assert headers.startswith(b"HTTP/1.0 403")
+        assert separator != b""
+        assert body == b""
 
     def test_html_in_host_is_not_interpreted_in_rejection_page(self, loopback_names_api: ServerAddress) -> None:
         """Host に HTML を入れても、断ったときのページでは、タグとしてではなく、%XX の形の文字として出る。"""
@@ -1250,11 +1258,9 @@ class TestHost:
         self, loopback_names_api: ServerAddress, capsys: pytest.CaptureFixture[str], path: str
     ) -> None:
         """Host に、行の継ぎ足しの改行や端末への指示を入れても、記録に行を足せず、制御文字も残らない。"""
-        raw_host = (
-            f"{FORBIDDEN_HOST_NAME}{ESCAPE_CHARACTER}[2J:{loopback_names_api.port}\r\n\t{FORGED_LOG_LINE}"
-        ).encode("ascii")
+        host = f"{FORBIDDEN_HOST_NAME}{ESCAPE_CHARACTER}[2J:{loopback_names_api.port}\r\n\t{FORGED_LOG_LINE}"
 
-        response = _send_with_raw_host(loopback_names_api, "GET", path, raw_host)
+        response = _send_raw(loopback_names_api, "GET", path, host=host)
 
         assert response.status == HTTPStatus.FORBIDDEN
         standard_error = capsys.readouterr().err
@@ -1263,10 +1269,10 @@ class TestHost:
         assert all(not line.strip().startswith(FORGED_LOG_LINE) for line in standard_error.splitlines())
 
     def test_control_characters_in_host_do_not_break_rejection_page(self, loopback_names_api: ServerAddress) -> None:
-        """Host に制御文字を入れても、断ったときのページは、制御文字のない、直し方を書いたページのまま返る。"""
-        raw_host = f"{FORBIDDEN_HOST_NAME}{ESCAPE_CHARACTER}\x00:{loopback_names_api.port}".encode("ascii")
+        """Host に制御文字を入れても、断ったときのページは、制御文字のない、日本語のページのまま返る。"""
+        host = f"{FORBIDDEN_HOST_NAME}{ESCAPE_CHARACTER}\x00:{loopback_names_api.port}"
 
-        response = _send_with_raw_host(loopback_names_api, "GET", "/", raw_host)
+        response = _send_raw(loopback_names_api, "GET", "/", host=host)
 
         assert response.status == HTTPStatus.FORBIDDEN
         assert response.headers["Content-Type"] == "text/html; charset=utf-8"
@@ -1274,7 +1280,19 @@ class TestHost:
         assert ESCAPE_CHARACTER not in page
         assert "\x00" not in page
         assert f"{FORBIDDEN_HOST_NAME}%1B%00:{loopback_names_api.port}" in page
-        assert ALLOWED_HOSTS_SETTING_NAME in page
+        assert page.rstrip().endswith("</html>")
+
+    def test_api_failure_message_tells_port_mismatch(self, loopback_names_api: ServerAddress) -> None:
+        """名前が合っていてポートが違うときの API の文は、両方のポートを伝え、名前を足すようには言わない。"""
+        other_port = loopback_names_api.port + 1
+
+        response = _send_raw(loopback_names_api, "GET", "/api/library", host=f"localhost:{other_port}")
+
+        _assert_failure(response, HTTPStatus.FORBIDDEN, "forbidden_host")
+        message = response.json()["error"]["message"]
+        assert str(loopback_names_api.port) in message
+        assert str(other_port) in message
+        assert ALLOWED_HOSTS_SETTING_NAME not in message
 
     def test_api_without_host_header_is_forbidden(self, loopback_names_api: ServerAddress) -> None:
         """Host ヘッダーのない API の要求は、403 の forbidden_host を返す。"""

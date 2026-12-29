@@ -27,9 +27,9 @@ from server.domain.errors import (
 )
 from server.usecases.ports import LibraryStore
 from server.web.host_check import (
-    ALLOWED_HOSTS_SETTING_NAME,
     HostCheck,
     check_host,
+    forbidden_host_api_message,
     forbidden_host_log_text,
     forbidden_host_page,
 )
@@ -164,12 +164,7 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
         """
         host_check = self._check_host_and_log_rejection()
         if not host_check.is_allowed:
-            raise ApiFailure(
-                HTTPStatus.FORBIDDEN,
-                "forbidden_host",
-                "このサーバーを開くときの名前ではない名前で呼ばれました。"
-                f"ほかの名前で開くなら、.env の {ALLOWED_HOSTS_SETTING_NAME} にその名前を書いてください",
-            )
+            raise ApiFailure(HTTPStatus.FORBIDDEN, "forbidden_host", forbidden_host_api_message(host_check))
         self._assert_same_origin()
         handlers: dict[str, dict[str, Callable[[], dict[str, Any] | None]]] = {
             LIBRARY_PATH: {"GET": self._get_library, "PUT": self._put_library},
