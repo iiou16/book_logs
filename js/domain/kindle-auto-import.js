@@ -1,4 +1,4 @@
-// 定期的に取得した Kindle の本の一覧から、蔵書に自動で足す本を選ぶ
+// Amazon から取得した Kindle の本の一覧から、蔵書に自動で足す本を選ぶ
 
 /** Kindle から取り込んだ本の、取り込み元の値 */
 const KINDLE_IMPORT_SOURCE = 'kindle_import';

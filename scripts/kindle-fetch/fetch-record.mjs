@@ -105,7 +105,7 @@ async function saveFetchedBooks({ booksFile, statusFile }, fetchEntries, attempt
         rejectUnexpectedEmptyList(booksFile, entries, previousEntries);
         writeJsonFile(booksFile, entries);
     } catch (error) {
-        // 定期実行の失敗は誰も見ていないので、どの失敗も、アプリの画面で気づけるように記録してから最外層へ伝える
+        // ローカルサーバーから呼ばれたときは、表示を利用者が見ていないので、どの失敗も、アプリの画面で気づけるように記録してから最外層へ伝える
         recordFailure(statusFile, attemptedAt, error);
         throw error;
     }

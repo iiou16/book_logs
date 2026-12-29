@@ -117,7 +117,7 @@ function createBrowserLaunchError(error, headless) {
     }
     return new KindleBrowserLaunchError(
         `ブラウザを起動できません（${message.split('\n')[0]}）。「npx playwright install chromium」を実行したかと、`
-        + '同じプロファイルをほかのブラウザが使っていないか（login の最中や、定期実行などのほかの取得の途中ではないか）を確かめてください',
+        + '同じプロファイルをほかのブラウザが使っていないか（login の最中や、ほかの取得の途中ではないか）を確かめてください',
         { cause: error }
     );
 }

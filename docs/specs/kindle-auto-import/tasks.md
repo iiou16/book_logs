@@ -16,7 +16,7 @@
   - 起動時の自動の取り込み（`js/domain/kindle-auto-import.js`、`js/usecases/import-books.js`、
     `js/adapters/known-kindle-books-store.js`、`js/ui/kindle-auto-import-view.js`）と、
     取得の記録（`js/domain/kindle-fetch-status.js`）を足す
-  - README に、設定のしかた、定期実行、取り込む本の決まり、失敗したときの対処を書く
+  - README に、設定のしかた、取り込む本の決まり、失敗したときの対処を書く
 - 完了の条件
   - `npm test` と `npm run test:e2e` がすべて通る
   - サインインしていないプロファイルで `fetch` を実行すると、失敗が記録され、終了コードが 0 以外になる
@@ -44,8 +44,7 @@
 1. `./scripts/fetch-kindle-library.sh login` でサインインする
 2. `./scripts/fetch-kindle-library.sh fetch` で、`kindle.json` に購入済みの本がすべて入ることを確かめる
 3. アプリを開き、前回の取り込みより後に買った本だけが足されることを確かめる
-4. 定期実行に登録し、翌日に `data/kindle-fetch-status.json` の日時が進んでいることを確かめる
-5. `./scripts/serve.sh` で起動したページで「🔄 Kindle を今すぐ取得」を押し、取得の途中であることが出て、
+4. `./scripts/serve.sh` で起動したページで「🔄 Kindle を今すぐ取得」を押し、取得の途中であることが出て、
    終わると結果が出ることを確かめる。続けて押すと、間隔が空いていないと出ることを確かめる
-6. サインインの期限が切れた状態で「🔄 Kindle を今すぐ取得」を押し、サインインのウィンドウが開くことと、
+5. サインインの期限が切れた状態で「🔄 Kindle を今すぐ取得」を押し、サインインのウィンドウが開くことと、
    サインインを終えると、押し直さなくても取得が続いて、結果が出ることを確かめる

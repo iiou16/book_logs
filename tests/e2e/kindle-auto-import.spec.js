@@ -1,5 +1,5 @@
 // @ts-check
-// 起動時に、定期的に取得した Kindle の本の一覧（data/kindle.json）から新しい本を取り込むことを確かめる E2E テスト
+// 起動時に、Amazon から取得した Kindle の本の一覧（data/kindle.json）から新しい本を取り込むことを確かめる E2E テスト
 const fs = require('node:fs');
 const { test, expect } = require('./app-test');
 const {
