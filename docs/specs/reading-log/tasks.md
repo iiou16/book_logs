@@ -20,13 +20,15 @@
 ## タスク 2: 読んだ位置の取得と、控えの保存
 
 - ブランチ: `feature/reading-position-fetch`
-- 要件: R-位置-1〜7、R-控え-1〜5、R-毎日-2、R-毎日-3、R-失敗-1〜3、R-失敗-6、R-データ-1〜3
+- 要件: R-位置-1〜7、R-控え-1〜7、R-毎日-2、R-毎日-3（Amazon に問い合わせずに、やり直してよい終了コードで終わるところまで）、R-失敗-1〜3、R-失敗-6、R-データ-1〜3
 - 内容
   - 取得のスクリプトに `fetch-reading` を足す（`scripts/fetch-kindle-library.sh`、`scripts/kindle-fetch/` の
     `main.mjs`・`options.mjs`・`errors.mjs`・`reading-page.mjs`・`reading-data.mjs`・`reading-record.mjs`）
   - 控えのファイルの形（`js/domain/reading-log.js`）と、取得の結果の記録の形（`js/domain/reading-fetch-status.js`）、
     形の誤りを表す例外（`js/domain/errors.js`）を足す
-  - `link-data-dir.sh` のリンクの対象に `reading-log.json` を足す。`.gitignore` に、控えと記録のファイルを足す。
+  - シェルの入口に、取得とサインインのロックを足す（`login`・`fetch`・`fetch-reading` のどれにも効く）。重なったときの動きが変わるので、
+    `docs/specs/kindle-auto-import/` の設計（取得が同時に 2 つ動いたとき、ターミナルからの取得や `login` と重なったとき）も直す
+  - `link-data-dir.sh` のリンクの対象に `reading-log.json` を足す。`.gitignore` に、控え・記録・目印・ロックのファイルを足す。
     `.env.example` と、`scripts/fetch-kindle-library.sh` の先頭の説明に、`KINDLE_READING_BOOK_COUNT` を足す
   - テスト用に、作り物の「最近の順」の応答、本の画面の HTML（小説、漫画、位置のない本）、読書インサイトの画面を用意する
   - README に、コマンドの使い方、設定（`KINDLE_READING_BOOK_COUNT`）、控えのファイル、取得のたびにウィンドウが出ること、利用規約との関係、
@@ -35,12 +37,14 @@
   - `npm test`、`npm run test:server`、`npm run test:e2e` がすべて通る
   - サインインしていないプロファイルで `fetch-reading` を実行すると、失敗が記録され、終了コードが 0 以外になり、控えのファイルができない
   - 保存先のフォルダがない状態で `fetch-reading` を実行すると、ブラウザを起動せずに、失敗を記録して、終了コード 75 で終わる
+  - 目印があるのに、控えのファイルがないか古い状態で `fetch-reading` を実行すると、同じく終了コード 75 で終わり、控えのファイルができない
+  - 取得の途中に、もう 1 つの取得か `login` を始めると、後のほうが断られ、先の取得の控えが残る
   - 「利用者と行う確認」の 1〜3 を終え、分かったことを [design.md](design.md) の 8 に書いた
 
 ## タスク 3: 毎日の取得
 
 - ブランチ: `feature/reading-fetch-schedule`
-- 要件: R-毎日-1、R-毎日-4
+- 要件: R-毎日-1、R-毎日-3（間をあけたやり直しと、上限）、R-毎日-4
 - 内容
   - README に、systemd のタイマーとサービスの設定のしかた、取得を動かす時刻の決め方（日付が変わった直後にする理由）、
     記録の見方（`journalctl --user -u book-logs-reading`）を書く
@@ -48,7 +52,7 @@
 - 完了の条件
   - この PC で、タイマーから取得が動き、控えが足される。逃した回が、次の起動で動く
   - 保存先が見えないときに、60 秒あけてやり直し、見えるようになってから取得する。見えないままなら、上限の回数で止まる
-  - 保存先が見えないときに、その場所に空のフォルダができないことを確かめた（できるなら、見分け方を設計から直す）
+  - 保存先が見えないときに、その場所に空のフォルダができるかを確かめ、[design.md](design.md) の 5.2 に書いた
   - 「利用者と行う確認」の 4、5 を終え、分かったことを [design.md](design.md) の 8 に書いた
 
 ## タスク 4: 履歴の組み立てと、画面の知らせ、今すぐ取得
@@ -60,7 +64,8 @@
     読み終えたとする位置の割合は、「利用者と行う確認」の 6 の結果で決める
   - `js/adapters/data-file-source.js` に、控えと記録を読む関数を足す
   - サーバーに `POST /api/reading-fetch` を足す（`server/usecases/ports.py`・`kindle_fetch.py`、
-    `server/adapters/kindle_fetch_process.py`、`server/web/http_handler.py`）
+    `server/adapters/kindle_fetch_process.py`、`server/web/http_handler.py`）。断る理由の文を、取得の種類に合わせる。
+    排他と間隔が 2 つの取得にまたがるので、`docs/specs/kindle-auto-import/` の設計と要件（R-即時-4）も直す
   - 画面に、ボタンと知らせを足す（`js/ui/reading-fetch-view.js`、`js/adapters/kindle-fetch-client.js`、`index.html`、`css/`、`js/main.js`）
   - README に、ボタンの使い方、日付の数え方（日付が変わってから取得までの分は、前の日に入る）、
     日付が決まらないとき、漫画の読了が推定であること、「開いた。読み進めたかは分からない」履歴があることを書く
@@ -68,6 +73,7 @@
   - `npm test`、`npm run test:server`、`npm run test:e2e` がすべて通る
   - この PC のサービスを起動し直し、実際のページで、ボタンから取得して、結果が出ることを確かめた
   - タスク 2、3 でたまった実際の控えから履歴を組み立て、利用者が、読んだ覚えと合うことを確かめた（「利用者と行う確認」の 7）
+  - 「利用者と行う確認」の 6、7 を終え、分かったことを [design.md](design.md) の 8 に書いた
 
 ## 利用者と行う確認
 
