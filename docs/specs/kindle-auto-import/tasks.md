@@ -45,7 +45,7 @@
   - 取得のスクリプトに、取得の全体の制限時間（`--time-limit-seconds`、`scripts/kindle-fetch/time-limit.mjs`）を足す。
     過ぎたら、時間切れを失敗として記録し、プロセスを終わらせて、起動したブラウザも止める
   - `scripts/fetch-kindle-library.sh` が、`.env` の `KINDLE_FETCH_TIME_LIMIT_SECONDS`（既定 600）を確かめて渡す。
-    `.env.example` に足す
+    `.env.example` に足す。取得のプロセスそのものが固まったときは、`timeout` コマンドで、制限時間の少し後に外から止める
   - README に、制限時間と、時間切れのときの対処を書く
 - 完了の条件
   - `npm test`、`npm run test:server`、`npm run test:e2e` がすべて通る
