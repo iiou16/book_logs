@@ -3,7 +3,7 @@
  */
 import { createKindleImportRecord } from '../domain/book.js';
 import { planKindleAutoImport } from '../domain/kindle-auto-import.js';
-import { addBooks } from '../domain/library.js';
+import { addBooksWithAutoAssign } from './bookshelf-auto-assign.js';
 
 /**
  * 取り込みの結果。
@@ -11,6 +11,7 @@ import { addBooks } from '../domain/library.js';
  * @property {number} total - 取り込もうとした本の数
  * @property {number} added - 蔵書に足した本の数
  * @property {number} skipped - 足さなかった本の数。蔵書にすでにある本と、取り込もうとした中で ID が重なった 2 冊目以降
+ * @property {number} assigned - 足した本のうち、決まりに従って本棚に入れた本の数
  */
 
 /**
@@ -24,7 +25,7 @@ function createExistingBookChecker(libraryBooks) {
 }
 
 /**
- * 選んだ本を、Kindle から取り込んだ本として蔵書に足す。蔵書にすでにある本は足さない。
+ * 選んだ本を、Kindle から取り込んだ本として蔵書に足し、決まりに従って本棚に入れる。蔵書にすでにある本は足さない。
  * @param {import('./library-session.js').LibrarySession} session
  * @param {readonly import('../domain/book.js').BookRecord[]} selectedBooks - 取り込む本
  * @param {number} importedAt - 取り込んだ日時（1970 年からのミリ秒）
@@ -40,8 +41,10 @@ async function importKindleBooks(session, selectedBooks, importedAt) {
         }
     });
 
-    await session.addBooks(newBooks, importedAt);
-    return { total: selectedBooks.length, added: newBooks.length, skipped: selectedBooks.length - newBooks.length };
+    const assigned = await session.addBooks(newBooks, importedAt);
+    return {
+        total: selectedBooks.length, added: newBooks.length, skipped: selectedBooks.length - newBooks.length, assigned
+    };
 }
 
 /**
@@ -53,6 +56,7 @@ async function importKindleBooks(session, selectedBooks, importedAt) {
 
 /**
  * Amazon から取得した Kindle の本の一覧から、まだ確かめていない新しい本を蔵書に足し、一覧の本を確かめ済みとして覚える。
+ * 足した本は、決まりに従って本棚に入れる。
  *
  * 足す本がなければ、蔵書もユーザーデータも保存しない。新しく覚える本がなければ、確かめ済みの ID も保存しない。
  * 蔵書を保存できなかったときは、確かめ済みの ID を保存しない。足せなかった本を、次の起動でもう一度足すためである。
@@ -61,26 +65,27 @@ async function importKindleBooks(session, selectedBooks, importedAt) {
  *     本を足す蔵書と、確かめ済みの ID の保存先
  * @param {readonly import('../domain/book.js').BookRecord[]} kindleBooks - 取得した一覧の本
  * @param {number} importedAt - 取り込んだ日時（1970 年からのミリ秒）
- * @returns {Promise<import('../domain/book.js').BookRecord[]>} 蔵書に足した本。足した本がなければ空
+ * @returns {Promise<{addedBooks: import('../domain/book.js').BookRecord[], assignedCount: number}>} 蔵書に足した本
+ *     （足した本がなければ空）と、そのうち本棚に入れた冊数
  * @throws {Error} 確かめ済みの ID を読めなかったとき、蔵書か、確かめ済みの ID を、保存できなかったとき。保存先の例外をそのまま投げる
  */
 async function autoImportKindleBooks({ session, knownBooksStore }, kindleBooks, importedAt) {
     const knownBookIdsOrNull = await knownBooksStore.loadOrNull();
     let plan;
     let addedBooks = [];
+    let assignedCount = 0;
     // 順番を待っている変更が先に蔵書を変えることがあるので、足す本は、変更を適用する時点の蔵書から決める
     await session.applyChange(snapshot => {
         plan = planKindleAutoImport(kindleBooks, snapshot.library.books, knownBookIdsOrNull);
         addedBooks = plan.booksToAdd.map(book => createKindleImportRecord(book, importedAt));
-        return {
-            library: addedBooks.length === 0 ? snapshot.library : addBooks(snapshot.library, addedBooks, importedAt),
-            userData: snapshot.userData
-        };
+        const added = addBooksWithAutoAssign(snapshot, addedBooks, importedAt);
+        ({ assignedCount } = added);
+        return added.snapshot;
     });
     if (plan.knownBookIds !== knownBookIdsOrNull) {
         await knownBooksStore.save(plan.knownBookIds);
     }
-    return addedBooks;
+    return { addedBooks, assignedCount };
 }
 
 export { createExistingBookChecker, importKindleBooks, autoImportKindleBooks };

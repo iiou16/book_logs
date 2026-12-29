@@ -102,7 +102,7 @@ describe('importKindleBooks', () => {
 
         const result = await importKindleBooks(session, [{ bookId: 'A', title: '本 A' }, { bookId: 'C', title: '本 C' }], IMPORTED_AT);
 
-        assert.deepEqual(result, { total: 2, added: 1, skipped: 1 });
+        assert.deepEqual(result, { total: 2, added: 1, skipped: 1, assigned: 0 });
         assert.deepEqual(session.books.map(book => book.bookId), ['A', 'B', 'C']);
         assert.deepEqual(session.books[2], { bookId: 'C', title: '本 C', source: 'kindle_import', addedDate: IMPORTED_AT });
     });
@@ -112,7 +112,7 @@ describe('importKindleBooks', () => {
 
         const result = await importKindleBooks(session, [{ bookId: 'C', title: '本 C' }, { bookId: 'C', title: '本 C' }], IMPORTED_AT);
 
-        assert.deepEqual(result, { total: 2, added: 1, skipped: 1 });
+        assert.deepEqual(result, { total: 2, added: 1, skipped: 1, assigned: 0 });
     });
 
     test('取り込んだ日時を、蔵書の最後に取り込んだ日時にする', async () => {

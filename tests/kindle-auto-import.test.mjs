@@ -174,7 +174,7 @@ describe('autoImportKindleBooks', () => {
     test('新しい本を、Kindle から取り込んだ本として蔵書に足し、足した本を返す', async () => {
         const stores = createStores([createLibraryBook('A', OLD_TIME)], ['A']);
 
-        const addedBooks = await autoImportKindleBooks(stores, [createKindleBook('NEW', NEW_TIME)], IMPORTED_AT);
+        const { addedBooks } = await autoImportKindleBooks(stores, [createKindleBook('NEW', NEW_TIME)], IMPORTED_AT);
 
         assert.deepEqual(addedBooks.map(book => book.bookId), ['NEW']);
         const added = stores.session.books.find(book => book.bookId === 'NEW');
@@ -206,7 +206,7 @@ describe('autoImportKindleBooks', () => {
     test('足す本も新しく覚える本もなければ、蔵書もユーザーデータも確かめ済みの ID も保存しない', async () => {
         const stores = createStores([createLibraryBook('A', OLD_TIME)], ['A']);
 
-        const addedBooks = await autoImportKindleBooks(stores, [createKindleBook('A', OLD_TIME)], IMPORTED_AT);
+        const { addedBooks } = await autoImportKindleBooks(stores, [createKindleBook('A', OLD_TIME)], IMPORTED_AT);
 
         assert.deepEqual(addedBooks, []);
         assert.equal(stores.repository.saved.every(({ snapshot, previous }) =>
@@ -278,7 +278,7 @@ describe('autoImportKindleBooks', () => {
         await assert.rejects(autoImportKindleBooks(stores, kindleBooks, IMPORTED_AT), StoredDataWriteError);
         stores.knownBooksStore.save = saveKnownBookIds;
 
-        const addedBooks = await autoImportKindleBooks(stores, kindleBooks, IMPORTED_AT);
+        const { addedBooks } = await autoImportKindleBooks(stores, kindleBooks, IMPORTED_AT);
 
         assert.deepEqual(addedBooks, []);
         assert.deepEqual(stores.session.books.map(book => book.bookId), ['A', 'NEW']);
@@ -289,7 +289,7 @@ describe('autoImportKindleBooks', () => {
         const stores = createStores([], []);
         const queued = stores.session.addBooks([createLibraryBook('NEW', NEW_TIME)], null);
 
-        const addedBooks = await autoImportKindleBooks(stores, [createKindleBook('NEW', NEW_TIME)], IMPORTED_AT);
+        const { addedBooks } = await autoImportKindleBooks(stores, [createKindleBook('NEW', NEW_TIME)], IMPORTED_AT);
         await queued;
 
         assert.deepEqual(addedBooks, []);

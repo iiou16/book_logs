@@ -153,10 +153,11 @@ class KindleAutoImportView {
 
         const messages = [];
         const stores = { session: this.session, knownBooksStore: this.knownBooksStore };
-        const addedBooks = await autoImportKindleBooks(stores, kindleBooks, this.getNow().getTime());
+        const { addedBooks, assignedCount } = await autoImportKindleBooks(stores, kindleBooks, this.getNow().getTime());
         if (addedBooks.length > 0) {
             this.onImported();
-            messages.push(`📥 Kindle から新しい本を ${addedBooks.length} 冊取り込みました`);
+            const assignedNote = assignedCount > 0 ? `（うち ${assignedCount} 冊を本棚に入れました）` : '';
+            messages.push(`📥 Kindle から新しい本を ${addedBooks.length} 冊取り込みました${assignedNote}`);
         }
         if (succeededStatusOrNull !== null && succeededStatusOrNull.bookCount !== kindleBooks.length) {
             messages.push(

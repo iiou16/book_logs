@@ -3,6 +3,7 @@
  */
 import { renderBookDetail } from './book-detail-html.js';
 import { buildBookUpdates, findBookEditProblemOrNull, readBookEditForm } from './book-edit-form.js';
+import { describeAssignmentOrNull } from './bookshelf-rule-text.js';
 import { confirmAction, showMessage } from './dialogs.js';
 import { showHighlights } from './highlights-view.js';
 import { setHtml } from './html.js';
@@ -46,7 +47,12 @@ class BookDetailView {
         const { userData } = this.session;
         const note = userData.notes[book.bookId] ?? EMPTY_NOTE;
         setHtml(this.modalBody, renderBookDetail({
-            book, note, isEditMode, bookshelves: userData.bookshelves, ...this.describeBookLinks(book)
+            book,
+            note,
+            isEditMode,
+            bookshelves: userData.bookshelves,
+            assignmentNote: describeAssignmentOrNull(userData, book.bookId),
+            ...this.describeBookLinks(book)
         }));
         this.bindModeButtons(book);
         this.bindEditActions(book);

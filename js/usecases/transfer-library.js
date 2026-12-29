@@ -1,5 +1,6 @@
 // 蔵書とユーザーデータをまるごと出し入れする操作（エクスポート、蔵書ファイルの適用、蔵書のクリア）
 import { createEmptyLibrary, createLibraryFromFile } from '../domain/library.js';
+import { getAutoAssign } from '../domain/bookshelf-auto-assign.js';
 import { serializeLibraryFile } from '../domain/library-file.js';
 import { normalizeSettings } from '../domain/settings.js';
 import { SeriesManager } from '../domain/series.js';
@@ -19,7 +20,15 @@ const CONFIG_FILE_SETTINGS = Object.freeze([
  */
 function createLibraryFileData(session, exportedAt) {
     const { bookshelves, notes, bookOrder, seriesOverrides, settings } = session.userData;
-    return serializeLibraryFile({ books: session.books, notes, bookshelves, bookOrder, seriesOverrides, settings }, exportedAt);
+    return serializeLibraryFile({
+        books: session.books,
+        notes,
+        bookshelves,
+        bookOrder,
+        seriesOverrides,
+        bookshelfAutoAssign: getAutoAssign(session.userData),
+        settings
+    }, exportedAt);
 }
 
 /**
