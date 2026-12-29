@@ -24,21 +24,26 @@
 - 内容
   - 取得のスクリプトに `fetch-reading` を足す（`scripts/fetch-kindle-library.sh`、`scripts/kindle-fetch/` の
     `main.mjs`・`options.mjs`・`errors.mjs`・`reading-page.mjs`・`reading-data.mjs`・`reading-record.mjs`）
-  - 控えのファイルの形（`js/domain/reading-log.js`）と、取得の結果の記録の形（`js/domain/reading-fetch-status.js`）、
+  - 控えと、取得の後の記録の形（`js/domain/reading-log.js`）と、取得の結果の記録の形（`js/domain/reading-fetch-status.js`）、
     形の誤りを表す例外（`js/domain/errors.js`）を足す
-  - シェルの入口に、取得とサインインのロックを足す（`login`・`fetch`・`fetch-reading` のどれにも効く）。重なったときの動きが変わるので、
-    `docs/specs/kindle-auto-import/` の設計（取得が同時に 2 つ動いたとき、ターミナルからの取得や `login` と重なったとき）も直す
-  - `link-data-dir.sh` のリンクの対象に `reading-log.json` を足す。`.gitignore` に、控え・記録・目印・ロックのファイルを足す。
+  - シェルの入口に、取得とサインインのロックを足す（`login`・`fetch`・`fetch-reading` のどれにも効く）。断られたときは、記録を書かずに、
+    専用の終了コードで終わり、サーバーが、それを取得の途中の答え（409）に変える（`server/usecases/ports.py`・`kindle_fetch.py`、
+    `server/adapters/kindle_fetch_process.py`）。重なったときの動きが変わるので、`docs/specs/kindle-auto-import/` の設計
+    （取得が同時に 2 つ動いたとき、ターミナルからの取得や `login` と重なったとき）も直す
+  - `link-data-dir.sh` のリンクの対象に、フォルダ `reading-log` を足す。`.gitignore` に、控えのフォルダ・記録・ロックのファイルを足す。
     `.env.example` と、`scripts/fetch-kindle-library.sh` の先頭の説明に、`KINDLE_READING_BOOK_COUNT` を足す
   - テスト用に、作り物の「最近の順」の応答、本の画面の HTML（小説、漫画、位置のない本）、読書インサイトの画面を用意する
-  - README に、コマンドの使い方、設定（`KINDLE_READING_BOOK_COUNT`）、控えのファイル、取得のたびにウィンドウが出ること、利用規約との関係、
-    前から保存先へのリンクを使っているなら、サーバーを起動し直すと控えのファイルへのリンクができることを書く
+  - README に、コマンドの使い方、設定（`KINDLE_READING_BOOK_COUNT`）、控えのフォルダ（書いたファイルを、手で書き換えないこと）、取得のたびにウィンドウが出ること、利用規約との関係、
+    前から保存先へのリンクを使っているなら、サーバーを起動し直すと控えのフォルダへのリンクができることを書く
 - 完了の条件
   - `npm test`、`npm run test:server`、`npm run test:e2e` がすべて通る
-  - サインインしていないプロファイルで `fetch-reading` を実行すると、失敗が記録され、終了コードが 0 以外になり、控えのファイルができない
+  - サインインしていないプロファイルで `fetch-reading` を実行すると、失敗が記録され、終了コードが 0 以外になり、控えができない
   - 保存先のフォルダがない状態で `fetch-reading` を実行すると、ブラウザを起動せずに、失敗を記録して、終了コード 75 で終わる
-  - 目印があるのに、控えのファイルがないか古い状態で `fetch-reading` を実行すると、同じく終了コード 75 で終わり、控えのファイルができない
-  - 取得の途中に、もう 1 つの取得か `login` を始めると、後のほうが断られ、先の取得の控えが残る
+  - 保存先のフォルダはあるが、前の控えがない（同期がまだ届いていない）状態で `fetch-reading` を実行すると、今回の控えが足され、
+    後から前の控えのファイルを置いても、どれも残っている
+  - 位置を取り終えた後の問い合わせ（「最近の順」の取り直し、読んだ日）が応答しなくても、控えが残り、成功の記録に知らせが出る
+  - 応答の遅い本が続いて、制限時間までの残りが足りなくなると、残りの本を「読めなかった本」として、控えが残る
+  - 取得の途中に、もう 1 つの取得か `login` を始めると、後のほうが断られ、先の取得の控えと記録が、そのまま残る
   - 「利用者と行う確認」の 1〜3 を終え、分かったことを [design.md](design.md) の 8 に書いた
 
 ## タスク 3: 毎日の取得
@@ -51,7 +56,7 @@
   - 実際にタイマーから動かして分かったことで、スクリプトの直しが要れば、直す
 - 完了の条件
   - この PC で、タイマーから取得が動き、控えが足される。逃した回が、次の起動で動く
-  - 保存先が見えないときに、60 秒あけてやり直し、見えるようになってから取得する。見えないままなら、上限の回数で止まる
+  - 保存先が見えないときと、ほかの取得の途中で断られたときに、60 秒あけてやり直し、取得できるようになってから取得する。直らないままなら、上限の回数で止まる
   - 保存先が見えないときに、その場所に空のフォルダができるかを確かめ、[design.md](design.md) の 5.2 に書いた
   - 「利用者と行う確認」の 4、5 を終え、分かったことを [design.md](design.md) の 8 に書いた
 
@@ -62,7 +67,9 @@
 - 内容
   - 履歴の組み立て（`js/domain/reading-history.js`、`js/usecases/reading-history.js`）を足す。
     読み終えたとする位置の割合は、「利用者と行う確認」の 6 の結果で決める
-  - `js/adapters/data-file-source.js` に、控えと記録を読む関数を足す
+  - サーバーに `GET /api/reading-log` を足す（`server/usecases/ports.py`・`reading_log.py`、`server/adapters/reading_log_folder.py`、
+    `server/web/http_handler.py`、`server/__main__.py`、`scripts/serve.sh`）
+  - `js/adapters/reading-log-client.js` を足し、`js/adapters/data-file-source.js` に、記録を読む関数を足す
   - サーバーに `POST /api/reading-fetch` を足す（`server/usecases/ports.py`・`kindle_fetch.py`、
     `server/adapters/kindle_fetch_process.py`、`server/web/http_handler.py`）。断る理由の文を、取得の種類に合わせる。
     排他と間隔が 2 つの取得にまたがるので、`docs/specs/kindle-auto-import/` の設計と要件（R-即時-4）も直す
