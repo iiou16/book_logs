@@ -13,6 +13,7 @@ import { saveFetchedBooks } from '../scripts/kindle-fetch/fetch-record.mjs';
 import { writeJsonFile } from '../scripts/kindle-fetch/json-file.mjs';
 import { readOptions } from '../scripts/kindle-fetch/options.mjs';
 import { fetchAfterSignInIfNeeded } from '../scripts/kindle-fetch/sign-in-on-demand.mjs';
+import { withTimeLimit } from '../scripts/kindle-fetch/time-limit.mjs';
 import {
     BATCH_SIZE, buildOwnershipRequest, collectOwnedBooks, parseOwnershipBatch
 } from '../scripts/kindle-fetch/ownership-data.mjs';
@@ -527,33 +528,43 @@ describe('createBrowserLaunchError', () => {
 });
 
 describe('readOptions', () => {
-    const FILE_ARGUMENTS = ['--profile-dir', '/profile', '--books-file', '/data/kindle.json', '--status-file', '/data/status.json'];
+    const PATH_ARGUMENTS = ['--profile-dir', '/profile', '--books-file', '/data/kindle.json', '--status-file', '/data/status.json'];
+    const REQUIRED_ARGUMENTS = [...PATH_ARGUMENTS, '--time-limit-seconds', '600'];
 
-    test('fetch と、フォルダやファイルの指定を読む。画面は出さない', () => {
-        assert.deepEqual(readOptions(['fetch', ...FILE_ARGUMENTS]), {
+    test('fetch と、フォルダやファイル、制限時間の指定を読む。画面は出さない', () => {
+        assert.deepEqual(readOptions(['fetch', ...REQUIRED_ARGUMENTS]), {
             command: 'fetch', profileDir: '/profile', booksFile: '/data/kindle.json', statusFile: '/data/status.json',
-            headed: false, signInIfNeeded: false
+            timeLimitSeconds: 600, headed: false, signInIfNeeded: false
         });
     });
 
+    test('制限時間は、タイマーの待てる長さの上限（2147483 秒）まで読む', () => {
+        assert.equal(readOptions(['fetch', ...PATH_ARGUMENTS, '--time-limit-seconds', '2147483']).timeLimitSeconds, 2147483);
+    });
+
     test('--headed を付けると、画面を出す指定になる', () => {
-        assert.equal(readOptions(['fetch', '--headed', ...FILE_ARGUMENTS]).headed, true);
+        assert.equal(readOptions(['fetch', '--headed', ...REQUIRED_ARGUMENTS]).headed, true);
     });
 
     test('--sign-in-if-needed を付けると、サインインが要るときに利用者のサインインを待つ指定になる', () => {
-        assert.equal(readOptions(['fetch', '--sign-in-if-needed', ...FILE_ARGUMENTS]).signInIfNeeded, true);
+        assert.equal(readOptions(['fetch', '--sign-in-if-needed', ...REQUIRED_ARGUMENTS]).signInIfNeeded, true);
     });
 
     test('login を読む', () => {
-        assert.equal(readOptions(['login', ...FILE_ARGUMENTS]).command, 'login');
+        assert.equal(readOptions(['login', ...REQUIRED_ARGUMENTS]).command, 'login');
     });
 
     const invalidArguments = [
-        ['login も fetch もない', FILE_ARGUMENTS, 'login か fetch'],
-        ['知らない言葉を指定した', ['sync', ...FILE_ARGUMENTS], 'sync'],
-        ['login と fetch を両方指定した', ['login', 'fetch', ...FILE_ARGUMENTS], 'login か fetch'],
-        ['ファイルの指定が欠けている', ['fetch', '--profile-dir', '/profile'], '--books-file --status-file'],
-        ['知らない引数がある', ['fetch', '--unknown', ...FILE_ARGUMENTS], '--unknown']
+        ['login も fetch もない', REQUIRED_ARGUMENTS, 'login か fetch'],
+        ['知らない言葉を指定した', ['sync', ...REQUIRED_ARGUMENTS], 'sync'],
+        ['login と fetch を両方指定した', ['login', 'fetch', ...REQUIRED_ARGUMENTS], 'login か fetch'],
+        ['ファイルと制限時間の指定が欠けている', ['fetch', '--profile-dir', '/profile'], '--books-file --status-file --time-limit-seconds'],
+        ['制限時間が 0 だ', ['fetch', ...PATH_ARGUMENTS, '--time-limit-seconds', '0'], '--time-limit-seconds は 1 以上 2147483 以下の整数'],
+        ['制限時間が整数でない', ['fetch', ...PATH_ARGUMENTS, '--time-limit-seconds', '1.5'], '--time-limit-seconds は 1 以上 2147483 以下の整数'],
+        ['制限時間が数でない', ['fetch', ...PATH_ARGUMENTS, '--time-limit-seconds', '10m'], '--time-limit-seconds は 1 以上 2147483 以下の整数'],
+        ['制限時間が、タイマーの待てる長さを超えている', ['fetch', ...PATH_ARGUMENTS, '--time-limit-seconds', '2147484'], '--time-limit-seconds は 1 以上 2147483 以下の整数'],
+        ['login で、制限時間が整数でない', ['login', ...PATH_ARGUMENTS, '--time-limit-seconds', '10m'], '--time-limit-seconds は 1 以上 2147483 以下の整数'],
+        ['知らない引数がある', ['fetch', '--unknown', ...REQUIRED_ARGUMENTS], '--unknown']
     ];
     for (const [label, argv, expectedText] of invalidArguments) {
         test(`${label}と、何が正しくないかを含む KindleFetchArgumentError を投げる`, () => {
@@ -630,5 +641,58 @@ describe('fetchAfterSignInIfNeeded', () => {
 
         await assert.rejects(fetchAfterSignInIfNeeded(fetchOnce, waitForUserSignIn), { message: '2 度目' });
         assert.deepEqual([fetchOnce.callCount, waitForUserSignIn.callCount], [2, 1]);
+    });
+});
+
+describe('withTimeLimit', () => {
+    const LIMIT_MS = 1000;
+    const createTimeLimitError = () => new Error('制限時間を過ぎた');
+
+    test('制限時間のうちに処理が終われば、その結果を返す', async t => {
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+
+        const result = await withTimeLimit(async () => '結果', LIMIT_MS, createTimeLimitError);
+
+        assert.equal(result, '結果');
+    });
+
+    test('制限時間のうちに処理が失敗すれば、その例外をそのまま投げる', async t => {
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        const failure = new Error('取得の失敗');
+
+        await assert.rejects(withTimeLimit(async () => { throw failure; }, LIMIT_MS, createTimeLimitError), failure);
+    });
+
+    test('制限時間を過ぎても処理が終わらなければ、渡した関数が作った例外を投げる', async t => {
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+
+        const pending = withTimeLimit(() => new Promise(() => {}), LIMIT_MS, createTimeLimitError);
+        t.mock.timers.tick(LIMIT_MS);
+
+        await assert.rejects(pending, /制限時間を過ぎた/);
+    });
+
+    test('制限時間になる直前までは、待ち続ける', async t => {
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        let finish;
+
+        const pending = withTimeLimit(() => new Promise(resolve => { finish = resolve; }), LIMIT_MS, createTimeLimitError);
+        t.mock.timers.tick(LIMIT_MS - 1);
+        finish('間に合った結果');
+
+        assert.equal(await pending, '間に合った結果');
+    });
+
+    test('処理が終わった後は、制限時間を過ぎても、例外を作らない', async t => {
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        let createdCount = 0;
+
+        await withTimeLimit(async () => '結果', LIMIT_MS, () => {
+            createdCount += 1;
+            return new Error('制限時間を過ぎた');
+        });
+        t.mock.timers.tick(LIMIT_MS);
+
+        assert.equal(createdCount, 0);
     });
 });
