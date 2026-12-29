@@ -145,6 +145,45 @@ test('シリーズのカードは、絞り込みに残った巻の数を出し�
     await expect(page.locator('.series-modal-overlay .series-volumes-list .book-item')).toHaveCount(3);
 });
 
+/**
+ * 時刻を、アプリが画面に出すのと同じ日付の文字にする。日付はブラウザの時間帯で決まるので、ブラウザの中で作る。
+ * @param {import('@playwright/test').Page} page
+ * @param {number} time - 1970 年からのミリ秒
+ * @returns {Promise<string>}
+ */
+async function formatDisplayedDate(page, time) {
+    return page.evaluate(value => new Date(value).toLocaleDateString('ja-JP'), time);
+}
+
+test('本のカードに、その本の購入日を出す', async ({ page }) => {
+    const acquiredTime = Date.UTC(2024, 4, 10, 3);
+    await serveModifiedLibrary(page, library => {
+        library.books.B000000006.acquiredTime = acquiredTime;
+    });
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+
+    const card = page.locator('.book-item[data-book-id="B000000006"]');
+
+    await expect(card.locator('.book-acquired-date')).toHaveText(`購入日: ${await formatDisplayedDate(page, acquiredTime)}`);
+});
+
+test('シリーズのカードには、あとから買った巻があっても、最新刊の購入日を出す', async ({ page }) => {
+    const latestVolumeAcquiredTime = Date.UTC(2023, 1, 20, 3);
+    await serveModifiedLibrary(page, library => {
+        library.books.B000000011.acquiredTime = Date.UTC(2025, 7, 1, 3);
+        library.books.B000000012.acquiredTime = Date.UTC(2022, 0, 5, 3);
+        library.books.B000000013.acquiredTime = latestVolumeAcquiredTime;
+    });
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+
+    const seriesCard = page.locator('.series-item', { hasText: '星座の本' });
+
+    await expect(seriesCard.locator('.book-acquired-date'))
+        .toHaveText(`購入日: ${await formatDisplayedDate(page, latestVolumeAcquiredTime)}`);
+});
+
 test('本を別の本の上へドラッグすると、その直前へ動かし、並び順をカスタム順にして保存する', async ({ page }) => {
     await openUngroupedList(page);
     await page.locator('#sort-order').selectOption('title');

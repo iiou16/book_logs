@@ -2,7 +2,7 @@
  * 本の一覧の画面。検索、絞り込み、並び順、ページ、表示の設定を持ち、一覧を描く。
  */
 import { buildBookListItems, countPages, filterBooks, getPageItems, sortBooks } from '../domain/book-list.js';
-import { selectSeriesCoverBook } from '../domain/series.js';
+import { selectLatestVolumeBook, selectSeriesCoverBook } from '../domain/series.js';
 import { moveBookInOrder } from '../domain/user-data.js';
 import { createBookCardElement, createSeriesCardElement } from './book-card.js';
 import { BookDragReorder } from './book-drag-reorder.js';
@@ -228,6 +228,7 @@ class BookListView {
             return createSeriesCardElement(
                 {
                     series,
+                    latestVolumeBook: selectLatestVolumeBook(series),
                     coverImageUrl: this.findCoverImageUrlOrNull(
                         selectSeriesCoverBook(series, this.settings.seriesCoverVolume)
                     )

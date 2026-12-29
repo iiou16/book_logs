@@ -205,6 +205,8 @@ for (const view of ['covers', 'list']) {
         await overlay.locator(`.series-view-toggle [data-view="${view}"]`).click();
 
         const lastVolumeCover = overlay.locator(`.book-item[data-book-id="${SERIES_BOOK_IDS[2]}"] img`);
+        // 表紙は画面に近づくまで読み込まない。巻が詳細の中のスクロールで隠れていても確かめられるよう、見える位置まで動かす
+        await lastVolumeCover.scrollIntoViewIfNeeded();
         await expect(lastVolumeCover).toHaveAttribute('src', coverUrl);
     });
 }
