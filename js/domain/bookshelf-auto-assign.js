@@ -120,12 +120,16 @@ function readStoredAutoAssign(stored) {
 }
 
 /**
- * 決まりと覚えが指す本棚が、ユーザーデータにあることを確かめる。保存データや蔵書ファイルを読んだ直後に呼ぶ。
- * ない本棚を指す決まりを残すと、その決まりに当たる本を足すたびに、振り分けが失敗するためである。
+ * 決まりと覚えが、本棚と食い違っていないことを確かめる。保存データや蔵書ファイルを読んだ直後に呼ぶ。
+ *
+ * ない本棚を指す決まりを残すと、その決まりに当たる本を足すたびに、振り分けが失敗する。
+ * 覚えが本棚の中身と食い違っていると、手で入れた本か、自動で入れた本かを取り違えて、手で入れた本を外す。
+ *
  * @param {import('./user-data.js').UserData} userData - 本棚と、決まりと覚えを読み終えたユーザーデータ
- * @throws {InvalidUserDataError} 決まりの行き先、自動で入れた覚え、手で外した覚えのどれかが、ない本棚を指しているとき
+ * @throws {InvalidUserDataError} 決まりの行き先、自動で入れた覚え、手で外した覚えのどれかが、ない本棚を指しているとき。
+ *     自動で入れた覚えのある本が、その本棚に入っていないとき。手で外した覚えのある本が、その本棚に入っているとき
  */
-function assertAutoAssignBookshelvesExist(userData) {
+function assertAutoAssignMatchesBookshelves(userData) {
     const { rules, assignments, exclusions } = getAutoAssign(userData);
     const bookshelfIds = new Set(userData.bookshelves.map(bookshelf => bookshelf.id));
     const referencedIds = [
@@ -137,6 +141,21 @@ function assertAutoAssignBookshelvesExist(userData) {
     if (missingIds.length > 0) {
         throw new InvalidUserDataError(
             `ユーザーデータの bookshelfAutoAssign が、ない本棚を指しています: ${missingIds.join(', ')}`
+        );
+    }
+    const shelvedBookIds = new Map(userData.bookshelves.map(bookshelf => [bookshelf.id, new Set(bookshelf.books)]));
+    const notShelved = Object.keys(assignments).filter(bookId => !shelvedBookIds.get(assignments[bookId].bookshelfId).has(bookId));
+    if (notShelved.length > 0) {
+        throw new InvalidUserDataError(
+            `ユーザーデータの bookshelfAutoAssign.assignments に、その本棚に入っていない本があります: ${notShelved.join(', ')}`
+        );
+    }
+    const excludedButShelved = Object.entries(exclusions).flatMap(
+        ([bookshelfId, bookIds]) => bookIds.filter(bookId => shelvedBookIds.get(bookshelfId).has(bookId))
+    );
+    if (excludedButShelved.length > 0) {
+        throw new InvalidUserDataError(
+            `ユーザーデータの bookshelfAutoAssign.exclusions に、その本棚に入っている本があります: ${excludedButShelved.join(', ')}`
         );
     }
 }
@@ -433,7 +452,7 @@ function clearAutoAssign(userData) {
 export {
     ASSIGNMENT_REASONS,
     readStoredAutoAssign,
-    assertAutoAssignBookshelvesExist,
+    assertAutoAssignMatchesBookshelves,
     getAutoAssign,
     addRule,
     replaceRule,

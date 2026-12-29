@@ -1,7 +1,7 @@
 // ユーザーデータ（本棚・メモ・並び順・シリーズ設定・表示の設定）の形と、それを変える操作。
 // どの操作も元のユーザーデータを書き換えず、新しいユーザーデータを返す
 import {
-    assertAutoAssignBookshelvesExist, clearAutoAssign, forgetBook, forgetBookshelf, readStoredAutoAssign,
+    assertAutoAssignMatchesBookshelves, clearAutoAssign, forgetBook, forgetBookshelf, readStoredAutoAssign,
     renameBookInAutoAssign
 } from './bookshelf-auto-assign.js';
 import { BookshelfNotFoundError, InvalidUserDataError } from './errors.js';
@@ -62,7 +62,7 @@ function createDefaultUserData(createdAt) {
  * @param {Date} createdAt - ファイルに書き出した日時がないときに使う、作った日時
  * @returns {UserData} 設定はファイルに書かれたまま（なければ空）。使う前に normalizeSettings で補うこと。
  *     シリーズ設定が正しい形かはまだ確かめていない
- * @throws {InvalidUserDataError} 本棚か、自動の振り分けの決まりと覚えが、正しい形でないとき。決まりや覚えが、ない本棚を指しているとき
+ * @throws {InvalidUserDataError} 本棚か、自動の振り分けの決まりと覚えが、正しい形でないとき。決まりや覚えが、本棚と食い違っているとき
  */
 function createUserDataFromLibraryFile(libraryFile, createdAt) {
     const userData = {
@@ -77,7 +77,7 @@ function createUserDataFromLibraryFile(libraryFile, createdAt) {
     };
     if (libraryFile.hasBookshelfAutoAssign) {
         userData.bookshelfAutoAssign = readStoredAutoAssign(libraryFile.bookshelfAutoAssign);
-        assertAutoAssignBookshelvesExist(userData);
+        assertAutoAssignMatchesBookshelves(userData);
     }
     return userData;
 }
@@ -138,7 +138,7 @@ function readStoredUserData(stored) {
     };
     if (Object.hasOwn(stored, 'bookshelfAutoAssign')) {
         userData.bookshelfAutoAssign = readStoredAutoAssign(stored.bookshelfAutoAssign);
-        assertAutoAssignBookshelvesExist(userData);
+        assertAutoAssignMatchesBookshelves(userData);
     }
     return userData;
 }

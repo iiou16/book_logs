@@ -75,6 +75,24 @@ describe('決まりと覚えを読む', () => {
         assert.deepEqual(getAutoAssign(readStoredUserData(stored)), stored.bookshelfAutoAssign);
     });
 
+    test('自動で入れた覚えのある本が、その本棚に入っていなければ、読み込みを失敗にする', () => {
+        const { bookshelves } = createUserData();
+        const bookshelfAutoAssign = { rules: [], assignments: { Z: { bookshelfId: 'manga', reason: 'series' } }, exclusions: {} };
+
+        assert.throws(
+            () => readStoredUserData({ bookshelves, bookshelfAutoAssign }), /assignments に、その本棚に入っていない本があります: Z/
+        );
+    });
+
+    test('手で外した覚えのある本が、その本棚に入っていれば、読み込みを失敗にする', () => {
+        const { bookshelves } = createUserData();
+        const bookshelfAutoAssign = { rules: [], assignments: {}, exclusions: { manga: ['A'] } };
+
+        assert.throws(
+            () => readStoredUserData({ bookshelves, bookshelfAutoAssign }), /exclusions に、その本棚に入っている本があります: A/
+        );
+    });
+
     test('蔵書ファイルに書かれた決まりと覚えを、ユーザーデータに写す', () => {
         const { bookshelves, bookshelfAutoAssign } = createUserDataWithRecords();
 

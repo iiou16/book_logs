@@ -129,6 +129,38 @@ describe('planBookshelfAssignment: 同じシリーズの本をそろえる', () 
         assert.ok(plan.unmatchedBookIds.includes('M3'));
     });
 
+    test('「レーベルがない」の決まりより先に、同じシリーズの巻に合わせる', () => {
+        const noLabelRule = { id: 'rule_no_label', bookshelfId: 'novel', clue: 'no-label' };
+        const userData = createUserData({ rules: [noLabelRule, MANGA_RULE] });
+
+        const plan = planAll(userData, [ADVENTURE_SERIES]);
+
+        const destinationOf = bookId => plan.additions.find(addition => addition.bookId === bookId);
+        assert.deepEqual(destinationOf('M3'), { bookId: 'M3', bookshelfId: 'manga', reason: 'series' });
+        assert.deepEqual(destinationOf('X1'), { bookId: 'X1', bookshelfId: 'novel', reason: 'rule', ruleId: 'rule_no_label' });
+    });
+
+    test('利用者が本棚から手で外した巻は、ほかの巻をその本棚に入れる根拠にしない', () => {
+        const series = { seriesId: 'adventure', volumes: [MANGA_1, MANGA_3].map((book, index) => ({ book, volumeNumber: index + 1 })) };
+        const userData = createUserData({ exclusions: { manga: ['M1'] } });
+
+        const plan = planAll(userData, [series]);
+
+        assert.ok(!plan.additions.some(addition => addition.bookId === 'M3'));
+        assert.ok(plan.unmatchedBookIds.includes('M3'));
+    });
+
+    test('手で外した巻があっても、外していない巻の行き先がそろっていれば、当たらなかった巻を合わせる', () => {
+        const userData = createUserData({ exclusions: { manga: ['M1'] } });
+
+        const plan = planAll(userData, [ADVENTURE_SERIES]);
+
+        assert.deepEqual(plan.additions.filter(addition => addition.bookId === 'M3'), [
+            { bookId: 'M3', bookshelfId: 'manga', reason: 'series' }
+        ]);
+        assert.deepEqual(plan.excludedBookIds, ['M1']);
+    });
+
     test('どの巻も決まりに当たらないシリーズは、どこにも入れない', () => {
         const plan = planAll(createUserData({ rules: [NOVEL_RULE] }), [ADVENTURE_SERIES]);
 

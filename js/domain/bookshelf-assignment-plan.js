@@ -1,6 +1,6 @@
 // 決まりに従って、どの本をどの本棚に入れ、どの本を外すかを決める計画と、その計画をユーザーデータに当てはめる操作
 import { ASSIGNMENT_REASONS, forgetAssignments, getAutoAssign, rememberAssignments } from './bookshelf-auto-assign.js';
-import { findMatchingRuleOrNull } from './bookshelf-rules.js';
+import { RULE_CLUES, findMatchingRuleOrNull } from './bookshelf-rules.js';
 import { addBooksToBookshelf, removeBooksFromBookshelf } from './user-data.js';
 
 /**
@@ -34,34 +34,38 @@ import { addBooksToBookshelf, removeBooksFromBookshelf } from './user-data.js';
  */
 
 /**
- * 本ごとの、決まりで決まる行き先を求める。
+ * まだ行き先のない本に、決まりで決まる行き先を足す。
+ * @param {Map<string, {bookshelfId: string, reason: string, ruleId?: string}>} destinations - ここまでに決まった行き先。
+ *     ここに、決まりに当たった本の行き先を足す
  * @param {readonly import('./book.js').BookRecord[]} books
- * @param {readonly import('./bookshelf-rules.js').BookshelfRule[]} rules
- * @returns {Map<string, {bookshelfId: string, reason: string, ruleId: string}>} 決まりに当たった本だけを持つ
+ * @param {readonly import('./bookshelf-rules.js').BookshelfRule[]} rules - 試す順に並んだ決まり
  */
-function findRuleDestinations(books, rules) {
-    const destinations = new Map();
-    books.forEach(book => {
+function addRuleDestinations(destinations, books, rules) {
+    books.filter(book => !destinations.has(book.bookId)).forEach(book => {
         const rule = findMatchingRuleOrNull(book, rules);
         if (rule !== null) {
             destinations.set(book.bookId, { bookshelfId: rule.bookshelfId, reason: ASSIGNMENT_REASONS.RULE, ruleId: rule.id });
         }
     });
-    return destinations;
 }
 
 /**
- * 決まりに当たらなかった巻に、同じシリーズの巻の行き先を足す。
- * 決まりに当たった巻の行き先が 1 つの本棚にそろっているシリーズだけを、合わせる。
- * @param {Map<string, {bookshelfId: string, reason: string, ruleId?: string}>} destinations - 決まりで決まった行き先。
+ * まだ行き先のない巻に、同じシリーズの巻の行き先を足す。
+ * 行き先の決まった巻の本棚が 1 つにそろっているシリーズだけを、合わせる。
+ * 利用者が行き先の本棚から手で外した巻は、そろっているかを見る巻に数えない。
+ * 「この本は、この本棚の本ではない」と直された巻を根拠に、ほかの巻をその本棚に入れないためである。
+ * @param {Map<string, {bookshelfId: string, reason: string, ruleId?: string}>} destinations - ここまでに決まった行き先。
  *     ここに、合わせた巻の行き先を足す
  * @param {readonly import('./series.js').SeriesInfo[]} seriesGroups
+ * @param {(bookshelfId: string, bookId: string) => boolean} isExcluded - 利用者が、その本棚から手で外した本か
  */
-function addSeriesDestinations(destinations, seriesGroups) {
+function addSeriesDestinations(destinations, seriesGroups, isExcluded) {
     seriesGroups.forEach(series => {
         const bookIds = series.volumes.map(({ book }) => book.bookId);
-        const matchedBookIds = bookIds.filter(bookId => destinations.has(bookId));
-        const bookshelfIds = new Set(matchedBookIds.map(bookId => destinations.get(bookId).bookshelfId));
+        const trustedBookIds = bookIds.filter(
+            bookId => destinations.has(bookId) && !isExcluded(destinations.get(bookId).bookshelfId, bookId)
+        );
+        const bookshelfIds = new Set(trustedBookIds.map(bookId => destinations.get(bookId).bookshelfId));
         if (bookshelfIds.size !== 1) {
             return;
         }
@@ -73,18 +77,38 @@ function addSeriesDestinations(destinations, seriesGroups) {
 }
 
 /**
+ * 本ごとの行き先を求める。
+ *
+ * 言葉の決まり、同じシリーズの巻に合わせること、「レーベルがない」の決まり、の順に決める。
+ * 「レーベルがない」の決まりを後にするのは、レーベルの抜けた巻が、シリーズのほかの巻と別の本棚に入らないようにするためである。
+ *
+ * @param {readonly import('./book.js').BookRecord[]} books
+ * @param {readonly import('./series.js').SeriesInfo[]} seriesGroups
+ * @param {import('./bookshelf-auto-assign.js').AutoAssignState} autoAssign
+ * @returns {Map<string, {bookshelfId: string, reason: string, ruleId?: string}>} 行き先の決まった本だけを持つ
+ */
+function findDestinations(books, seriesGroups, { rules, exclusions }) {
+    const isExcluded = (bookshelfId, bookId) => (exclusions[bookshelfId] ?? []).includes(bookId);
+    const destinations = new Map();
+    addRuleDestinations(destinations, books, rules.filter(rule => rule.clue !== RULE_CLUES.NO_LABEL));
+    addSeriesDestinations(destinations, seriesGroups, isExcluded);
+    addRuleDestinations(destinations, books, rules.filter(rule => rule.clue === RULE_CLUES.NO_LABEL));
+    return destinations;
+}
+
+/**
  * 決まりに従って、本を本棚に入れる・外す計画を作る。ユーザーデータは変えない。
  *
- * 決まりで決まる行き先は、1 冊につき 1 つ。行き先の本棚にもう入っている本は、「入れる本」に入れない。
+ * 行き先は、1 冊につき 1 つ。行き先の本棚にもう入っている本は、「入れる本」に入れない。
  * 行き先の本棚がユーザーデータにない決まりに当たった本も、「入れる本」に入る（当てはめるときに BookshelfNotFoundError になる）。
  *
  * @param {AssignmentPlanInput} input
  * @returns {AssignmentPlan}
  */
 function planBookshelfAssignment({ books, seriesGroups, userData, targetBookIds, removesStale }) {
-    const { rules, assignments, exclusions } = getAutoAssign(userData);
-    const destinations = findRuleDestinations(books, rules);
-    addSeriesDestinations(destinations, seriesGroups);
+    const autoAssign = getAutoAssign(userData);
+    const { assignments, exclusions } = autoAssign;
+    const destinations = findDestinations(books, seriesGroups, autoAssign);
     const shelvedBookIds = new Map(userData.bookshelves.map(bookshelf => [bookshelf.id, new Set(bookshelf.books)]));
     const isShelved = (bookshelfId, bookId) => shelvedBookIds.get(bookshelfId)?.has(bookId) ?? false;
     const targets = targetBookIds === null ? null : new Set(targetBookIds);
