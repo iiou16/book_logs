@@ -271,6 +271,17 @@ cp .env.example .env
 
 各項目は環境変数でも指定でき、環境変数が`.env`より優先されます（例: `PORT=9000 ./scripts/serve.sh`）。
 
+`BOOK_LOG_ALLOWED_HOSTS`に書いていない名前（例: `http://myshelf.localhost:8000/`）で開くと、ブラウザに「この名前とポートでは開けません（403）」というページが出ます。ページには、開こうとした名前とポートと、直し方が書いてあります。
+
+- **名前が許されていないとき**: ページに出ている名前を`.env`の`BOOK_LOG_ALLOWED_HOSTS`に足して（例: `BOOK_LOG_ALLOWED_HOSTS=myshelf.localhost`。ほかの名前がすでにあれば、空白で区切って足す）、サーバーを起動し直す
+- **名前は合っていて、ポートが違うとき**（ポートの転送を通して開いたときなど）: ブラウザで開くポートを、サーバーが待ち受けているポート（`PORT`）と同じにする
+
+断った名前とポートは、サーバーの記録（端末。systemd で起動しているなら`journalctl --user -u book-logs`）にも、次のように残ります。
+
+```text
+127.0.0.1 - - [29/Dec/2026 09:03:16] 許していない名前かポートで開かれたので、断りました: Host=myshelf.localhost:8000
+```
+
 また、起動前に毎回`scripts/generate-highlights-index.sh`を実行し、ハイライトのインデックス（`data/highlights-index.json`と`data/HighlightsASCII/`）を作り直します。インデックスの作成に失敗した場合はサーバーを起動しません。
 
 サーバーは Python 3.10 以上の標準ライブラリだけで動きます。止めるときは Ctrl+C を押します（止めるときにもバックアップを作ります）。
