@@ -50,6 +50,13 @@ KINDLE_FETCH_PATH = "/api/kindle-fetch"
 
 JSON_CONTENT_TYPE = "application/json"
 HTML_CONTENT_TYPE = "text/html"
+STATIC_FILE_CACHE_CONTROL = "no-cache"
+"""配るファイルに付ける Cache-Control。
+
+何も付けないと、ブラウザは、長く変わっていないファイルを、問い合わせずに使い回す。
+ファイルを更新した後も、古い画面のままになる。no-cache なら、使う前に毎回、変わっていないかを問い合わせる。
+変わっていなければ中身は送り直さないので、no-store のように毎回すべてを読み込むことにはならない。
+"""
 
 MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024
 """受け付ける本文の大きさの上限。数万冊の蔵書でも数 MiB なので、それより十分に大きくしてある。"""
@@ -166,6 +173,13 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
 
     services: ApiServices
     allowed_host_names: Set[str]
+    _is_serving_static_file: bool = False
+
+    def end_headers(self) -> None:
+        """ヘッダーを送り終える。ファイルの配信の応答には、使う前に問い合わせさせる Cache-Control を足す。"""
+        if self._is_serving_static_file:
+            self.send_header("Cache-Control", STATIC_FILE_CACHE_CONTROL)
+        super().end_headers()
 
     def do_GET(self) -> None:  # noqa: N802 - 親クラスが決めている名前
         """GET の要求を受ける。/api/ 以下は API、それ以外はファイルを返す。"""
@@ -174,7 +188,7 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
             return
         host_check = self._check_host_and_log_rejection()
         if host_check.is_allowed:
-            super().do_GET()
+            self._serve_static_file(super().do_GET)
         else:
             self._send_forbidden_host_page(host_check, include_body=True)
 
@@ -182,7 +196,7 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
         """HEAD の要求を受ける。ファイルの配信だけが受け付ける。"""
         host_check = self._check_host_and_log_rejection()
         if host_check.is_allowed:
-            super().do_HEAD()
+            self._serve_static_file(super().do_HEAD)
         else:
             self._send_forbidden_host_page(host_check, include_body=False)
 
@@ -201,6 +215,18 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
     def do_PATCH(self) -> None:  # noqa: N802 - 親クラスが決めている名前
         """PATCH の要求を受ける。受け付けている場所はないので、JSON の失敗を返す。"""
         self._handle_api("PATCH")
+
+    def _serve_static_file(self, serve: Callable[[], None]) -> None:
+        """親クラスのファイルの配信を呼び、その応答（304 と、ファイルがないときの 404 も）に Cache-Control を付ける。
+
+        Args:
+            serve: 親クラスの `do_GET` か `do_HEAD`。
+        """
+        self._is_serving_static_file = True
+        try:
+            serve()
+        finally:
+            self._is_serving_static_file = False
 
     def _request_path(self) -> str:
         return urlsplit(self.path).path

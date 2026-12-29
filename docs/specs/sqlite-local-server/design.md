@@ -43,6 +43,10 @@ scripts/serve.sh
 
 どの応答も JSON で、`Cache-Control: no-store` を付ける。
 
+ファイルの配信の応答（304 と 404 も）には、`Cache-Control: no-cache` を付ける。何も付けないと、ブラウザは、長く変わっていないファイルを
+問い合わせずに使い回し、`js/` や `data/config.json` を更新した後も古い画面のままになる。`no-cache` なら、使う前に毎回問い合わせ、
+変わっていなければ中身は送り直さない。
+
 | 要求 | 本文 | 成功の応答 |
 | --- | --- | --- |
 | `GET /api/library` | なし | `200`。取り込み前は `{"initialized": false}`。取り込み後は `{"initialized": true, "revision": "...", "library": {...}, "userData": {...}}` |

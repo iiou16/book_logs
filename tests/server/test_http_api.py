@@ -1868,6 +1868,32 @@ class TestStaticFiles:
         assert response.status == HTTPStatus.OK
         assert response.body.decode("utf-8") == expected_content
 
+    @pytest.mark.parametrize("method", ["GET", "HEAD"])
+    def test_served_file_must_be_revalidated_before_reuse(self, empty_api: ServerAddress, method: str) -> None:
+        """配るファイルには、ブラウザが使う前に毎回問い合わせるよう、`Cache-Control: no-cache` を付ける。"""
+        response = _send(empty_api, method, "/js/app.js")
+
+        assert response.status == HTTPStatus.OK
+        assert response.headers["Cache-Control"] == "no-cache"
+
+    def test_unchanged_file_is_not_sent_again(self, empty_api: ServerAddress) -> None:
+        """前に受け取ったときから変わっていないファイルは、中身を送り直さずに 304 を返し、次も問い合わせさせる。"""
+        last_modified = _send(empty_api, "GET", "/js/app.js").headers["Last-Modified"]
+
+        response = _send(empty_api, "GET", "/js/app.js", headers={"If-Modified-Since": last_modified})
+
+        assert response.status == HTTPStatus.NOT_MODIFIED
+        assert response.body == b""
+        assert response.headers["Cache-Control"] == "no-cache"
+
+    def test_api_response_after_file_is_still_not_stored(self, empty_api: ServerAddress) -> None:
+        """ファイルを配った後の API の応答には、ファイル用ではなく、API の `Cache-Control: no-store` を付ける。"""
+        _send(empty_api, "GET", "/js/app.js")
+
+        response = _send(empty_api, "GET", "/api/library")
+
+        assert response.headers.get_all("Cache-Control") == ["no-store"]
+
     def test_missing_file_is_not_found(self, empty_api: ServerAddress) -> None:
         """ないファイルは 404 を返す。"""
         response = _send(empty_api, "GET", "/missing.html")
