@@ -236,7 +236,8 @@ function createTransferViews(parts) {
     parts.kindleFetchNowView = new KindleFetchNowView({
         requestKindleFetch: () => requestKindleFetch(fetchFromServer),
         importFetchedBooks: () => parts.kindleAutoImportView.run(),
-        showMessages: messages => parts.kindleAutoImportView.showMessages(messages)
+        showMessages: messages => parts.kindleAutoImportView.showMessages(messages),
+        getNow
     });
     parts.legacyDataNoticeView = new LegacyDataNoticeView({
         legacyStorage: legacySources.legacyStorage,

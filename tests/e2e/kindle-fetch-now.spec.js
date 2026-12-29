@@ -4,7 +4,8 @@
 const fs = require('node:fs');
 const { test, expect } = require('./app-test');
 const {
-    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf, readAppData
+    FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, serveFixtureData, serveLibraryJson, waitForBookshelf, readAppData,
+    failLibrarySaves
 } = require('./fixture-data');
 
 const KINDLE_FETCH_API_PATTERN = '**/api/kindle-fetch';
@@ -12,10 +13,18 @@ const IDLE_LABEL = '🔄 Kindle を今すぐ取得';
 const FETCHING_LABEL = '⏳ Kindle を取得中…';
 const SIGN_IN_REQUIRED_MESSAGE = 'Amazon にサインインしていないか、サインインの期限が切れています。'
     + '「scripts/fetch-kindle-library.sh login」を実行して、サインインし直してください';
-const FAILED_STATUS = JSON.stringify({
-    attemptedAt: '2026-12-29T04:00:00.000Z', succeeded: false, bookCount: null, errorMessage: SIGN_IN_REQUIRED_MESSAGE
-});
 const EXIT_CODE_FAILED = 1;
+/** ページを開くより前に試みた取得の日時 */
+const EARLIER_ATTEMPTED_AT = '2026-12-01T04:00:00.000Z';
+const WITHOUT_RECORD_MESSAGE = '今回の失敗の理由が記録されていない';
+
+/**
+ * 取得が失敗した記録の本文を作る。
+ * @param {string} attemptedAt - 取得を試みた日時（ISO 8601）
+ */
+function createFailedStatus(attemptedAt) {
+    return JSON.stringify({ attemptedAt, succeeded: false, bookCount: null, errorMessage: SIGN_IN_REQUIRED_MESSAGE });
+}
 
 /** 蔵書にある Kindle の本にする「冒険譚 1」と、その購入日 */
 const LIBRARY_KINDLE_BOOK_ID = 'B000000001';
@@ -158,8 +167,7 @@ test('続けて押すと、2 回目は間隔が空いていないと知らせ、
 
     await fetchButton(page).click();
 
-    await expect(notice(page)).toContainText('取得を始められませんでした');
-    await expect(notice(page)).toContainText('前の取得から間隔が空いていません');
+    await expect(notice(page)).toContainText('Kindle の本の一覧を取得できませんでした: 前の取得から間隔が空いていません');
     await waitForFetchFinished(page);
     expect(appServer.readKindleFetchCalls()).toEqual(['fetch']);
 });
@@ -167,13 +175,42 @@ test('続けて押すと、2 回目は間隔が空いていないと知らせ、
 test('取得が失敗したら、記録にある日時と理由（サインインし直す方法）を知らせる（R-即時-3、R-即時-6）', async ({ page, appServer }) => {
     await openAndWaitForButton(page);
     appServer.setKindleFetchExitCode(EXIT_CODE_FAILED);
-    // 取得のスクリプトが、失敗を記録したことにする
-    await serveFetchStatus(page, FAILED_STATUS);
+    // 取得のスクリプトが、今回の失敗を記録したことにする。記録の日時は、ボタンを押した後になるように、読まれた時点で決める
+    await page.route('**/data/kindle-fetch-status.json', route => route.fulfill({
+        body: createFailedStatus(new Date().toISOString()), contentType: 'application/json'
+    }));
 
     await fetchButton(page).click();
 
     await expect(notice(page)).toContainText('Kindle の本の一覧を取得できませんでした');
     await expect(notice(page)).toContainText(SIGN_IN_REQUIRED_MESSAGE);
+    await waitForFetchFinished(page);
+    await expect(notice(page)).not.toContainText(WITHOUT_RECORD_MESSAGE);
+});
+
+test('取得が失敗したのに、記録が前の失敗のままなら、今回の失敗の理由が記録されていないことも知らせる（R-即時-3）', async ({ page, appServer }) => {
+    await serveFetchStatus(page, createFailedStatus(EARLIER_ATTEMPTED_AT));
+    await openAndWaitForButton(page);
+    appServer.setKindleFetchExitCode(EXIT_CODE_FAILED);
+
+    await fetchButton(page).click();
+
+    await expect(notice(page)).toContainText(WITHOUT_RECORD_MESSAGE);
+    await waitForFetchFinished(page);
+});
+
+test('取得が失敗したのに、記録が前の成功のままで、前の一覧から本を取り込んでも、失敗したことを知らせる（R-即時-3）', async ({ page, appServer }) => {
+    await openAndWaitForButton(page);
+    appServer.setKindleFetchExitCode(EXIT_CODE_FAILED);
+    await serveFetchStatus(page, JSON.stringify({
+        attemptedAt: EARLIER_ATTEMPTED_AT, succeeded: true, bookCount: 2, errorMessage: null
+    }));
+    await serveKindleJson(page, [NEW_BOOK, LIBRARY_KINDLE_BOOK]);
+
+    await fetchButton(page).click();
+
+    await expect(notice(page)).toContainText(WITHOUT_RECORD_MESSAGE);
+    await expect(notice(page)).toContainText('Kindle から新しい本を 1 冊取り込みました');
     await waitForFetchFinished(page);
 });
 
@@ -183,7 +220,7 @@ test('取得が失敗したのに、失敗の記録がなければ、サーバ�
 
     await fetchButton(page).click();
 
-    await expect(notice(page)).toContainText('理由の記録がない');
+    await expect(notice(page)).toContainText(WITHOUT_RECORD_MESSAGE);
     await waitForFetchFinished(page);
 });
 
@@ -198,7 +235,7 @@ test('サーバーが取得を断ったら、サーバーの返した理由を�
         json: { error: { code: 'kindle_fetch_in_progress', message: 'Kindle の本の一覧を取得している途中です。終わるまで待ってください' } }
     });
 
-    await expect(notice(page)).toContainText('取得を始められませんでした: Kindle の本の一覧を取得している途中です');
+    await expect(notice(page)).toContainText('Kindle の本の一覧を取得できませんでした: Kindle の本の一覧を取得している途中です');
     await waitForFetchFinished(page);
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
 });
@@ -217,5 +254,18 @@ test('起動時の自動の取り込みが終わるまでは、ボタンを押�
     await expect(fetchButton(page)).toBeDisabled();
 
     await heldStatusRoutes[0].fulfill({ status: 404 });
+    await expect(fetchButton(page)).toBeEnabled();
+});
+
+test('起動時の自動の取り込みが失敗しても、終わればボタンを押せる', async ({ page }) => {
+    page.on('dialog', dialog => dialog.accept());
+    // 新しい本を足す保存を失敗させて、起動時の取り込みを失敗させる
+    await serveKindleJson(page, [NEW_BOOK, LIBRARY_KINDLE_BOOK]);
+    await failLibrarySaves(page);
+
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+
+    await expect(notice(page)).toContainText('自動の取り込みに失敗しました');
     await expect(fetchButton(page)).toBeEnabled();
 });

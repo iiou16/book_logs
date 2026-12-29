@@ -23,6 +23,14 @@ const UNREADABLE_FILE_ERRORS = [DataFileReadError, KindleFileFormatError];
  */
 
 /**
+ * 自動の取り込みを 1 度動かした結果。
+ * @typedef {Object} KindleAutoImportResult
+ * @property {string[]} messages - 知らせの欄に出した文。知らせることがなければ空
+ * @property {import('../domain/kindle-fetch-status.js').KindleFetchStatus|null} fetchStatusOrNull - 読んだ、最後に取得を試みた結果。
+ *     一度も試みていないときと、記録を読めなかったときは null
+ */
+
+/**
  * 取得を試みた日時を、知らせに出す形にする。
  * @param {import('../domain/kindle-fetch-status.js').KindleFetchStatus} status
  * @returns {string}
@@ -51,7 +59,7 @@ class KindleAutoImportView {
     /**
      * 新しい本を蔵書に足し、取り込んだ冊数と、取得や読み込みの失敗を知らせる。知らせることがなければ、何も出さない。
      * 終わったら、成功でも失敗でも、知らせの欄の data-auto-import を done にする。
-     * @returns {Promise<string[]>} 知らせの欄に出した文。知らせることがなければ空。
+     * @returns {Promise<KindleAutoImportResult>} 知らせの欄に出した文と、読んだ取得の記録。
      *     取り込みに失敗したときは、失敗したことを知らせに出したうえで、その例外で拒否する
      */
     async run() {
@@ -62,7 +70,7 @@ class KindleAutoImportView {
             // 取り込みが失敗しても、取得の失敗には気づけるように、取り込みの前に出す
             this.showMessages(messages);
             messages.unshift(...await this.importNewBooks(fetchStatus.statusOrNull));
-            return messages;
+            return { messages, fetchStatusOrNull: fetchStatus.statusOrNull };
         } catch (error) {
             // 起動を終えた後に動くので、ここで出さないと、種類によってはどこにも表示されない
             messages.push(`⚠️ Kindle の本の自動の取り込みに失敗しました: ${error instanceof Error ? error.message : String(error)}`);
