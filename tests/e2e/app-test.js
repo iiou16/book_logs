@@ -109,6 +109,13 @@ const test = baseTest.extend({
             fs.writeFileSync(path.join(directory, FAKE_KINDLE_FETCH_EXIT_CODE_FILE), String(exitCode));
         };
         setKindleFetchExitCode(0);
+        const readKindleFetchCalls = () => {
+            // 代わりのスクリプトは、初めて呼ばれたときに、記録のファイルを作る
+            if (!fs.existsSync(callsFile)) {
+                return [];
+            }
+            return fs.readFileSync(callsFile, 'utf8').split('\n').filter(line => line !== '');
+        };
         let { serverProcess, port } = await startServer(nextDatabasePath(), ANY_FREE_PORT, directory);
 
         await use({
@@ -118,8 +125,7 @@ const test = baseTest.extend({
                 ({ serverProcess } = await startServer(nextDatabasePath(), port, directory));
             },
             setKindleFetchExitCode,
-            readKindleFetchCalls: () =>
-                (fs.existsSync(callsFile) ? fs.readFileSync(callsFile, 'utf8').split('\n').filter(line => line !== '') : [])
+            readKindleFetchCalls
         });
 
         await stopServer(serverProcess);

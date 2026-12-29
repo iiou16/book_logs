@@ -65,7 +65,7 @@ const MILLISECONDS_PER_SECOND = 1000;
  * 記録の日時は、秒より下を切り捨てて書かれることがあるので、秒の単位で比べる。
  *
  * @param {KindleFetchStatus|null} statusOrNull - 読んだ記録。記録がなければ null
- * @param {Date} startedAt - 取得を始めさせた時刻
+ * @param {Date} startedAt - 取得を始めた時刻。記録の日時と同じ時計（記録を書く PC の時計）で測ったものであること
  * @returns {boolean} 記録が失敗の記録で、その日時が startedAt と同じ秒か、それより後なら true。
  *     記録がないとき、成功の記録のとき、startedAt より前の記録のときは false
  */

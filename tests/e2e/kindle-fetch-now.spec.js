@@ -54,12 +54,12 @@ async function serveKindleJson(page, books) {
 }
 
 /**
- * data/kindle-fetch-status.json として、指定した本文を返すようにする。serveFixtureData より後に呼ぶ。
+ * data/kindle-fetch-status.json として、読まれるたびに作った本文を返すようにする。serveFixtureData より後に呼ぶ。
  * @param {import('@playwright/test').Page} page
- * @param {string} body
+ * @param {() => string} createBody - 読まれた時点で呼ばれ、返す本文を作る
  */
-async function serveFetchStatus(page, body) {
-    await page.route('**/data/kindle-fetch-status.json', route => route.fulfill({ body, contentType: 'application/json' }));
+async function serveFetchStatus(page, createBody) {
+    await page.route('**/data/kindle-fetch-status.json', route => route.fulfill({ body: createBody(), contentType: 'application/json' }));
 }
 
 /**
@@ -149,14 +149,15 @@ test('取得の途中は、途中であることを知らせ、ボタンを押�
     await expect(fetchButton(page)).toHaveText(FETCHING_LABEL);
     await expect(fetchButton(page)).toBeDisabled();
     await expect(notice(page)).toContainText('Kindle の本の一覧を取得しています');
+    await expect.poll(() => kindleFetch.requestCount()).toBe(1);
     // 押せないボタンは、押そうとしても、サーバーへ 2 つ目の求めを送らない
     await fetchButton(page).click({ force: true });
-    expect(kindleFetch.requestCount()).toBe(1);
 
-    await kindleFetch.respond({ json: { succeeded: true } });
+    await kindleFetch.respond({ json: { succeeded: true, startedAt: new Date().toISOString() } });
 
     await waitForFetchFinished(page);
     await expect(notice(page)).not.toContainText('取得しています');
+    expect(kindleFetch.requestCount()).toBe(1);
 });
 
 test('続けて押すと、2 回目は間隔が空いていないと知らせ、取得は動かさない（R-即時-4）', async ({ page, appServer }) => {
@@ -176,9 +177,7 @@ test('取得が失敗したら、記録にある日時と理由（サインイ�
     await openAndWaitForButton(page);
     appServer.setKindleFetchExitCode(EXIT_CODE_FAILED);
     // 取得のスクリプトが、今回の失敗を記録したことにする。記録の日時は、ボタンを押した後になるように、読まれた時点で決める
-    await page.route('**/data/kindle-fetch-status.json', route => route.fulfill({
-        body: createFailedStatus(new Date().toISOString()), contentType: 'application/json'
-    }));
+    await serveFetchStatus(page, () => createFailedStatus(new Date().toISOString()));
 
     await fetchButton(page).click();
 
@@ -189,7 +188,7 @@ test('取得が失敗したら、記録にある日時と理由（サインイ�
 });
 
 test('取得が失敗したのに、記録が前の失敗のままなら、今回の失敗の理由が記録されていないことも知らせる（R-即時-3）', async ({ page, appServer }) => {
-    await serveFetchStatus(page, createFailedStatus(EARLIER_ATTEMPTED_AT));
+    await serveFetchStatus(page, () => createFailedStatus(EARLIER_ATTEMPTED_AT));
     await openAndWaitForButton(page);
     appServer.setKindleFetchExitCode(EXIT_CODE_FAILED);
 
@@ -202,7 +201,7 @@ test('取得が失敗したのに、記録が前の失敗のままなら、今�
 test('取得が失敗したのに、記録が前の成功のままで、前の一覧から本を取り込んでも、失敗したことを知らせる（R-即時-3）', async ({ page, appServer }) => {
     await openAndWaitForButton(page);
     appServer.setKindleFetchExitCode(EXIT_CODE_FAILED);
-    await serveFetchStatus(page, JSON.stringify({
+    await serveFetchStatus(page, () => JSON.stringify({
         attemptedAt: EARLIER_ATTEMPTED_AT, succeeded: true, bookCount: 2, errorMessage: null
     }));
     await serveKindleJson(page, [NEW_BOOK, LIBRARY_KINDLE_BOOK]);
@@ -220,6 +219,21 @@ test('取得が失敗したのに、失敗の記録がなければ、サーバ�
 
     await fetchButton(page).click();
 
+    await expect(notice(page)).toContainText(WITHOUT_RECORD_MESSAGE);
+    await waitForFetchFinished(page);
+});
+
+test('取得が失敗し、続く取り込みも失敗したら、取得の失敗と、取り込みの失敗の、両方を知らせる（R-即時-3）', async ({ page, appServer }) => {
+    page.on('dialog', dialog => dialog.accept());
+    await openAndWaitForButton(page);
+    appServer.setKindleFetchExitCode(EXIT_CODE_FAILED);
+    // 前の一覧から新しい本を足す保存を失敗させて、取り込みを失敗させる
+    await serveKindleJson(page, [NEW_BOOK, LIBRARY_KINDLE_BOOK]);
+    await failLibrarySaves(page);
+
+    await fetchButton(page).click();
+
+    await expect(notice(page)).toContainText('自動の取り込みに失敗しました');
     await expect(notice(page)).toContainText(WITHOUT_RECORD_MESSAGE);
     await waitForFetchFinished(page);
 });

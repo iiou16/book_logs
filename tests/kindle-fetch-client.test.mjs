@@ -5,6 +5,8 @@ import { KindleFetchRequestError } from '../js/adapters/errors.js';
 import { requestKindleFetch } from '../js/adapters/kindle-fetch-client.js';
 
 const API_PATH = 'api/kindle-fetch';
+/** サーバーが返す、取得を始めた日時 */
+const STARTED_AT = '2026-12-01T04:00:00.123+00:00';
 
 /**
  * 決まった応答を返し、受けた要求を覚えておく、fetch の代わりの関数を作る。
@@ -22,13 +24,15 @@ function createFetch(status, payload) {
 
 describe('requestKindleFetch', () => {
     for (const succeeded of [true, false]) {
-        test(`サーバーが succeeded: ${succeeded} を返したら、${succeeded} を返す（R-即時-1）`, async () => {
-            assert.equal(await requestKindleFetch(createFetch(200, { succeeded })), succeeded);
+        test(`サーバーが succeeded: ${succeeded} を返したら、その値と、取得を始めた日時を返す（R-即時-1）`, async () => {
+            const outcome = await requestKindleFetch(createFetch(200, { succeeded, startedAt: STARTED_AT }));
+
+            assert.deepEqual(outcome, { succeeded, startedAt: new Date(STARTED_AT) });
         });
     }
 
     test('空のオブジェクトを JSON の本文にして、POST で送る（R-即時-5）', async () => {
-        const fetchFunction = createFetch(200, { succeeded: true });
+        const fetchFunction = createFetch(200, { succeeded: true, startedAt: STARTED_AT });
 
         await requestKindleFetch(fetchFunction);
 
@@ -62,7 +66,13 @@ describe('requestKindleFetch', () => {
         await assert.rejects(requestKindleFetch(unreachableFetch), KindleFetchRequestError);
     });
 
-    for (const [label, payload] of [['succeeded がない', {}], ['succeeded が真偽値でない', { succeeded: 'yes' }]]) {
+    for (const [label, payload] of [
+        ['succeeded がない', { startedAt: STARTED_AT }],
+        ['succeeded が真偽値でない', { succeeded: 'yes', startedAt: STARTED_AT }],
+        ['startedAt がない', { succeeded: true }],
+        ['startedAt が文字列でない', { succeeded: true, startedAt: 1796097600123 }],
+        ['startedAt が日時として読めない', { succeeded: true, startedAt: 'さっき' }]
+    ]) {
         test(`サーバーの応答に${label}なら、KindleFetchRequestError で拒否する`, async () => {
             await assert.rejects(requestKindleFetch(createFetch(200, payload)), KindleFetchRequestError);
         });

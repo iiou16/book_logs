@@ -235,9 +235,8 @@ function createTransferViews(parts) {
     });
     parts.kindleFetchNowView = new KindleFetchNowView({
         requestKindleFetch: () => requestKindleFetch(fetchFromServer),
-        importFetchedBooks: () => parts.kindleAutoImportView.run(),
-        showMessages: messages => parts.kindleAutoImportView.showMessages(messages),
-        getNow
+        importFetchedBooks: failedFetchStartedAtOrNull => parts.kindleAutoImportView.run(failedFetchStartedAtOrNull),
+        showMessages: messages => parts.kindleAutoImportView.showMessages(messages)
     });
     parts.legacyDataNoticeView = new LegacyDataNoticeView({
         legacyStorage: legacySources.legacyStorage,
@@ -308,7 +307,7 @@ async function startApp() {
     // 自動の取り込みに失敗しても、読み込めた蔵書は見られるように、終わるのを待たずに起動を終える。
     // 失敗は、自動の取り込みが知らせの欄に出したうえで、window の unhandledrejection に届く。
     // 取り込みが 2 つ同時に動かないように、成功でも失敗でも、終わってから「今すぐ取得」のボタンを押せるようにする
-    parts.kindleAutoImportView.run().finally(() => parts.kindleFetchNowView.enable());
+    parts.kindleAutoImportView.run(null).finally(() => parts.kindleFetchNowView.enable());
 }
 
 window.addEventListener('error', event => notifyIfOperationFailed(event.error));
