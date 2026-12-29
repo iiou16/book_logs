@@ -10,6 +10,8 @@ const COVER_VIEW_MEMO_MAX_LENGTH = 300;
 const LIST_VIEW_MEMO_MAX_LENGTH = 400;
 /** メモを途中で切るとき、行の残りがこの文字数以下なら、その行は出さずに「...」だけにする */
 const MIN_TRUNCATED_LINE_LENGTH = 10;
+/** 購入日を持たない本のカードに、日付の代わりに出す文字 */
+const UNKNOWN_ACQUIRED_DATE_LABEL = '不明';
 
 /**
  * 本のリンク先。
@@ -61,8 +63,14 @@ function renderCover(coverImageUrl, displayType, { name, placeholderIcon }) {
     return html`<div class="book-cover-placeholder">${isCoverView(displayType) ? name : placeholderIcon}</div>`;
 }
 
+/**
+ * 購入日の行。
+ * 蔵書ファイルや Kindle のファイルから読んだ本は、購入日を持たないことがある。
+ * そのときは、日付に見える文字を作らずに、分からないことをそのまま出す。
+ */
 function renderAcquiredDate(acquiredTime) {
-    return html`<div class="book-acquired-date">購入日: ${formatDate(acquiredTime)}</div>`;
+    const dateText = Number.isFinite(acquiredTime) ? formatDate(acquiredTime) : UNKNOWN_ACQUIRED_DATE_LABEL;
+    return html`<div class="book-acquired-date">購入日: ${dateText}</div>`;
 }
 
 /**

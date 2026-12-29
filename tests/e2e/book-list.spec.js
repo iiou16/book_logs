@@ -168,6 +168,35 @@ test('本のカードに、その本の購入日を出す', async ({ page }) => 
     await expect(card.locator('.book-acquired-date')).toHaveText(`購入日: ${await formatDisplayedDate(page, acquiredTime)}`);
 });
 
+test('購入日を持たない本のカードには、購入日を「不明」と出す', async ({ page }) => {
+    await serveModifiedLibrary(page, library => {
+        delete library.books.B000000006.acquiredTime;
+    });
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+
+    const card = page.locator('.book-item[data-book-id="B000000006"]');
+
+    await expect(card.locator('.book-acquired-date')).toHaveText('購入日: 不明');
+});
+
+test('最新刊が絞り込みで外れていても、シリーズのカードには最新刊の購入日を出す', async ({ page }) => {
+    const latestVolumeAcquiredTime = Date.UTC(2023, 1, 20, 3);
+    await serveModifiedLibrary(page, library => {
+        library.books.B000000013.acquiredTime = latestVolumeAcquiredTime;
+        library.bookshelves = [{ id: 'shelf1', name: '棚', books: ['B000000011', 'B000000012'] }];
+    });
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+
+    await page.locator('#bookshelf-selector').selectOption('shelf1');
+
+    const seriesCard = page.locator('.series-item', { hasText: '星座の本' });
+    await expect(seriesCard.locator('.series-badge')).toHaveText('全2巻');
+    await expect(seriesCard.locator('.book-acquired-date'))
+        .toHaveText(`購入日: ${await formatDisplayedDate(page, latestVolumeAcquiredTime)}`);
+});
+
 test('シリーズのカードには、あとから買った巻があっても、最新刊の購入日を出す', async ({ page }) => {
     const latestVolumeAcquiredTime = Date.UTC(2023, 1, 20, 3);
     await serveModifiedLibrary(page, library => {
