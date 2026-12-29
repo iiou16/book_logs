@@ -259,6 +259,7 @@ class TestParseOptions:
         """相対パスは、今のフォルダを起点にした絶対パスにする。"""
         monkeypatch.chdir(tmp_path)
         (tmp_path / "fetch.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        (tmp_path / "fetch.sh").chmod(0o755)
         arguments = ["--port", PORT_CHOSEN_BY_OS, "--bind", LOOPBACK_HOST, "--database", "db.sqlite3"]
         arguments += ["--static-root", "static", "--kindle-fetch-command", "fetch.sh"]
         arguments += ["--kindle-fetch-min-interval-seconds", KINDLE_FETCH_MIN_INTERVAL_SECONDS]
@@ -351,6 +352,19 @@ class TestParseOptions:
         arguments[arguments.index("--kindle-fetch-command") + 1] = str(tmp_path / "missing-fetch.sh")
 
         with pytest.raises(ServerStartError):
+            parse_options(arguments)
+
+    def test_kindle_fetch_command_file_without_execute_permission_is_rejected(
+        self, tmp_path: Path, static_root: Path
+    ) -> None:
+        """Kindle の本の一覧を取得するスクリプトに実行の権限がなければ、起動の時点で断る。"""
+        command_path = tmp_path / "not-executable.sh"
+        command_path.write_text("#!/bin/sh\n", encoding="utf-8")
+        command_path.chmod(0o644)
+        arguments = _server_arguments(tmp_path / "book_log.sqlite3", static_root, None)
+        arguments[arguments.index("--kindle-fetch-command") + 1] = str(command_path)
+
+        with pytest.raises(ServerStartError, match="実行の権限"):
             parse_options(arguments)
 
     def test_negative_kindle_fetch_interval_is_rejected(self, tmp_path: Path, static_root: Path) -> None:

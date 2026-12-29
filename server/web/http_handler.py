@@ -101,6 +101,20 @@ def is_loopback_address(address: str) -> bool:
     return parsed.is_loopback
 
 
+def _require_local_client(client_address: str) -> None:
+    """要求が、この PC の中から届いたことを確かめる。
+
+    Raises:
+        ApiFailure: 要求が、この PC の外の端末から届いたとき。
+    """
+    if not is_loopback_address(client_address):
+        raise ApiFailure(
+            HTTPStatus.FORBIDDEN,
+            "forbidden_remote_client",
+            "Kindle の本の一覧の取得は、サーバーを動かしている PC で開いたページからだけ始められます",
+        )
+
+
 def _to_api_failure(error: Exception) -> ApiFailure | None:
     """API の処理が投げた例外を、応答の内容に変える。想定していない例外なら None。"""
     if isinstance(error, InvalidStoredDataError):
@@ -244,21 +258,9 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
         self.services.store.save_known_kindle_book_ids(parse_known_kindle_book_ids_body(self._read_json_body()))
 
     def _post_kindle_fetch(self) -> dict[str, Any]:
-        """Kindle の本の一覧を取得し、終わってから結果を返す。
-
-        Raises:
-            ApiFailure: この PC の外からの要求のとき、本文が JSON でないとき。
-            KindleFetchInProgressError: 取得の途中のとき。
-            KindleFetchTooSoonError: 前の取得から間隔が空いていないとき。
-            KindleFetchLaunchError: 取得のスクリプトを起動できなかったとき。
-        """
+        """Kindle の本の一覧を取得し、終わってから結果を返す。取得を始めないときは、理由を表す例外を投げる。"""
         # ほかの端末から開けるように待ち受けていても、この PC の利用者の Amazon のサインインを使う取得は、ほかの端末に起動させない
-        if not is_loopback_address(self.client_address[0]):
-            raise ApiFailure(
-                HTTPStatus.FORBIDDEN,
-                "forbidden_remote_client",
-                "Kindle の本の一覧の取得は、サーバーを動かしている PC で開いたページからだけ始められます",
-            )
+        _require_local_client(self.client_address[0])
         # 本文の中身は使わない。ほかのサイトのページが、確かめの要求（preflight）なしには送れない形の要求だけを受け付けるために読む
         self._read_json_body()
         return kindle_fetch_result_to_json(self.services.kindle_fetch.fetch_now())

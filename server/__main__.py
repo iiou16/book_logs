@@ -4,6 +4,7 @@
 """
 
 import argparse
+import os
 import signal
 import sys
 import time
@@ -87,21 +88,8 @@ class _RaisingArgumentParser(argparse.ArgumentParser):
         raise ServerStartError(f"引数が正しくありません: {message}")
 
 
-def parse_options(arguments: list[str]) -> ServerOptions:
-    """引数を読む。
-
-    Args:
-        arguments: プログラム名を除いた引数。
-
-    Returns:
-        起動のしかた。パスは絶対パスにする。
-
-    Raises:
-        ServerStartError: 必要な引数がないとき、値が正しくないとき、
-            バックアップの置き場所と残す数の片方だけがあるとき、残す数が 1 未満のとき、
-            データベースかバックアップの置き場所が、配るファイルの置き場所の中にあるとき、
-            Kindle の本の一覧を取得するスクリプトのファイルがないとき、取得の間隔が 0 未満のとき。
-    """
+def _create_argument_parser() -> argparse.ArgumentParser:
+    """受け付ける引数を決めた、引数の読み取りを作る。"""
     parser = _RaisingArgumentParser(prog="python3 -m server", description="book_logs のローカルサーバー")
     parser.add_argument("--port", type=int, required=True, help="待ち受けるポート")
     parser.add_argument("--bind", required=True, help="待ち受けるアドレス")
@@ -124,7 +112,41 @@ def parse_options(arguments: list[str]) -> ServerOptions:
         default=[],
         help="ほかの端末から開くときに使う、この PC の名前やアドレス。いくつでも渡せる",
     )
-    parsed = parser.parse_args(arguments)
+    return parser
+
+
+def _to_kindle_fetch_options(command_path: Path, min_interval_seconds: int) -> KindleFetchOptions:
+    """引数で受け取った、Kindle の本の一覧の取得のしかたを確かめる。
+
+    Raises:
+        ServerStartError: スクリプトのファイルがないとき、実行の権限がないとき、間隔が 0 未満のとき。
+    """
+    if not command_path.is_file():
+        raise ServerStartError(f"--kindle-fetch-command のファイルがありません: {command_path}")
+    # 実行できないことが、画面のボタンを押すまで分からないのを防ぐ
+    if not os.access(command_path, os.X_OK):
+        raise ServerStartError(f"--kindle-fetch-command のファイルに、実行の権限がありません: {command_path}")
+    if min_interval_seconds < 0:
+        raise ServerStartError(f"--kindle-fetch-min-interval-seconds は 0 以上にしてください: {min_interval_seconds}")
+    return KindleFetchOptions(command_path=command_path.resolve(), min_interval_seconds=min_interval_seconds)
+
+
+def parse_options(arguments: list[str]) -> ServerOptions:
+    """引数を読む。
+
+    Args:
+        arguments: プログラム名を除いた引数。
+
+    Returns:
+        起動のしかた。パスは絶対パスにする。
+
+    Raises:
+        ServerStartError: 必要な引数がないとき、値が正しくないとき、
+            バックアップの置き場所と残す数の片方だけがあるとき、残す数が 1 未満のとき、
+            データベースかバックアップの置き場所が、配るファイルの置き場所の中にあるとき、
+            Kindle の本の一覧を取得するスクリプトのファイルがないか、実行の権限がないとき、取得の間隔が 0 未満のとき。
+    """
+    parsed = _create_argument_parser().parse_args(arguments)
 
     if not 0 <= parsed.port <= MAX_PORT:
         raise ServerStartError(f"--port は 0 から {MAX_PORT} にしてください: {parsed.port}")
@@ -135,12 +157,7 @@ def parse_options(arguments: list[str]) -> ServerOptions:
         raise ServerStartError(f"--backup-keep は 1 以上にしてください: {parsed.backup_keep}")
     if not parsed.static_root.is_dir():
         raise ServerStartError(f"--static-root のフォルダがありません: {parsed.static_root}")
-    if not parsed.kindle_fetch_command.is_file():
-        raise ServerStartError(f"--kindle-fetch-command のファイルがありません: {parsed.kindle_fetch_command}")
-    if parsed.kindle_fetch_min_interval_seconds < 0:
-        raise ServerStartError(
-            f"--kindle-fetch-min-interval-seconds は 0 以上にしてください: {parsed.kindle_fetch_min_interval_seconds}"
-        )
+    kindle_fetch = _to_kindle_fetch_options(parsed.kindle_fetch_command, parsed.kindle_fetch_min_interval_seconds)
     static_root = parsed.static_root.resolve()
     database_path = parsed.database.expanduser().resolve()
     backup_dir = None if parsed.backup_dir is None else parsed.backup_dir.expanduser().resolve()
@@ -153,10 +170,7 @@ def parse_options(arguments: list[str]) -> ServerOptions:
         database_path=database_path,
         static_root=static_root,
         backup=None if backup_dir is None else BackupOptions(directory=backup_dir, keep_count=parsed.backup_keep),
-        kindle_fetch=KindleFetchOptions(
-            command_path=parsed.kindle_fetch_command.resolve(),
-            min_interval_seconds=parsed.kindle_fetch_min_interval_seconds,
-        ),
+        kindle_fetch=kindle_fetch,
         allowed_host_names=frozenset(_normalize_host_name(name) for name in parsed.allow_host),
     )
 
@@ -225,6 +239,14 @@ def _print_startup_notice(options: ServerOptions, port: int) -> None:
     print(f"🗄️ データベース: {options.database_path}", flush=True)
 
 
+def _create_api_services(store: SqliteLibraryStore, kindle_fetch: KindleFetchOptions) -> ApiServices:
+    """API が使う処理を作る。"""
+    kindle_fetch_service = KindleFetchService(
+        KindleFetchProcess(kindle_fetch.command_path), kindle_fetch.min_interval_seconds, time.monotonic
+    )
+    return ApiServices(store=store, kindle_fetch=kindle_fetch_service)
+
+
 def run_server(options: ServerOptions) -> None:
     """サーバーを起動し、止められるまで要求を受け付ける。起動時と終了時に、データベースが前の写しから変わっていれば、写しを残す。
 
@@ -252,11 +274,8 @@ def run_server(options: ServerOptions) -> None:
         print("ℹ️ バックアップの置き場所が指定されていないため、データベースをバックアップしません", flush=True)
     _back_up(backup)
 
-    kindle_fetch = KindleFetchService(
-        KindleFetchProcess(options.kindle_fetch.command_path), options.kindle_fetch.min_interval_seconds, time.monotonic
-    )
     handler_class = create_request_handler_class(
-        ApiServices(store=store, kindle_fetch=kindle_fetch), options.static_root, _allowed_host_names(options)
+        _create_api_services(store, options.kindle_fetch), options.static_root, _allowed_host_names(options)
     )
     try:
         http_server = ThreadingHTTPServer((options.bind, options.port), handler_class)
