@@ -18,6 +18,7 @@
 | --- | --- |
 | `architecture-refactoring/` | `js/bookshelf.js` に集まった責任を層ごとに分け直すリファクタリング |
 | `kindle-auto-import/` | Kindle の購入済みの本の一覧を、ページのボタンかターミナルから取得し、新しい本を蔵書へ足す機能 |
+| `reading-log/` | Kindle の読んだ位置を毎日控え、「どの本を、いつ読んだか」の履歴を組み立てる |
 | `sqlite-local-server/` | データの保存先を、ブラウザ（localStorage）から、SQLite とローカルサーバーに移す |
 
 ## 進め方
