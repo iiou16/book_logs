@@ -25,7 +25,7 @@ from server.domain.errors import (
 )
 from server.domain.stored_data import LoadedSnapshot, SnapshotChanges, SnapshotImport, StoredSnapshot
 from server.usecases.ports import LibraryStore
-from server.web.http_handler import FORBIDDEN_HOST_MESSAGE, MAX_REQUEST_BODY_BYTES, create_request_handler_class
+from server.web.http_handler import MAX_REQUEST_BODY_BYTES, create_request_handler_class
 
 LOOPBACK_HOST = "127.0.0.1"
 REQUEST_TIMEOUT_SECONDS = 10
@@ -41,7 +41,11 @@ LOOPBACK_HOST_NAMES = frozenset({LOOPBACK_HOST, "localhost", "::1"})
 """この PC の中から開くときの名前とアドレス。Host の確かめのテストで、サーバーに許す。"""
 FORBIDDEN_HOST_NAME = "evil.example"
 ALLOWED_HOSTS_SETTING_NAME = "BOOK_LOG_ALLOWED_HOSTS"
-"""開くときに使ってよい名前を足す設定の名前。Host を断るときの API の文で、利用者に知らせる。"""
+"""開くときに使ってよい名前を足す設定の名前。Host を断るときの文で、利用者に知らせる。"""
+FORGED_LOG_LINE = "forged-log-line"
+"""Host に改行を入れて、記録に書き足そうとする行。"""
+ESCAPE_CHARACTER = "\x1b"
+"""端末の表示を変える指示の始まりに使われる制御文字。"""
 UNISSUED_REVISION = "revision-never-issued"
 """サーバーが 1 度も返していない版。"""
 DATABASE_FAILURE_DETAIL = "database-failure-detail-for-terminal"
@@ -198,6 +202,19 @@ def _send_without_host(address: ServerAddress, method: str, path: str) -> HttpRe
     """Host ヘッダーのない要求を送る。Host を省けるのは HTTP/1.0 だけなので、要求の行を自分で書く。"""
     with socket.create_connection((address.host, address.port), timeout=REQUEST_TIMEOUT_SECONDS) as connection:
         connection.sendall(f"{method} {path} HTTP/1.0\r\n\r\n".encode("ascii"))
+        response = http.client.HTTPResponse(connection, method=method)
+        response.begin()
+        return HttpResponse(response.status, response.headers, response.read())
+
+
+def _send_with_raw_host(address: ServerAddress, method: str, path: str, raw_host: bytes) -> HttpResponse:
+    """Host ヘッダーの値を、渡したバイト列そのままにして送る。
+
+    http.client は、制御文字の入ったヘッダーの値を送らせないので、要求を自分で書く。
+    """
+    request = f"{method} {path} HTTP/1.0\r\nHost: ".encode("ascii") + raw_host + b"\r\n\r\n"
+    with socket.create_connection((address.host, address.port), timeout=REQUEST_TIMEOUT_SECONDS) as connection:
+        connection.sendall(request)
         response = http.client.HTTPResponse(connection, method=method)
         response.begin()
         return HttpResponse(response.status, response.headers, response.read())
@@ -1151,23 +1168,113 @@ class TestHost:
 
         assert ALLOWED_HOSTS_SETTING_NAME in response.json()["error"]["message"]
 
-    @pytest.mark.parametrize("method", ["GET", "HEAD"])
-    def test_static_file_failure_reason_stays_short_ascii_text(self, empty_api: ServerAddress, method: str) -> None:
-        """ファイルの配信が Host を断るときの理由は、ヘッダーに書ける、英語の短い文のままである。"""
-        connection = http.client.HTTPConnection(empty_api.host, empty_api.port, timeout=REQUEST_TIMEOUT_SECONDS)
-        try:
-            connection.putrequest(method, "/index.html", skip_host=True)
-            connection.putheader("Host", f"localhost:{empty_api.port}")
-            connection.endheaders()
-            response = connection.getresponse()
-            response.read()
-        finally:
-            connection.close()
+    def test_static_file_rejection_page_tells_name_and_setting_in_japanese(
+        self, loopback_names_api: ServerAddress
+    ) -> None:
+        """許していない名前でページを開くと、断った名前と、足す設定の名前を書いた、日本語のページを返す。"""
+        host = f"{FORBIDDEN_HOST_NAME}:{loopback_names_api.port}"
+
+        response = _send_raw(loopback_names_api, "GET", "/", host=host)
 
         assert response.status == HTTPStatus.FORBIDDEN
-        assert response.reason == FORBIDDEN_HOST_MESSAGE
-        assert FORBIDDEN_HOST_MESSAGE.isascii()
-        assert ALLOWED_HOSTS_SETTING_NAME not in FORBIDDEN_HOST_MESSAGE
+        assert response.headers["Content-Type"] == "text/html; charset=utf-8"
+        assert response.headers["Cache-Control"] == "no-store"
+        page = response.body.decode("utf-8")
+        assert host in page
+        assert ALLOWED_HOSTS_SETTING_NAME in page
+        assert "起動し直して" in page
+
+    def test_static_file_rejection_page_tells_port_mismatch(self, loopback_names_api: ServerAddress) -> None:
+        """名前が合っていてポートが違うときのページは、ポートが違うことを伝え、名前を足すようには言わない。"""
+        other_port = loopback_names_api.port + 1
+
+        response = _send_raw(loopback_names_api, "GET", "/", host=f"localhost:{other_port}")
+
+        assert response.status == HTTPStatus.FORBIDDEN
+        page = response.body.decode("utf-8")
+        assert "ポートが違います" in page
+        assert f"ポート {loopback_names_api.port} " in page
+        assert f"ポート {other_port} " in page
+        assert ALLOWED_HOSTS_SETTING_NAME not in page
+
+    def test_head_rejection_has_page_headers_and_no_body(self, loopback_names_api: ServerAddress) -> None:
+        """断った HEAD の応答は、GET と同じページの長さを伝え、本文は送らない。"""
+        host = f"{FORBIDDEN_HOST_NAME}:{loopback_names_api.port}"
+        page_length = len(_send_raw(loopback_names_api, "GET", "/", host=host).body)
+
+        response = _send_raw(loopback_names_api, "HEAD", "/", host=host)
+
+        assert response.status == HTTPStatus.FORBIDDEN
+        assert response.headers["Content-Type"] == "text/html; charset=utf-8"
+        assert response.headers["Content-Length"] == str(page_length)
+        assert response.body == b""
+
+    def test_html_in_host_is_not_interpreted_in_rejection_page(self, loopback_names_api: ServerAddress) -> None:
+        """Host に HTML を入れても、断ったときのページでは、タグとしてではなく、%XX の形の文字として出る。"""
+        host = f"<script>alert(1)</script>:{loopback_names_api.port}"
+
+        response = _send_raw(loopback_names_api, "GET", "/", host=host)
+
+        assert response.status == HTTPStatus.FORBIDDEN
+        page = response.body.decode("utf-8")
+        assert "<script>" not in page
+        assert "%3Cscript%3Ealert%281%29%3C%2Fscript%3E" in page
+
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [("GET", "/"), ("HEAD", "/"), ("GET", "/api/library")],
+        ids=["page", "page_head", "api"],
+    )
+    def test_rejected_host_is_logged(
+        self, loopback_names_api: ServerAddress, capsys: pytest.CaptureFixture[str], method: str, path: str
+    ) -> None:
+        """ページでも API でも、断ったときは、どの名前とポートで呼ばれたかを記録に残す。"""
+        host = f"{FORBIDDEN_HOST_NAME}:{loopback_names_api.port}"
+
+        response = _send_raw(loopback_names_api, method, path, host=host)
+
+        assert response.status == HTTPStatus.FORBIDDEN
+        assert f"Host={host}" in capsys.readouterr().err
+
+    def test_allowed_host_is_not_logged_as_rejected(
+        self, loopback_names_api: ServerAddress, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """受け付けた要求では、断ったという記録を残さない。"""
+        response = _send_raw(loopback_names_api, "GET", "/", host=f"localhost:{loopback_names_api.port}")
+
+        assert response.status == HTTPStatus.OK
+        assert "Host=" not in capsys.readouterr().err
+
+    @pytest.mark.parametrize("path", ["/", "/api/library"], ids=["page", "api"])
+    def test_control_characters_in_host_do_not_forge_log(
+        self, loopback_names_api: ServerAddress, capsys: pytest.CaptureFixture[str], path: str
+    ) -> None:
+        """Host に、行の継ぎ足しの改行や端末への指示を入れても、記録に行を足せず、制御文字も残らない。"""
+        raw_host = (
+            f"{FORBIDDEN_HOST_NAME}{ESCAPE_CHARACTER}[2J:{loopback_names_api.port}\r\n\t{FORGED_LOG_LINE}"
+        ).encode("ascii")
+
+        response = _send_with_raw_host(loopback_names_api, "GET", path, raw_host)
+
+        assert response.status == HTTPStatus.FORBIDDEN
+        standard_error = capsys.readouterr().err
+        assert f"Host={FORBIDDEN_HOST_NAME}%1B" in standard_error
+        assert ESCAPE_CHARACTER not in standard_error
+        assert all(not line.strip().startswith(FORGED_LOG_LINE) for line in standard_error.splitlines())
+
+    def test_control_characters_in_host_do_not_break_rejection_page(self, loopback_names_api: ServerAddress) -> None:
+        """Host に制御文字を入れても、断ったときのページは、制御文字のない、直し方を書いたページのまま返る。"""
+        raw_host = f"{FORBIDDEN_HOST_NAME}{ESCAPE_CHARACTER}\x00:{loopback_names_api.port}".encode("ascii")
+
+        response = _send_with_raw_host(loopback_names_api, "GET", "/", raw_host)
+
+        assert response.status == HTTPStatus.FORBIDDEN
+        assert response.headers["Content-Type"] == "text/html; charset=utf-8"
+        page = response.body.decode("utf-8")
+        assert ESCAPE_CHARACTER not in page
+        assert "\x00" not in page
+        assert f"{FORBIDDEN_HOST_NAME}%1B%00:{loopback_names_api.port}" in page
+        assert ALLOWED_HOSTS_SETTING_NAME in page
 
     def test_api_without_host_header_is_forbidden(self, loopback_names_api: ServerAddress) -> None:
         """Host ヘッダーのない API の要求は、403 の forbidden_host を返す。"""

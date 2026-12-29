@@ -26,6 +26,13 @@ from server.domain.errors import (
     StoreNotInitializedError,
 )
 from server.usecases.ports import LibraryStore
+from server.web.host_check import (
+    ALLOWED_HOSTS_SETTING_NAME,
+    HostCheck,
+    check_host,
+    forbidden_host_log_text,
+    forbidden_host_page,
+)
 
 API_PATH_PREFIX = "/api/"
 LIBRARY_PATH = "/api/library"
@@ -33,17 +40,12 @@ IMPORT_PATH = "/api/import"
 KNOWN_KINDLE_BOOK_IDS_PATH = "/api/known-kindle-book-ids"
 
 JSON_CONTENT_TYPE = "application/json"
+HTML_CONTENT_TYPE = "text/html"
 
 MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024
 """受け付ける本文の大きさの上限。数万冊の蔵書でも数 MiB なので、それより十分に大きくしてある。"""
 
 INVALID_REQUEST = "invalid_request"
-
-HTTP_DEFAULT_PORT = 80
-"""Host にポートが書かれていないときに、ブラウザが使っているポート。"""
-
-FORBIDDEN_HOST_MESSAGE = "This server does not accept requests for this host name"
-"""許していない名前で開かれたときの理由。ファイルの配信の応答にも使うので、ヘッダーに書ける文字だけにしてある。"""
 
 
 class ApiFailure(Exception):
@@ -90,17 +92,20 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
         """GET の要求を受ける。/api/ 以下は API、それ以外はファイルを返す。"""
         if self._is_api_request():
             self._handle_api("GET")
-        elif self._is_allowed_host():
+            return
+        host_check = self._check_host_and_log_rejection()
+        if host_check.is_allowed:
             super().do_GET()
         else:
-            self.send_error(HTTPStatus.FORBIDDEN, FORBIDDEN_HOST_MESSAGE)
+            self._send_forbidden_host_page(host_check, include_body=True)
 
     def do_HEAD(self) -> None:  # noqa: N802 - 親クラスが決めている名前
         """HEAD の要求を受ける。ファイルの配信だけが受け付ける。"""
-        if self._is_allowed_host():
+        host_check = self._check_host_and_log_rejection()
+        if host_check.is_allowed:
             super().do_HEAD()
         else:
-            self.send_error(HTTPStatus.FORBIDDEN, FORBIDDEN_HOST_MESSAGE)
+            self._send_forbidden_host_page(host_check, include_body=False)
 
     def do_PUT(self) -> None:  # noqa: N802 - 親クラスが決めている名前
         """PUT の要求を受ける。API だけが受け付ける。"""
@@ -157,12 +162,13 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
         Raises:
             ApiFailure: 要求を断るとき。
         """
-        if not self._is_allowed_host():
+        host_check = self._check_host_and_log_rejection()
+        if not host_check.is_allowed:
             raise ApiFailure(
                 HTTPStatus.FORBIDDEN,
                 "forbidden_host",
                 "このサーバーを開くときの名前ではない名前で呼ばれました。"
-                "ほかの名前で開くなら、.env の BOOK_LOG_ALLOWED_HOSTS にその名前を書いてください",
+                f"ほかの名前で開くなら、.env の {ALLOWED_HOSTS_SETTING_NAME} にその名前を書いてください",
             )
         self._assert_same_origin()
         handlers: dict[str, dict[str, Callable[[], dict[str, Any] | None]]] = {
@@ -197,23 +203,37 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
     def _put_known_kindle_book_ids(self) -> None:
         self.store.save_known_kindle_book_ids(parse_known_kindle_book_ids_body(self._read_json_body()))
 
-    def _is_allowed_host(self) -> bool:
-        """要求の Host が、このサーバーを開くときの名前とポートかを返す。
+    def _check_host_and_log_rejection(self) -> HostCheck:
+        """要求の Host を確かめる。受け付けない Host なら、サーバーの記録に残す。
 
-        ほかのサイトが、自分の名前をこの PC のアドレスに向け直して、ブラウザにこのサーバーを呼ばせることがある。
-        そのときブラウザは、そのサイトの名前を Host に入れて送るので、名前を確かめれば断れる。
+        記録を読めば、どの名前を許せばよいかが分かるように、API でもファイルの配信でも、ここで残す。
+
+        Returns:
+            確かめた結果。受け付けない結果のときは、呼び出し元が要求を断ること。
         """
-        host = self.headers["Host"]
-        if host is None:
-            return False
-        try:
-            parsed = urlsplit(f"//{host}")
-            port = parsed.port
-        except ValueError:
-            return False
-        if parsed.hostname is None or parsed.hostname not in self.allowed_host_names:
-            return False
-        return (HTTP_DEFAULT_PORT if port is None else port) == self.server.server_address[1]
+        host_check = check_host(self.headers["Host"], self.allowed_host_names, self.server.server_address[1])
+        if not host_check.is_allowed:
+            self.log_message(
+                "許していない名前かポートで開かれたので、断りました: Host=%s", forbidden_host_log_text(host_check)
+            )
+        return host_check
+
+    def _send_forbidden_host_page(self, host_check: HostCheck, *, include_body: bool) -> None:
+        """Host を断った理由と直し方のページを、403 で返す。
+
+        Args:
+            host_check: 断った Host を確かめた結果。
+            include_body: 本文を送るか。HEAD の応答なら False。
+        """
+        encoded = forbidden_host_page(host_check).encode("utf-8")
+        self.send_response(HTTPStatus.FORBIDDEN)
+        self.send_header("Content-Type", f"{HTML_CONTENT_TYPE}; charset=utf-8")
+        self.send_header("Content-Length", str(len(encoded)))
+        # 設定を直した後に開き直したとき、断ったときのページが残らないようにする
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if include_body:
+            self.wfile.write(encoded)
 
     def _assert_same_origin(self) -> None:
         """ほかのサイトのページからの要求を断る。
