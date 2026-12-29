@@ -8,6 +8,7 @@ import {
 import { saveFetchedBooks } from './fetch-record.mjs';
 import { readOptions } from './options.mjs';
 import { collectOwnedBooks } from './ownership-data.mjs';
+import { fetchAfterSignInIfNeeded } from './sign-in-on-demand.mjs';
 
 /** 開いたブラウザで利用者がサインインを終えるのを待つ時間の上限（ミリ秒） */
 const SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000;
@@ -56,13 +57,14 @@ async function runLogin(options) {
 
 /**
  * 購入済みの本の一覧を取得して書き出し、結果を記録する。前に取得した一覧があれば、そこにない本だけを問い合わせる。
+ * options.signInIfNeeded なら、サインインが要ると分かったときに、ブラウザの画面を出してサインインを待ち、取得を続ける。
  * @param {import('./options.mjs').KindleFetchOptions} options
  * @param {Date} attemptedAt - 取得を試みた日時として記録する時刻
  * @returns {Promise<void>}
  */
 async function runFetch(options, attemptedAt) {
     let requestCount = 0;
-    const fetchEntries = previousEntries => useBrowserPage(
+    const fetchOnce = previousEntries => useBrowserPage(
         { profileDir: options.profileDir, headless: !options.headed },
         async page => {
             const session = await openContentList(page, AMAZON_ORIGIN);
@@ -76,6 +78,9 @@ async function runFetch(options, attemptedAt) {
             );
         }
     );
+    const fetchEntries = options.signInIfNeeded
+        ? previousEntries => fetchAfterSignInIfNeeded(() => fetchOnce(previousEntries), () => runLogin(options))
+        : fetchOnce;
     const bookCount = await saveFetchedBooks(options, fetchEntries, attemptedAt);
     console.log(`✅ ${bookCount} 冊の一覧を ${options.booksFile} に書き出しました（一覧の問い合わせ ${requestCount} 回）`);
 }

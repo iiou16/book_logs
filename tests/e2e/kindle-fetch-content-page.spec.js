@@ -225,9 +225,25 @@ test('waitForSignIn は、利用者がサインインを終えて本の一覧の
     expect(new URL(page.url()).pathname).toBe(CONTENT_LIST_PATH);
 });
 
-test('waitForSignIn は、時間内にサインインが終わらなければ失敗する', async ({ page }) => {
-    const { waitForSignIn } = await loadScriptModules();
+test('waitForSignIn は、時間内にサインインが終わらなければ、終わらなかったことを含む KindleSignInRequiredError を投げる', async ({ page }) => {
+    const { waitForSignIn, KindleSignInRequiredError } = await loadScriptModules();
     amazon.isSignedIn = false;
 
-    await expect(waitForSignIn(page, origin, 300)).rejects.toThrow(/Timeout/);
+    const error = await waitForSignIn(page, origin, 300).catch(caught => caught);
+
+    expect(error).toBeInstanceOf(KindleSignInRequiredError);
+    expect(error.message).toContain('終わりませんでした');
+});
+
+test('waitForSignIn は、サインインが終わる前にウィンドウが閉じられたら、閉じられたことを含む KindleSignInRequiredError を投げる', async ({ page }) => {
+    const { waitForSignIn, KindleSignInRequiredError } = await loadScriptModules();
+    amazon.isSignedIn = false;
+
+    const signedIn = waitForSignIn(page, origin, 10_000).catch(caught => caught);
+    await page.locator('#sign-in').waitFor();
+    await page.close();
+    const error = await signedIn;
+
+    expect(error).toBeInstanceOf(KindleSignInRequiredError);
+    expect(error.message).toContain('ウィンドウが閉じられました');
 });

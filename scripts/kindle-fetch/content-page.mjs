@@ -10,6 +10,7 @@ const OWNERSHIP_REQUEST_PATH = '/hz/mycd/digital-console/ajax';
 const CONTENT_PATH_PREFIX = '/hz/mycd/';
 const HTTP_STATUS_OK = 200;
 const MILLISECONDS_PER_SECOND = 1000;
+const MILLISECONDS_PER_MINUTE = 60 * MILLISECONDS_PER_SECOND;
 
 /**
  * 本の一覧を問い合わせるのに要る、開いた画面の情報。
@@ -66,13 +67,29 @@ async function openContentList(page, origin) {
  * 開いたブラウザで利用者がサインインを終え、本の一覧の画面に着くまで待つ。
  * @param {import('@playwright/test').Page} page
  * @param {string} origin - 画面を開くサイト。ふだんは AMAZON_ORIGIN を渡す
- * @param {number} timeoutMs - 待つ時間の上限（ミリ秒）。過ぎたら Playwright の TimeoutError で拒否する
+ * @param {number} timeoutMs - 待つ時間の上限（ミリ秒）
  * @returns {Promise<void>}
+ * @throws {KindleSignInRequiredError} 上限の時間までにサインインが終わらなかったとき、途中でブラウザのウィンドウが閉じられたとき
  * @throws {KindleResponseFormatError} 着いた画面にトークンがないとき
  */
 async function waitForSignIn(page, origin, timeoutMs) {
     await page.goto(`${origin}${CONTENT_LIST_PATH}`);
-    await page.waitForURL(isContentPage, { timeout: timeoutMs });
+    try {
+        await page.waitForURL(isContentPage, { timeout: timeoutMs });
+    } catch (error) {
+        // ブラウザを動かす部品の例外は、理由が利用者に伝わらないので、分かる 2 つの場合を、自分たちの例外に変える
+        if (error instanceof Error && error.name === 'TimeoutError') {
+            throw new KindleSignInRequiredError(
+                `Amazon のサインインが、${timeoutMs / MILLISECONDS_PER_MINUTE} 分たっても終わりませんでした。もう一度、やり直してください`
+            );
+        }
+        if (page.isClosed()) {
+            throw new KindleSignInRequiredError(
+                'Amazon のサインインが終わる前に、ブラウザのウィンドウが閉じられました。もう一度、やり直してください'
+            );
+        }
+        throw error;
+    }
     await readCsrfToken(page);
 }
 

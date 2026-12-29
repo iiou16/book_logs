@@ -7,11 +7,12 @@ import path from 'node:path';
 import { parseKindleFile } from '../js/adapters/kindle-file-parser.js';
 import {
     createBrowserLaunchError, KindleBrowserLaunchError, KindleFetchArgumentError, KindleFetchRecordError,
-    KindleListRejectedError, KindleResponseFormatError
+    KindleListRejectedError, KindleResponseFormatError, KindleSignInRequiredError
 } from '../scripts/kindle-fetch/errors.mjs';
 import { saveFetchedBooks } from '../scripts/kindle-fetch/fetch-record.mjs';
 import { writeJsonFile } from '../scripts/kindle-fetch/json-file.mjs';
 import { readOptions } from '../scripts/kindle-fetch/options.mjs';
+import { fetchAfterSignInIfNeeded } from '../scripts/kindle-fetch/sign-in-on-demand.mjs';
 import {
     BATCH_SIZE, buildOwnershipRequest, collectOwnedBooks, parseOwnershipBatch
 } from '../scripts/kindle-fetch/ownership-data.mjs';
@@ -531,12 +532,16 @@ describe('readOptions', () => {
     test('fetch と、フォルダやファイルの指定を読む。画面は出さない', () => {
         assert.deepEqual(readOptions(['fetch', ...FILE_ARGUMENTS]), {
             command: 'fetch', profileDir: '/profile', booksFile: '/data/kindle.json', statusFile: '/data/status.json',
-            headed: false
+            headed: false, signInIfNeeded: false
         });
     });
 
     test('--headed を付けると、画面を出す指定になる', () => {
         assert.equal(readOptions(['fetch', '--headed', ...FILE_ARGUMENTS]).headed, true);
+    });
+
+    test('--sign-in-if-needed を付けると、サインインが要るときに利用者のサインインを待つ指定になる', () => {
+        assert.equal(readOptions(['fetch', '--sign-in-if-needed', ...FILE_ARGUMENTS]).signInIfNeeded, true);
     });
 
     test('login を読む', () => {
@@ -556,4 +561,74 @@ describe('readOptions', () => {
                 error instanceof KindleFetchArgumentError && error.message.includes(expectedText));
         });
     }
+});
+
+describe('fetchAfterSignInIfNeeded', () => {
+    /**
+     * 決めた結果を順に返し、呼ばれた回数を数える、取得の代わりの関数を作る。
+     * @param {Array<string[]|Error>} outcomes - 呼ばれるたびに、先頭から 1 つずつ使う。Error なら、それで拒否する
+     */
+    function createFetchOnce(outcomes) {
+        const fetchOnce = async () => {
+            const outcome = outcomes[fetchOnce.callCount];
+            fetchOnce.callCount += 1;
+            if (outcome instanceof Error) {
+                throw outcome;
+            }
+            return outcome;
+        };
+        fetchOnce.callCount = 0;
+        return fetchOnce;
+    }
+
+    /** 呼ばれた回数を数える、サインインを待つ代わりの関数を作る。 */
+    function createWaitForUserSignIn() {
+        const waitForUserSignIn = async () => {
+            waitForUserSignIn.callCount += 1;
+        };
+        waitForUserSignIn.callCount = 0;
+        return waitForUserSignIn;
+    }
+
+    test('サインイン済みなら、サインインを待たずに、1 度の取得の結果を返す', async () => {
+        const fetchOnce = createFetchOnce([['B000000001']]);
+        const waitForUserSignIn = createWaitForUserSignIn();
+
+        assert.deepEqual(await fetchAfterSignInIfNeeded(fetchOnce, waitForUserSignIn), ['B000000001']);
+        assert.deepEqual([fetchOnce.callCount, waitForUserSignIn.callCount], [1, 0]);
+    });
+
+    test('サインインが要ると分かったら、サインインを待ってから、もう 1 度取得して、その結果を返す（R-即時-6）', async () => {
+        const fetchOnce = createFetchOnce([new KindleSignInRequiredError('サインインが要ります'), ['B000000001']]);
+        const waitForUserSignIn = createWaitForUserSignIn();
+
+        assert.deepEqual(await fetchAfterSignInIfNeeded(fetchOnce, waitForUserSignIn), ['B000000001']);
+        assert.deepEqual([fetchOnce.callCount, waitForUserSignIn.callCount], [2, 1]);
+    });
+
+    test('サインインのほかの理由で取得に失敗したら、サインインを待たずに、その例外を投げる', async () => {
+        const fetchOnce = createFetchOnce([new KindleResponseFormatError('画面の作りが変わりました')]);
+        const waitForUserSignIn = createWaitForUserSignIn();
+
+        await assert.rejects(fetchAfterSignInIfNeeded(fetchOnce, waitForUserSignIn), KindleResponseFormatError);
+        assert.deepEqual([fetchOnce.callCount, waitForUserSignIn.callCount], [1, 0]);
+    });
+
+    test('サインインが終わらなかったら、取得をやり直さずに、その例外を投げる', async () => {
+        const fetchOnce = createFetchOnce([new KindleSignInRequiredError('サインインが要ります')]);
+        const signInFailure = new KindleSignInRequiredError('ウィンドウが閉じられました');
+
+        await assert.rejects(fetchAfterSignInIfNeeded(fetchOnce, async () => {
+            throw signInFailure;
+        }), error => error === signInFailure);
+        assert.equal(fetchOnce.callCount, 1);
+    });
+
+    test('サインインの後の取得でも、サインインが要ると分かったら、待つのを繰り返さずに、その例外を投げる', async () => {
+        const fetchOnce = createFetchOnce([new KindleSignInRequiredError('1 度目'), new KindleSignInRequiredError('2 度目')]);
+        const waitForUserSignIn = createWaitForUserSignIn();
+
+        await assert.rejects(fetchAfterSignInIfNeeded(fetchOnce, waitForUserSignIn), { message: '2 度目' });
+        assert.deepEqual([fetchOnce.callCount, waitForUserSignIn.callCount], [2, 1]);
+    });
 });
