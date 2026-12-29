@@ -187,7 +187,7 @@ book_logs/
 │   │   ├── book-count-view.js # 蔵書の冊数の表示
 │   │   ├── book-list-view.js # 本の一覧（検索、絞り込み、並び順、ページ、表示の設定）
 │   │   ├── book-card.js   # 一覧とシリーズ詳細に並べる、本とシリーズのカード
-│   │   ├── date-text.js   # 時刻を、画面に出す日付の文字にする
+│   │   ├── date-text.js   # 本の購入日を、画面に出す文字にする
 │   │   ├── pagination-view.js # 一覧のページ送り
 │   │   ├── book-drag-reorder.js # 一覧の本の、ドラッグでの並べ替え
 │   │   ├── book-detail-view.js # 本の詳細（表示、編集、メモ、削除）

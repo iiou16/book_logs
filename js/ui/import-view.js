@@ -4,7 +4,7 @@
 import { KindleFileFormatError } from '../adapters/errors.js';
 import { readKindleFile } from '../adapters/kindle-file-parser.js';
 import { createExistingBookChecker, importKindleBooks } from '../usecases/import-books.js';
-import { formatDate } from './date-text.js';
+import { formatAcquiredDate } from './date-text.js';
 import { showMessage } from './dialogs.js';
 import { html, setHtml } from './html.js';
 
@@ -114,7 +114,7 @@ class ImportView {
                 <div class="book-selection-info">
                     <div class="book-selection-title">${book.title} ${isExistingBook ? '(既にインポート済み)' : ''}</div>
                     <div class="book-selection-author">${book.authors}</div>
-                    <div class="book-selection-meta">${formatDate(book.acquiredTime)}</div>
+                    <div class="book-selection-meta">${formatAcquiredDate(book.acquiredTime)}</div>
                 </div>
             </div>
         `)}`);

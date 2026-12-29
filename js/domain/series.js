@@ -504,7 +504,7 @@ class SeriesManager {
 }
 
 /**
- * シリーズの巻のうち、巻数で前後を決められるもの。
+ * シリーズの巻のうち、最初の巻や最新刊を選ぶ候補にする巻。
  * @param {SeriesInfo} series - 巻が巻数の小さい順に並んだシリーズ
  * @returns {Array<{book: Object, volumeNumber: number|null}>} 巻数のある巻。巻数の小さい順。
  *     どの巻にも巻数がなければ、すべての巻
