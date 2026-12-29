@@ -13,6 +13,7 @@ const REPOSITORY_ROOT = path.resolve(import.meta.dirname, '..');
 const STATUS_FILE = path.join('data', 'kindle-fetch-status.json');
 /** 写した main.mjs が終わるのを待つ時間の上限（ミリ秒）。打ち切りが働かずに終わらないとき、テストを止めないためである */
 const RUN_MAIN_TIMEOUT_MS = 30 * 1000;
+const MILLISECONDS_PER_SECOND = 1000;
 
 /**
  * 入口のスクリプトを写した、このテストだけのフォルダを作る。テストが終わったら消す。
@@ -160,6 +161,17 @@ describe('scripts/fetch-kindle-library.sh', () => {
         });
     }
 
+    test('スクリプトが固まって、制限時間を過ぎても終わらなければ、外から止めて、終了コード 1 で終わり、失敗を記録する', t => {
+        const root = createScriptCopy(t);
+        const nodeBin = path.join(root, 'hanging-node');
+        fs.writeFileSync(nodeBin, '#!/bin/bash\nif [ "$1" = "-e" ]; then exit 0; fi\nexec sleep 60\n', { mode: 0o755 });
+
+        const result = runShellEntry(root, ['fetch'], { KINDLE_NODE_BIN: nodeBin, KINDLE_FETCH_TIME_LIMIT_SECONDS: '1' });
+
+        assert.equal(result.status, 1);
+        assert.match(readStatus(root).errorMessage, /自分でも終われなかったので、外から止めました/);
+    });
+
     test('login のときも、制限時間が正しくなければ、スクリプトを呼ばずに、終了コード 1 で終わる。取得の失敗としては記録しない', t => {
         const root = createScriptCopy(t);
         const { nodeBin, argumentsFile } = createFakeNode(root, { versionCheckExitCode: 0, exitCode: 0 });
@@ -251,6 +263,7 @@ describe('scripts/kindle-fetch/main.mjs', () => {
     test('ブラウザの起動が終わらなければ、制限時間で打ち切って、終了コード 1 で終わり、時間切れを失敗として記録する', t => {
         const root = createScriptCopy(t);
         replaceBrowserWithHangingOne(root);
+        const startedAtMs = performance.now();
 
         const result = runMain(root, [
             'fetch', '--profile-dir', path.join(root, 'profile'), '--books-file', path.join(root, 'data', 'kindle.json'),
@@ -258,9 +271,11 @@ describe('scripts/kindle-fetch/main.mjs', () => {
         ]);
 
         assert.equal(result.status, 1);
+        // 秒をミリ秒に直し忘れると、指定した時間を待たずに打ち切ってしまう
+        assert.ok(performance.now() - startedAtMs >= MILLISECONDS_PER_SECOND, '指定した 1 秒を待たずに打ち切った');
         const status = readStatus(root);
         assert.equal(status.succeeded, false);
-        assert.match(status.errorMessage, /制限時間（1 秒）のうちに終わらなかった/);
+        assert.match(status.errorMessage, /制限時間（1 秒）のうちに終わらなかった.*問い合わせは 0 回まで/);
         assert.equal(fs.existsSync(path.join(root, 'data', 'kindle.json')), false);
     });
 

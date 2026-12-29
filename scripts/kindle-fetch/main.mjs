@@ -100,7 +100,7 @@ async function runFetch(options, attemptedAt) {
         () => fetchEntries(previousEntries),
         options.timeLimitSeconds * MILLISECONDS_PER_SECOND,
         () => new KindleFetchTimeLimitError(
-            `一覧の取得が、制限時間（${options.timeLimitSeconds} 秒）のうちに終わらなかったので、打ち切りました。`
+            `一覧の取得が、制限時間（${options.timeLimitSeconds} 秒）のうちに終わらなかったので、打ち切りました（一覧の問い合わせは ${requestCount} 回まで送りました）。`
             + 'もう一度試しても同じなら、「./scripts/fetch-kindle-library.sh fetch --headed」でブラウザの画面を出して、どこで止まるかを確かめてください。'
             + '制限時間は、.env の KINDLE_FETCH_TIME_LIMIT_SECONDS で変えられます'
         )
