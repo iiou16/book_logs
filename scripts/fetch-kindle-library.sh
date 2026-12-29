@@ -1,12 +1,16 @@
 #!/bin/bash
 # Kindle の購入済みの本の一覧を Amazon から取得し、kindle.json として保存する。
 # アプリは起動時に data/kindle.json を読み、新しい本を蔵書に足す。
+# 画面の「Kindle を今すぐ取得」のボタンが押されたときは、ローカルサーバーが fetch --sign-in-if-needed で呼ぶ。
 #
 # 使い方:
 #   scripts/fetch-kindle-library.sh login            # 初回と、サインインの期限が切れたとき。ブラウザが開くのでサインインする
-#   scripts/fetch-kindle-library.sh fetch            # 一覧を取得する。タスクスケジューラや cron から、1 日 1 回ほど呼ぶ。
+#   scripts/fetch-kindle-library.sh fetch            # 一覧を取得する。
 #                                                    # 前に取得した kindle.json があれば、そこにない本だけを問い合わせる
 #   scripts/fetch-kindle-library.sh fetch --headed   # ブラウザの画面を出して取得する（うまく取得できないときの確認用）
+#   scripts/fetch-kindle-library.sh fetch --sign-in-if-needed
+#                                                    # サインインが要るときは、ブラウザの画面を出してサインインを待ち、取得を続ける。
+#                                                    # 画面の前に人がいるとき用。ローカルサーバーは、これで呼ぶ
 #
 # 保存するもの:
 #   kindle.json                     本の一覧。BOOKSHELF_DATA_DIR があればその中、なければ data/ に書く
@@ -16,7 +20,8 @@
 #   BOOKSHELF_DATA_DIR   個人データの保存先
 #   KINDLE_PROFILE_DIR   サインインの情報を持つ、ブラウザのプロファイルのフォルダ（既定 ~/.local/share/book_logs/kindle-profile）。
 #                        同期フォルダやリポジトリの中には置かない
-#   KINDLE_NODE_BIN      node の場所（既定 node）。定期実行では PATH が通っていないことがあるので、そのときに絶対パスで書く
+#   KINDLE_NODE_BIN      node の場所（既定 node）。ローカルサーバーを systemd のサービスとして動かしているときなど、
+#                        node に PATH が通っていないときに、絶対パスで書く
 
 set -euo pipefail
 
@@ -32,7 +37,7 @@ REQUIRED_NODE_MAJOR=22
 # scripts/kindle-fetch/main.mjs が、引数の誤りのときに返す終了コード
 EXIT_CODE_INVALID_ARGUMENTS=2
 
-# login のほかは定期実行から呼ばれうるので、失敗を記録する対象にする。引数を書き間違えた定期実行も、対象に入る
+# login のほかは、失敗を記録する対象にする。引数を書き間違えた呼び出しも、取得のつもりかもしれないので、対象に入る
 IS_LOGIN=false
 for ARGUMENT in "$@"; do
     if [ "$ARGUMENT" = "login" ]; then
@@ -40,7 +45,7 @@ for ARGUMENT in "$@"; do
     fi
 done
 
-# 定期実行の失敗は誰も見ていないので、node に任せられない失敗も、アプリの画面で気づけるように記録する。
+# ローカルサーバーから呼ばれたときは、ここの表示を利用者が見ていないので、node に任せられない失敗も、アプリの画面で気づけるように記録する。
 # 記録の形は js/domain/kindle-fetch-status.js に合わせる。
 # 理由の文には、引用符や環境ごとの値を入れない。記録が JSON として読めなくなるためである
 record_failure() {
@@ -73,6 +78,6 @@ EXIT_CODE=0
 
 # 引数の誤りは、node の側では記録の場所が分からないことがあるので、ここで記録する
 if [ "$EXIT_CODE" -eq "$EXIT_CODE_INVALID_ARGUMENTS" ]; then
-    record_failure "スクリプトの引数が正しくありません。定期実行の設定で、fetch を指定しているかを確かめてください"
+    record_failure "スクリプトの引数が正しくありません。login か fetch を指定しているかを確かめてください"
 fi
 exit "$EXIT_CODE"

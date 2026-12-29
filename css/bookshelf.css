@@ -1126,6 +1126,15 @@ body {
     color: white !important;
 }
 
+/* 押せないボタンは、押せないことが分かる見た目にし、マウスを乗せても変えない */
+.management-buttons .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+    background-color: #3498db;
+}
+
 .management-buttons .btn-danger {
     margin: 0;
     background-color: #e74c3c;

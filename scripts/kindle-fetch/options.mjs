@@ -11,6 +11,8 @@ const COMMANDS = Object.freeze(['login', 'fetch']);
  * @property {string} booksFile - 本の一覧を書き出すファイル（kindle.json）
  * @property {string} statusFile - 取得の結果を記録するファイル（kindle-fetch-status.json）
  * @property {boolean} headed - fetch でも、ブラウザの画面を出して動かすか
+ * @property {boolean} signInIfNeeded - fetch で、サインインが要ると分かったときに、ブラウザの画面を出して、
+ *     利用者がサインインを終えるのを待ってから取得を続けるか。画面の前に利用者がいるときにだけ指定する
  */
 
 /**
@@ -33,7 +35,8 @@ function readOptions(argv) {
                 'profile-dir': { type: 'string' },
                 'books-file': { type: 'string' },
                 'status-file': { type: 'string' },
-                headed: { type: 'boolean', default: false }
+                headed: { type: 'boolean', default: false },
+                'sign-in-if-needed': { type: 'boolean', default: false }
             }
         });
     } catch (error) {
@@ -57,7 +60,8 @@ function readOptions(argv) {
         profileDir: parsed.values['profile-dir'],
         booksFile: parsed.values['books-file'],
         statusFile: parsed.values['status-file'],
-        headed: parsed.values.headed
+        headed: parsed.values.headed,
+        signInIfNeeded: parsed.values['sign-in-if-needed']
     };
 }
 

@@ -1,8 +1,11 @@
-"""HTTP の要求を受け付ける。/api/ 以下は保存の API、それ以外はファイルの配信。"""
+"""HTTP の要求を受け付ける。/api/ 以下は保存と Kindle の本の一覧の取得の API、それ以外はファイルの配信。"""
 
+import ipaddress
 import sys
 import traceback
 from collections.abc import Callable, Set
+from dataclasses import dataclass
+from datetime import datetime
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
@@ -10,6 +13,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from server.adapters.json_payload import (
+    kindle_fetch_result_to_json,
     known_kindle_book_ids_to_json,
     loaded_snapshot_to_json,
     parse_known_kindle_book_ids_body,
@@ -21,10 +25,14 @@ from server.adapters.json_text import JsonTextError, parse_json_text, to_json_te
 from server.domain.errors import (
     DatabaseAccessError,
     InvalidStoredDataError,
+    KindleFetchInProgressError,
+    KindleFetchLaunchError,
+    KindleFetchTooSoonError,
     StoreAlreadyInitializedError,
     StoreConflictError,
     StoreNotInitializedError,
 )
+from server.usecases.kindle_fetch import KindleFetchService
 from server.usecases.ports import LibraryStore
 from server.web.host_check import (
     HostCheck,
@@ -38,6 +46,7 @@ API_PATH_PREFIX = "/api/"
 LIBRARY_PATH = "/api/library"
 IMPORT_PATH = "/api/import"
 KNOWN_KINDLE_BOOK_IDS_PATH = "/api/known-kindle-book-ids"
+KINDLE_FETCH_PATH = "/api/kindle-fetch"
 
 JSON_CONTENT_TYPE = "application/json"
 HTML_CONTENT_TYPE = "text/html"
@@ -64,8 +73,72 @@ class ApiFailure(Exception):
         self.message = message
 
 
+@dataclass(frozen=True)
+class ApiServices:
+    """API が使う処理。
+
+    Attributes:
+        store: 蔵書・ユーザーデータ・確かめ済みの Kindle の本の ID の保存先。
+        kindle_fetch: Kindle の本の一覧の取得。
+        get_now: 今の日時を、タイムゾーンつきで返す関数。取得を始めた日時を、画面に伝えるのに使う。
+    """
+
+    store: LibraryStore
+    kindle_fetch: KindleFetchService
+    get_now: Callable[[], datetime]
+
+
+def is_loopback_address(address: str) -> bool:
+    """アドレスが、この PC 自身を指すかを返す。
+
+    Args:
+        address: IPv4 か IPv6 のアドレス。IPv6 の形で書いた IPv4（`::ffff:127.0.0.1`）も受け付ける。
+
+    Returns:
+        この PC 自身を指すアドレス（`127.0.0.1`、`::1` など）なら True。
+
+    Raises:
+        ValueError: アドレスとして読めないとき。
+    """
+    parsed = ipaddress.ip_address(address)
+    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
+        return parsed.ipv4_mapped.is_loopback
+    return parsed.is_loopback
+
+
+def is_local_client(client_address: str, server_side_address: str) -> bool:
+    """要求が、この PC の中から届いたかを返す。
+
+    Args:
+        client_address: 接続元のアドレス。
+        server_side_address: その接続を受けた、この PC の側のアドレス。
+
+    Returns:
+        接続元が、この PC 自身を指すアドレスか、接続を受けたアドレスと同じなら True。
+        この PC のページを LAN のアドレスで開くと、接続元は、接続を受けたのと同じ LAN のアドレスになる。
+
+    Raises:
+        ValueError: 接続元が、アドレスとして読めないとき。
+    """
+    return client_address == server_side_address or is_loopback_address(client_address)
+
+
+def _require_local_client(client_address: str, server_side_address: str) -> None:
+    """要求が、この PC の中から届いたことを確かめる。
+
+    Raises:
+        ApiFailure: 要求が、この PC の外の端末から届いたとき。
+    """
+    if not is_local_client(client_address, server_side_address):
+        raise ApiFailure(
+            HTTPStatus.FORBIDDEN,
+            "forbidden_remote_client",
+            "Kindle の本の一覧の取得は、サーバーを動かしている PC で開いたページからだけ始められます",
+        )
+
+
 def _to_api_failure(error: Exception) -> ApiFailure | None:
-    """保存の処理が投げた例外を、応答の内容に変える。想定していない例外なら None。"""
+    """API の処理が投げた例外を、応答の内容に変える。想定していない例外なら None。"""
     if isinstance(error, InvalidStoredDataError):
         return ApiFailure(HTTPStatus.BAD_REQUEST, INVALID_REQUEST, str(error))
     if isinstance(error, StoreNotInitializedError):
@@ -76,16 +149,22 @@ def _to_api_failure(error: Exception) -> ApiFailure | None:
         return ApiFailure(HTTPStatus.CONFLICT, "conflict", str(error))
     if isinstance(error, DatabaseAccessError):
         return ApiFailure(HTTPStatus.INTERNAL_SERVER_ERROR, "database_error", str(error))
+    if isinstance(error, KindleFetchInProgressError):
+        return ApiFailure(HTTPStatus.CONFLICT, "kindle_fetch_in_progress", str(error))
+    if isinstance(error, KindleFetchTooSoonError):
+        return ApiFailure(HTTPStatus.TOO_MANY_REQUESTS, "kindle_fetch_too_soon", str(error))
+    if isinstance(error, KindleFetchLaunchError):
+        return ApiFailure(HTTPStatus.INTERNAL_SERVER_ERROR, "kindle_fetch_launch_error", str(error))
     return None
 
 
 class BookLogRequestHandler(SimpleHTTPRequestHandler):
-    """ファイルの配信に、保存の API を足した要求の受け付け。
+    """ファイルの配信に、API を足した要求の受け付け。
 
-    `create_request_handler_class` が作る子クラスを使うこと。このクラスは保存先を持たない。
+    `create_request_handler_class` が作る子クラスを使うこと。このクラスは、API が使う処理を持たない。
     """
 
-    store: LibraryStore
+    services: ApiServices
     allowed_host_names: Set[str]
 
     def do_GET(self) -> None:  # noqa: N802 - 親クラスが決めている名前
@@ -173,6 +252,7 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
                 "GET": self._get_known_kindle_book_ids,
                 "PUT": self._put_known_kindle_book_ids,
             },
+            KINDLE_FETCH_PATH: {"POST": self._post_kindle_fetch},
         }
         path = self._request_path()
         if path not in handlers:
@@ -184,19 +264,28 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
         return handlers[path][method]()
 
     def _get_library(self) -> dict[str, Any]:
-        return loaded_snapshot_to_json(self.store.load_or_none())
+        return loaded_snapshot_to_json(self.services.store.load_or_none())
 
     def _put_library(self) -> dict[str, Any]:
-        return revision_to_json(self.store.save(parse_snapshot_changes(self._read_json_body())))
+        return revision_to_json(self.services.store.save(parse_snapshot_changes(self._read_json_body())))
 
     def _post_import(self) -> dict[str, Any]:
-        return revision_to_json(self.store.import_snapshot(parse_snapshot_import(self._read_json_body())))
+        return revision_to_json(self.services.store.import_snapshot(parse_snapshot_import(self._read_json_body())))
 
     def _get_known_kindle_book_ids(self) -> dict[str, Any]:
-        return known_kindle_book_ids_to_json(self.store.load_known_kindle_book_ids_or_none())
+        return known_kindle_book_ids_to_json(self.services.store.load_known_kindle_book_ids_or_none())
 
     def _put_known_kindle_book_ids(self) -> None:
-        self.store.save_known_kindle_book_ids(parse_known_kindle_book_ids_body(self._read_json_body()))
+        self.services.store.save_known_kindle_book_ids(parse_known_kindle_book_ids_body(self._read_json_body()))
+
+    def _post_kindle_fetch(self) -> dict[str, Any]:
+        """Kindle の本の一覧を取得し、終わってから結果を返す。取得を始めないときは、理由を表す例外を投げる。"""
+        # ほかの端末から開けるように待ち受けていても、この PC の利用者の Amazon のサインインを使う取得は、ほかの端末に起動させない
+        _require_local_client(self.client_address[0], self.connection.getsockname()[0])
+        # 本文の中身は使わない。ほかのサイトのページが、確かめの要求（preflight）なしには送れない形の要求だけを受け付けるために読む
+        self._read_json_body()
+        started_at = self.services.get_now()
+        return kindle_fetch_result_to_json(self.services.kindle_fetch.fetch_now(), started_at)
 
     def _check_host_and_log_rejection(self) -> HostCheck:
         """要求の Host を確かめる。受け付けない Host なら、サーバーの記録に残す。
@@ -293,12 +382,12 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
 
 
 def create_request_handler_class(
-    store: LibraryStore, static_root: Path, allowed_host_names: Set[str]
+    services: ApiServices, static_root: Path, allowed_host_names: Set[str]
 ) -> type[BookLogRequestHandler]:
-    """保存先と、配るファイルの置き場所を決めた、要求の受け付けのクラスを作る。
+    """API が使う処理と、配るファイルの置き場所を決めた、要求の受け付けのクラスを作る。
 
     Args:
-        store: API が読み書きする保存先。
+        services: API が使う処理。
         static_root: 配るファイルの置き場所。このフォルダより上のファイルは配らない。
         allowed_host_names: このサーバーを開くときに使ってよい名前とアドレス（小文字。IPv6 は角かっこなし）。
             要求の Host がこれ以外の名前なら断る。
@@ -311,6 +400,6 @@ def create_request_handler_class(
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, directory=str(static_root), **kwargs)
 
-    ConfiguredRequestHandler.store = store
+    ConfiguredRequestHandler.services = services
     ConfiguredRequestHandler.allowed_host_names = allowed_host_names
     return ConfiguredRequestHandler

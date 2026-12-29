@@ -35,3 +35,15 @@ class BackupError(BookLogServerError, RuntimeError):
 
 class ServerStartError(BookLogServerError, RuntimeError):
     """サーバーを起動できなかったことを表す（引数の誤り、待ち受けの失敗など）。"""
+
+
+class KindleFetchInProgressError(BookLogServerError, RuntimeError):
+    """Kindle の本の一覧の取得が動いている途中に、もう 1 つの取得を始めようとしたことを表す。"""
+
+
+class KindleFetchTooSoonError(BookLogServerError, RuntimeError):
+    """前の Kindle の本の一覧の取得から、決めた間隔が空かないうちに、次の取得を始めようとしたことを表す。"""
+
+
+class KindleFetchLaunchError(BookLogServerError, RuntimeError):
+    """Kindle の本の一覧を取得するスクリプトを、起動できなかったことを表す。"""

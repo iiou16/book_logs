@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { InvalidKindleFetchStatusError } from '../js/domain/errors.js';
 import {
-    createFailedFetchStatus, createSucceededFetchStatus, parseKindleFetchStatus
+    createFailedFetchStatus, createSucceededFetchStatus, isFailureRecordedSince, parseKindleFetchStatus
 } from '../js/domain/kindle-fetch-status.js';
 
 const ATTEMPTED_AT = new Date('2026-12-24T04:00:00.000Z');
@@ -42,4 +42,37 @@ describe('parseKindleFetchStatus', () => {
             assert.throws(() => parseKindleFetchStatus(value), InvalidKindleFetchStatusError);
         });
     }
+});
+
+describe('isFailureRecordedSince', () => {
+    const STARTED_AT = new Date('2026-12-29T04:00:10.500Z');
+    const REASON = 'サインインの期限が切れています';
+
+    test('取得を始めさせた後の失敗の記録なら true を返す', () => {
+        const status = createFailedFetchStatus(new Date('2026-12-29T04:00:11.000Z'), REASON);
+
+        assert.equal(isFailureRecordedSince(status, STARTED_AT), true);
+    });
+
+    test('秒より下を切り捨てて書かれた、同じ秒の失敗の記録も true を返す', () => {
+        const status = createFailedFetchStatus(new Date('2026-12-29T04:00:10.000Z'), REASON);
+
+        assert.equal(isFailureRecordedSince(status, STARTED_AT), true);
+    });
+
+    test('取得を始めさせる前の失敗の記録（前の取得の記録）なら false を返す', () => {
+        const status = createFailedFetchStatus(new Date('2026-12-29T04:00:09.999Z'), REASON);
+
+        assert.equal(isFailureRecordedSince(status, STARTED_AT), false);
+    });
+
+    test('成功の記録なら、取得を始めさせた後のものでも false を返す', () => {
+        const status = createSucceededFetchStatus(new Date('2026-12-29T04:00:11.000Z'), 10);
+
+        assert.equal(isFailureRecordedSince(status, STARTED_AT), false);
+    });
+
+    test('記録がなければ false を返す', () => {
+        assert.equal(isFailureRecordedSince(null, STARTED_AT), false);
+    });
 });

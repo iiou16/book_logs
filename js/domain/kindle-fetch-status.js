@@ -55,4 +55,26 @@ function parseKindleFetchStatus(value) {
     );
 }
 
-export { createSucceededFetchStatus, createFailedFetchStatus, parseKindleFetchStatus };
+/** 1 秒のミリ秒数 */
+const MILLISECONDS_PER_SECOND = 1000;
+
+/**
+ * 記録が、ある時刻より後に試みた取得の、失敗の記録かを返す。
+ *
+ * 取得が失敗したと分かっているときに、その失敗が記録に書かれたか（記録にある理由を、今回の失敗の理由として見せてよいか）を見分けるのに使う。
+ * 記録の日時は、秒より下を切り捨てて書かれることがあるので、秒の単位で比べる。
+ *
+ * @param {KindleFetchStatus|null} statusOrNull - 読んだ記録。記録がなければ null
+ * @param {Date} startedAt - 取得を始めた時刻。記録の日時と同じ時計（記録を書く PC の時計）で測ったものであること
+ * @returns {boolean} 記録が失敗の記録で、その日時が startedAt と同じ秒か、それより後なら true。
+ *     記録がないとき、成功の記録のとき、startedAt より前の記録のときは false
+ */
+function isFailureRecordedSince(statusOrNull, startedAt) {
+    if (statusOrNull === null || statusOrNull.succeeded) {
+        return false;
+    }
+    const startedSecond = Math.floor(startedAt.getTime() / MILLISECONDS_PER_SECOND) * MILLISECONDS_PER_SECOND;
+    return Date.parse(statusOrNull.attemptedAt) >= startedSecond;
+}
+
+export { createSucceededFetchStatus, createFailedFetchStatus, parseKindleFetchStatus, isFailureRecordedSince };

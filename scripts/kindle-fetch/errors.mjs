@@ -1,11 +1,11 @@
 // Kindle の本の一覧を取得するスクリプトの、失敗を表す例外
 
 /**
- * Amazon にサインインしていない、またはサインインの期限が切れていることを表す。
+ * Amazon にサインインしていない、サインインの期限が切れている、またはサインインをやり直そうとして終わらなかったことを表す。
  */
 class KindleSignInRequiredError extends Error {
     /**
-     * @param {string} message - どこで分かったかと、サインインし直す方法を含むメッセージ
+     * @param {string} message - 何が起きたかと、サインインし直す方法を含むメッセージ
      */
     constructor(message) {
         super(message);
@@ -109,14 +109,15 @@ function createBrowserLaunchError(error, headless) {
     const message = error instanceof Error ? error.message : String(error);
     if (!headless && MISSING_DISPLAY_PATTERN.test(message)) {
         return new KindleBrowserLaunchError(
-            'ブラウザの画面を出せません。画面を出す仕組み（WSL なら WSLg）が動いていません。'
-            + 'WSL なら、Windows の側で「wsl --shutdown」を実行して WSL を起動し直してから、もう一度実行してください',
+            'ブラウザの画面を出せません。画面を出す仕組み（WSL なら WSLg）が動いていないか、画面を出す先（DISPLAY）が分かりません。'
+            + 'WSL なら、Windows の側で「wsl --shutdown」を実行して WSL を起動し直してから、もう一度実行してください。'
+            + 'サーバーを systemd のサービスとして動かしているときは、.env に DISPLAY を書いて、サービスを起動し直してください',
             { cause: error }
         );
     }
     return new KindleBrowserLaunchError(
         `ブラウザを起動できません（${message.split('\n')[0]}）。「npx playwright install chromium」を実行したかと、`
-        + '同じプロファイルをほかのブラウザが使っていないかを確かめてください',
+        + '同じプロファイルをほかのブラウザが使っていないか（login の最中や、ほかの取得の途中ではないか）を確かめてください',
         { cause: error }
     );
 }

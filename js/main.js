@@ -4,6 +4,7 @@ import {
     fetchLibraryFileOrNull
 } from './adapters/data-file-source.js';
 import { GoogleBooksClient } from './adapters/google-books-client.js';
+import { requestKindleFetch } from './adapters/kindle-fetch-client.js';
 import { KnownKindleBooksStore } from './adapters/known-kindle-books-store.js';
 import { LegacyBrowserStorage } from './adapters/legacy-browser-storage.js';
 import { ServerLibraryRepository } from './adapters/server-library-repository.js';
@@ -27,6 +28,7 @@ import { BookshelfSelectorView } from './ui/bookshelf-selector-view.js';
 import { DataTransferView } from './ui/data-transfer-view.js';
 import { ImportView } from './ui/import-view.js';
 import { KindleAutoImportView } from './ui/kindle-auto-import-view.js';
+import { KindleFetchNowView } from './ui/kindle-fetch-now-view.js';
 import { LazyImageLoader } from './ui/lazy-image-loader.js';
 import { LegacyDataNoticeView } from './ui/legacy-data-notice-view.js';
 import { notifyIfOperationFailed } from './ui/operation-failure-notice.js';
@@ -60,6 +62,7 @@ import { hideLoading, showStartupError } from './ui/startup-view.js';
  * @property {DataTransferView} [dataTransferView]
  * @property {ImportView} [importView]
  * @property {KindleAutoImportView} [kindleAutoImportView]
+ * @property {KindleFetchNowView} [kindleFetchNowView]
  * @property {LegacyDataNoticeView} [legacyDataNoticeView]
  * @property {AddBookView} [addBookView]
  */
@@ -200,7 +203,7 @@ function createBookshelfViews(parts) {
 }
 
 /**
- * 共有ページ、データの出し入れ、Kindle の取り込み（手で選ぶ画面と、起動時の自動の取り込み）、
+ * 共有ページ、データの出し入れ、Kindle の取り込み（手で選ぶ画面、自動の取り込み、一覧を今すぐ取得するボタン）、
  * ブラウザに残っているデータの知らせ、本を手で足す画面を作る。
  * 前提: createBookViews を呼び終えていること。
  * @param {AppParts} parts
@@ -229,6 +232,11 @@ function createTransferViews(parts) {
         fetchKindleFetchStatusOrNull,
         getNow,
         onImported: refreshBookList
+    });
+    parts.kindleFetchNowView = new KindleFetchNowView({
+        requestKindleFetch: () => requestKindleFetch(fetchFromServer),
+        importFetchedBooks: failedFetchStartedAtOrNull => parts.kindleAutoImportView.run(failedFetchStartedAtOrNull),
+        showMessages: messages => parts.kindleAutoImportView.showMessages(messages)
     });
     parts.legacyDataNoticeView = new LegacyDataNoticeView({
         legacyStorage: legacySources.legacyStorage,
@@ -262,6 +270,7 @@ function bindControls(parts) {
     parts.dataTransferView.bindControls();
     parts.importView.bindControls();
     parts.kindleAutoImportView.bindControls();
+    parts.kindleFetchNowView.bindControls();
     parts.legacyDataNoticeView.bindControls();
     parts.addBookView.bindControls();
     parts.bookshelfSelectorView.bindControls();
@@ -296,8 +305,9 @@ async function startApp() {
     parts.bookshelfOverviewView.render();
     parts.legacyDataNoticeView.showIfNeeded();
     // 自動の取り込みに失敗しても、読み込めた蔵書は見られるように、終わるのを待たずに起動を終える。
-    // 失敗は、自動の取り込みが知らせの欄に出したうえで、window の unhandledrejection に届く
-    parts.kindleAutoImportView.run();
+    // 失敗は、自動の取り込みが知らせの欄に出したうえで、window の unhandledrejection に届く。
+    // 取り込みが 2 つ同時に動かないように、成功でも失敗でも、終わってから「今すぐ取得」のボタンを押せるようにする
+    parts.kindleAutoImportView.run(null).finally(() => parts.kindleFetchNowView.enable());
 }
 
 window.addEventListener('error', event => notifyIfOperationFailed(event.error));

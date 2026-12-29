@@ -4,10 +4,12 @@ import http.client
 import json
 import socket
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator, Mapping, Set
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -19,13 +21,22 @@ from server.adapters.sqlite_library_store import SqliteLibraryStore
 from server.domain.errors import (
     DatabaseAccessError,
     InvalidStoredDataError,
+    KindleFetchLaunchError,
     StoreAlreadyInitializedError,
     StoreConflictError,
     StoreNotInitializedError,
 )
 from server.domain.stored_data import LoadedSnapshot, SnapshotChanges, SnapshotImport, StoredSnapshot
-from server.usecases.ports import LibraryStore
-from server.web.http_handler import MAX_REQUEST_BODY_BYTES, create_request_handler_class
+from server.usecases.kindle_fetch import KindleFetchService
+from server.usecases.ports import KindleFetchCommand, LibraryStore
+from server.web.http_handler import (
+    MAX_REQUEST_BODY_BYTES,
+    ApiServices,
+    BookLogRequestHandler,
+    create_request_handler_class,
+    is_local_client,
+    is_loopback_address,
+)
 
 LOOPBACK_HOST = "127.0.0.1"
 REQUEST_TIMEOUT_SECONDS = 10
@@ -58,6 +69,19 @@ EMOJI = "\U0001f600"
 """JSON では、対になったサロゲート（\\ud83d\\ude00）で書ける絵文字。"""
 TOO_MANY_DIGITS = 5000
 """Python が、文字列から整数に読むのを断る桁数（既定の上限は 4300 桁）。"""
+KINDLE_FETCH_PATH = "/api/kindle-fetch"
+KINDLE_FETCH_LAUNCH_FAILURE_MESSAGE = "取得のスクリプトを起動できません（テスト用の失敗）"
+KINDLE_FETCH_MIN_INTERVAL_SECONDS = 3600
+"""テストの間には過ぎない、取得と取得の間隔。"""
+NO_INTERVAL = 0
+ADDRESS_OUTSIDE_THIS_PC = "192.0.2.10"
+LAN_ADDRESS_OF_THIS_PC = "192.168.1.5"
+KINDLE_FETCH_STARTED_AT = datetime(2026, 12, 1, 4, 0, 0, 123000, tzinfo=UTC)
+"""サーバーの時計が返す日時。取得を始めた日時として、応答に入る。"""
+KINDLE_FETCH_STARTED_AT_TEXT = "2026-12-01T04:00:00.123+00:00"
+"""この PC の外の端末のアドレスの例（文書用に取ってあるアドレス）。"""
+WAIT_TIMEOUT_SECONDS = 10
+"""別スレッドの取得が、始まるのと終わるのを待つ時間の上限。"""
 
 
 @dataclass(frozen=True)
@@ -109,6 +133,47 @@ class RaisingLibraryStore:
 
     def save_known_kindle_book_ids(self, book_ids: tuple[str, ...]) -> None:
         raise self._error
+
+
+class FakeKindleFetchCommand:
+    """呼ばれた回数を数え、決めた結果を返す取得の処理。Amazon には問い合わせない。"""
+
+    def __init__(self, succeeded: bool) -> None:
+        self._succeeded = succeeded
+        self.run_count = 0
+
+    def run(self) -> bool:
+        self.run_count += 1
+        return self._succeeded
+
+
+class UnlaunchableKindleFetchCommand:
+    """起動できない取得の処理。"""
+
+    def run(self) -> bool:
+        raise KindleFetchLaunchError(KINDLE_FETCH_LAUNCH_FAILURE_MESSAGE)
+
+
+class BlockingKindleFetchCommand:
+    """止められるまで終わらない取得の処理。取得の途中の状態を作るのに使う。"""
+
+    def __init__(self) -> None:
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def run(self) -> bool:
+        self.started.set()
+        assert self.release.wait(timeout=WAIT_TIMEOUT_SECONDS)
+        return True
+
+
+def _api_services(library_store: LibraryStore, command: KindleFetchCommand, min_interval_seconds: int) -> ApiServices:
+    """API が使う部品を、決まった日時を返す時計で組み立てる。"""
+    return ApiServices(
+        store=library_store,
+        kindle_fetch=KindleFetchService(command, min_interval_seconds, time.monotonic),
+        get_now=lambda: KINDLE_FETCH_STARTED_AT,
+    )
 
 
 def _send(
@@ -234,7 +299,7 @@ class StartServer(Protocol):
     def __call__(
         self, library_store: LibraryStore, allowed_host_names: Set[str] = ONLY_LOOPBACK_ADDRESS
     ) -> ServerAddress:
-        """別スレッドでサーバーを立てる。
+        """別スレッドでサーバーを立てる。Kindle の本の一覧の取得は、呼ばれても何もせずに成功を返す。
 
         Args:
             library_store: API が読み書きする保存先。
@@ -259,14 +324,12 @@ def static_root(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def start_server(static_root: Path) -> Iterator[StartServer]:
-    """保存先を渡すと、別スレッドでサーバーを立てて待ち受け先を返す関数。テストの後で止める。"""
+def serve_handler_class() -> Iterator[Callable[[type[BookLogRequestHandler]], ServerAddress]]:
+    """要求の受け付けのクラスを渡すと、別スレッドでサーバーを立てて待ち受け先を返す関数。テストの後で止める。"""
     running: list[tuple[ThreadingHTTPServer, threading.Thread]] = []
 
-    def start(library_store: LibraryStore, allowed_host_names: Set[str] = ONLY_LOOPBACK_ADDRESS) -> ServerAddress:
-        http_server = ThreadingHTTPServer(
-            (LOOPBACK_HOST, 0), create_request_handler_class(library_store, static_root, allowed_host_names)
-        )
+    def serve(handler_class: type[BookLogRequestHandler]) -> ServerAddress:
+        http_server = ThreadingHTTPServer((LOOPBACK_HOST, 0), handler_class)
         thread = threading.Thread(
             target=http_server.serve_forever, kwargs={"poll_interval": SHUTDOWN_POLL_INTERVAL_SECONDS}, daemon=True
         )
@@ -274,12 +337,60 @@ def start_server(static_root: Path) -> Iterator[StartServer]:
         running.append((http_server, thread))
         return ServerAddress(host=LOOPBACK_HOST, port=http_server.server_address[1])
 
-    yield start
+    yield serve
 
     for http_server, thread in running:
         http_server.shutdown()
         http_server.server_close()
         thread.join(timeout=SERVER_STOP_TIMEOUT_SECONDS)
+
+
+@pytest.fixture
+def start_server(
+    serve_handler_class: Callable[[type[BookLogRequestHandler]], ServerAddress], static_root: Path
+) -> StartServer:
+    """保存先を渡すと、別スレッドでサーバーを立てて待ち受け先を返す関数。"""
+
+    def start(library_store: LibraryStore, allowed_host_names: Set[str] = ONLY_LOOPBACK_ADDRESS) -> ServerAddress:
+        services = _api_services(library_store, FakeKindleFetchCommand(succeeded=True), NO_INTERVAL)
+        return serve_handler_class(create_request_handler_class(services, static_root, allowed_host_names))
+
+    return start
+
+
+class StartKindleFetchServer(Protocol):
+    """Kindle の本の一覧の取得を決めて、サーバーを立てる関数の形。"""
+
+    def __call__(
+        self, command: KindleFetchCommand, min_interval_seconds: int = KINDLE_FETCH_MIN_INTERVAL_SECONDS
+    ) -> ServerAddress:
+        """別スレッドでサーバーを立てる。
+
+        Args:
+            command: 取得の求めを受けたときに動かす処理。
+            min_interval_seconds: 取得と取得の間に空ける秒数。渡さなければ、テストの間には過ぎない長さにする。
+
+        Returns:
+            待ち受け先。
+        """
+        ...
+
+
+@pytest.fixture
+def start_kindle_fetch_server(
+    serve_handler_class: Callable[[type[BookLogRequestHandler]], ServerAddress],
+    static_root: Path,
+    store: SqliteLibraryStore,
+) -> StartKindleFetchServer:
+    """取得の処理を渡すと、別スレッドでサーバーを立てて待ち受け先を返す関数。"""
+
+    def start(
+        command: KindleFetchCommand, min_interval_seconds: int = KINDLE_FETCH_MIN_INTERVAL_SECONDS
+    ) -> ServerAddress:
+        services = _api_services(store, command, min_interval_seconds)
+        return serve_handler_class(create_request_handler_class(services, static_root, ONLY_LOOPBACK_ADDRESS))
+
+    return start
 
 
 @pytest.fixture
@@ -675,6 +786,167 @@ class TestKnownKindleBookIds:
         _send_json(empty_api, "PUT", "/api/known-kindle-book-ids", {"bookIds": []})
 
         assert _send(empty_api, "GET", "/api/known-kindle-book-ids").json() == {"bookIds": []}
+
+
+class TestKindleFetch:
+    """POST /api/kindle-fetch。Kindle の本の一覧を、画面からの求めで取得する。"""
+
+    @pytest.mark.parametrize("succeeded", [True, False], ids=["succeeded", "failed"])
+    def test_runs_the_fetch_and_returns_whether_it_succeeded(
+        self, start_kindle_fetch_server: StartKindleFetchServer, succeeded: bool
+    ) -> None:
+        """取得を 1 度動かし、終わってから、成功したかと、取得を始めた日時を 200 で返す（R-即時-1）。"""
+        command = FakeKindleFetchCommand(succeeded)
+        api = start_kindle_fetch_server(command)
+
+        response = _send_json(api, "POST", KINDLE_FETCH_PATH, {})
+
+        assert response.status == HTTPStatus.OK
+        assert response.json() == {"succeeded": succeeded, "startedAt": KINDLE_FETCH_STARTED_AT_TEXT}
+        assert response.headers["Cache-Control"] == "no-store"
+        assert command.run_count == 1
+
+    def test_second_fetch_within_the_interval_is_rejected_without_running(
+        self, start_kindle_fetch_server: StartKindleFetchServer
+    ) -> None:
+        """前の取得から間隔が空いていない求めは、429 の kindle_fetch_too_soon で断り、取得を動かさない（R-即時-4）。"""
+        command = FakeKindleFetchCommand(succeeded=True)
+        api = start_kindle_fetch_server(command)
+        _send_json(api, "POST", KINDLE_FETCH_PATH, {})
+
+        response = _send_json(api, "POST", KINDLE_FETCH_PATH, {})
+
+        _assert_failure(response, HTTPStatus.TOO_MANY_REQUESTS, "kindle_fetch_too_soon")
+        assert command.run_count == 1
+
+    def test_fetch_during_another_fetch_is_rejected(self, start_kindle_fetch_server: StartKindleFetchServer) -> None:
+        """取得の途中の求めは、409 の kindle_fetch_in_progress で断る。先の求めは、そのまま終わる（R-即時-4）。"""
+        command = BlockingKindleFetchCommand()
+        api = start_kindle_fetch_server(command)
+        first_responses: list[HttpResponse] = []
+        first_request = threading.Thread(
+            target=lambda: first_responses.append(_send_json(api, "POST", KINDLE_FETCH_PATH, {}))
+        )
+        first_request.start()
+        try:
+            assert command.started.wait(timeout=WAIT_TIMEOUT_SECONDS)
+
+            response = _send_json(api, "POST", KINDLE_FETCH_PATH, {})
+        finally:
+            command.release.set()
+            first_request.join(timeout=WAIT_TIMEOUT_SECONDS)
+
+        _assert_failure(response, HTTPStatus.CONFLICT, "kindle_fetch_in_progress")
+        assert [first_response.status for first_response in first_responses] == [HTTPStatus.OK]
+
+    def test_launch_failure_is_returned_with_its_reason(
+        self, start_kindle_fetch_server: StartKindleFetchServer
+    ) -> None:
+        """取得のスクリプトを起動できなければ、500 の kindle_fetch_launch_error で、理由を返す（R-即時-3）。"""
+        api = start_kindle_fetch_server(UnlaunchableKindleFetchCommand())
+
+        response = _send_json(api, "POST", KINDLE_FETCH_PATH, {})
+
+        _assert_failure(response, HTTPStatus.INTERNAL_SERVER_ERROR, "kindle_fetch_launch_error")
+        assert response.json()["error"]["message"] == KINDLE_FETCH_LAUNCH_FAILURE_MESSAGE
+
+    def test_request_from_other_origin_is_forbidden_and_does_not_run(
+        self, start_kindle_fetch_server: StartKindleFetchServer
+    ) -> None:
+        """ほかのサイトのページからの求めは、403 で断り、取得を動かさない（R-即時-5）。"""
+        command = FakeKindleFetchCommand(succeeded=True)
+        api = start_kindle_fetch_server(command)
+
+        response = _send_json(api, "POST", KINDLE_FETCH_PATH, {}, {"Origin": "http://evil.example"})
+
+        _assert_failure(response, HTTPStatus.FORBIDDEN, "forbidden_origin")
+        assert command.run_count == 0
+
+    @pytest.mark.parametrize(
+        "headers",
+        [{}, {"Content-Type": "text/plain"}, {"Content-Type": "application/x-www-form-urlencoded"}],
+        ids=["no_content_type", "text_plain", "form"],
+    )
+    def test_request_without_json_content_type_is_rejected_and_does_not_run(
+        self, start_kindle_fetch_server: StartKindleFetchServer, headers: dict[str, str]
+    ) -> None:
+        """ほかのサイトのページが確かめの要求なしに送れる種類の本文は、415 で断り、取得を動かさない（R-即時-5）。"""
+        command = FakeKindleFetchCommand(succeeded=True)
+        api = start_kindle_fetch_server(command)
+
+        response = _send(api, "POST", KINDLE_FETCH_PATH, b"{}", headers)
+
+        _assert_failure(response, HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "invalid_request")
+        assert command.run_count == 0
+
+    def test_request_from_another_device_is_forbidden_and_does_not_run(
+        self,
+        serve_handler_class: Callable[[type[BookLogRequestHandler]], ServerAddress],
+        static_root: Path,
+        store: SqliteLibraryStore,
+    ) -> None:
+        """この PC の外の端末からの求めは、403 の forbidden_remote_client で断り、取得を動かさない（R-即時-5）。"""
+        command = FakeKindleFetchCommand(succeeded=True)
+        services = _api_services(store, command, NO_INTERVAL)
+
+        class RequestFromAnotherDevice(create_request_handler_class(services, static_root, ONLY_LOOPBACK_ADDRESS)):  # type: ignore[misc]
+            """どの要求も、この PC の外の端末から届いたものとして扱う。"""
+
+            def setup(self) -> None:
+                super().setup()
+                self.client_address = (ADDRESS_OUTSIDE_THIS_PC, self.client_address[1])
+
+        api = serve_handler_class(RequestFromAnotherDevice)
+
+        response = _send_json(api, "POST", KINDLE_FETCH_PATH, {})
+
+        _assert_failure(response, HTTPStatus.FORBIDDEN, "forbidden_remote_client")
+        assert command.run_count == 0
+
+    @pytest.mark.parametrize("method", ["GET", "PUT"])
+    def test_other_methods_are_not_allowed(
+        self, start_kindle_fetch_server: StartKindleFetchServer, method: str
+    ) -> None:
+        """POST のほかの方法は、405 で断り、取得を動かさない。"""
+        command = FakeKindleFetchCommand(succeeded=True)
+        api = start_kindle_fetch_server(command)
+        body = b"{}" if method != "GET" else None
+
+        response = _send(api, method, KINDLE_FETCH_PATH, body, JSON_HEADERS if body is not None else None)
+
+        _assert_failure(response, HTTPStatus.METHOD_NOT_ALLOWED, "method_not_allowed")
+        assert command.run_count == 0
+
+
+class TestIsLocalClient:
+    """要求が、この PC の中から届いたかの見分け（R-即時-5）。"""
+
+    @pytest.mark.parametrize("client_address", ["127.0.0.1", "::1"])
+    def test_loopback_client_is_local(self, client_address: str) -> None:
+        """接続元が、この PC 自身を指すアドレスなら、True を返す。"""
+        assert is_local_client(client_address, "127.0.0.1") is True
+
+    def test_client_with_the_address_that_accepted_the_connection_is_local(self) -> None:
+        """この PC のページを LAN のアドレスで開いたとき（接続元が、接続を受けたアドレスと同じ）は、True を返す。"""
+        assert is_local_client(LAN_ADDRESS_OF_THIS_PC, LAN_ADDRESS_OF_THIS_PC) is True
+
+    def test_client_with_another_address_is_not_local(self) -> None:
+        """接続元が、接続を受けたアドレスと違う、ほかの端末のアドレスなら、False を返す。"""
+        assert is_local_client(ADDRESS_OUTSIDE_THIS_PC, LAN_ADDRESS_OF_THIS_PC) is False
+
+
+class TestIsLoopbackAddress:
+    """アドレスが、この PC 自身を指すかの見分け。"""
+
+    @pytest.mark.parametrize("address", ["127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1"])
+    def test_addresses_of_this_pc_are_loopback(self, address: str) -> None:
+        """この PC 自身を指すアドレスは、IPv6 の形で書いた IPv4 も含めて、True を返す。"""
+        assert is_loopback_address(address) is True
+
+    @pytest.mark.parametrize("address", ["192.168.1.10", "0.0.0.0", "2001:db8::1", "::ffff:192.168.1.10"])
+    def test_addresses_of_other_devices_are_not_loopback(self, address: str) -> None:
+        """ほかの端末のアドレスは、False を返す。"""
+        assert is_loopback_address(address) is False
 
 
 class TestInvalidRequest:

@@ -149,7 +149,7 @@ async function fetchHighlightFile(fileName) {
 }
 
 /**
- * 定期的に取得した Kindle の本の一覧（data/kindle.json）を読み込む。
+ * Amazon から取得した Kindle の本の一覧（data/kindle.json）を読み込む。
  *
  * 自動の取得を使わない人は一覧を置かないので、置かれていないときは null を返す。
  * 一覧は取得のたびに書き換わるので、ブラウザのキャッシュを使わずに取得する。

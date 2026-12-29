@@ -8,9 +8,15 @@ import {
 import { saveFetchedBooks } from './fetch-record.mjs';
 import { readOptions } from './options.mjs';
 import { collectOwnedBooks } from './ownership-data.mjs';
+import { fetchAfterSignInIfNeeded } from './sign-in-on-demand.mjs';
 
-/** 開いたブラウザで利用者がサインインを終えるのを待つ時間の上限（ミリ秒） */
+/** login で、開いたブラウザで利用者がサインインを終えるのを待つ時間の上限（ミリ秒） */
 const SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000;
+/**
+ * 取得の途中で、開いたブラウザで利用者がサインインを終えるのを待つ時間の上限（ミリ秒）。
+ * 呼び出した側（ページ）は、取得が終わるまで 1 つの求めの答えを待っている。答えのない通信を 5 分ほどで切るブラウザがあるので、それより短くする
+ */
+const SIGN_IN_DURING_FETCH_TIMEOUT_MS = 4 * 60 * 1000;
 /** 問い合わせと問い合わせの間に空ける時間（ミリ秒）。Amazon に続けて問い合わせないためである */
 const BATCH_INTERVAL_MS = 1000;
 /** 1 回の問い合わせで、Amazon の応答を待つ時間の上限（ミリ秒） */
@@ -43,26 +49,28 @@ async function useBrowserPage(launch, usePage) {
 /**
  * ブラウザの画面を出し、利用者がサインインを終えるまで待つ。
  * @param {import('./options.mjs').KindleFetchOptions} options
+ * @param {number} timeoutMs - サインインを待つ時間の上限（ミリ秒）
  * @returns {Promise<void>}
  */
-async function runLogin(options) {
+async function runLogin(options, timeoutMs) {
     console.log('🌐 ブラウザを開きます。Amazon にサインインしてください。本の一覧の画面が出たら、自動で閉じます');
     await useBrowserPage(
         { profileDir: options.profileDir, headless: false },
-        page => waitForSignIn(page, AMAZON_ORIGIN, SIGN_IN_TIMEOUT_MS)
+        page => waitForSignIn(page, AMAZON_ORIGIN, timeoutMs)
     );
     console.log('✅ サインインを確かめました');
 }
 
 /**
  * 購入済みの本の一覧を取得して書き出し、結果を記録する。前に取得した一覧があれば、そこにない本だけを問い合わせる。
+ * options.signInIfNeeded なら、サインインが要ると分かったときに、ブラウザの画面を出してサインインを待ち、取得を続ける。
  * @param {import('./options.mjs').KindleFetchOptions} options
  * @param {Date} attemptedAt - 取得を試みた日時として記録する時刻
  * @returns {Promise<void>}
  */
 async function runFetch(options, attemptedAt) {
     let requestCount = 0;
-    const fetchEntries = previousEntries => useBrowserPage(
+    const fetchOnce = previousEntries => useBrowserPage(
         { profileDir: options.profileDir, headless: !options.headed },
         async page => {
             const session = await openContentList(page, AMAZON_ORIGIN);
@@ -76,6 +84,9 @@ async function runFetch(options, attemptedAt) {
             );
         }
     );
+    const fetchEntries = options.signInIfNeeded
+        ? previousEntries => fetchAfterSignInIfNeeded(() => fetchOnce(previousEntries), () => runLogin(options, SIGN_IN_DURING_FETCH_TIMEOUT_MS))
+        : fetchOnce;
     const bookCount = await saveFetchedBooks(options, fetchEntries, attemptedAt);
     console.log(`✅ ${bookCount} 冊の一覧を ${options.booksFile} に書き出しました（一覧の問い合わせ ${requestCount} 回）`);
 }
@@ -102,7 +113,7 @@ async function main(argv) {
     try {
         const options = readOptions(argv);
         if (options.command === 'login') {
-            await runLogin(options);
+            await runLogin(options, SIGN_IN_TIMEOUT_MS);
         } else {
             await runFetch(options, new Date());
         }
