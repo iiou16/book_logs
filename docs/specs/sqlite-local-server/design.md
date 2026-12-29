@@ -50,7 +50,7 @@ scripts/serve.sh
 | `POST /api/import` | `{"library": {...}, "userData": {...}, "knownKindleBookIds": [...] または null, "replaceExisting": true または false}` | `200`。`{"revision": "..."}` |
 | `GET /api/known-kindle-book-ids` | なし | `200`。`{"bookIds": [...]}`。まだ保存していなければ `{"bookIds": null}` |
 | `PUT /api/known-kindle-book-ids` | `{"bookIds": [...]}` | `204` |
-| `POST /api/kindle-fetch` | `{}` | `200`。`{"succeeded": true または false}`。Kindle の本の一覧を取得し終えてから答える（[../kindle-auto-import/design.md](../kindle-auto-import/design.md) の 4） |
+| `POST /api/kindle-fetch` | `{}` | `200`。`{"succeeded": true または false, "startedAt": 取得を始めた日時}`。Kindle の本の一覧を取得し終えてから答える（[../kindle-auto-import/design.md](../kindle-auto-import/design.md) の 4） |
 
 - `library` は `{"books": [...], "metadata": {"lastImportDate": ...}}`、`userData` は今 localStorage に保存している形そのままである。
   画面の側は、今までと同じ読み取り（`createBookRecord`、`readStoredUserData`）を通す

@@ -9,7 +9,7 @@
 # - BOOKSHELF_DATA_DIR があれば、起動時と終了時に、データベースが前の写しから変わっていれば、写しを db-backups/ に残す
 #   （残す数は BOOK_LOG_BACKUP_KEEP、既定 30）
 # - 画面の「今すぐ取得」のボタンが押されたら、scripts/fetch-kindle-library.sh fetch を動かす。
-#   前の取得から KINDLE_FETCH_MIN_INTERVAL_SECONDS 秒（既定 60）が空くまでは、次の取得を断る
+#   前の取得が終わってから KINDLE_FETCH_MIN_INTERVAL_SECONDS 秒（既定 60）が空くまでは、次の取得を断る
 # 各値は環境変数で指定すれば .env より優先される（例: PORT=9000 scripts/serve.sh）
 
 set -euo pipefail
