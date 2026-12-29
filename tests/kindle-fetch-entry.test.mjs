@@ -130,14 +130,45 @@ describe('scripts/fetch-kindle-library.sh', () => {
         assert.equal(scriptArguments[scriptArguments.indexOf('--time-limit-seconds') + 1], '90');
     });
 
-    test('制限時間が 1 以上の整数でなければ、スクリプトを呼ばずに、終了コード 1 で終わり、失敗を記録する', t => {
+    test('.env の制限時間が空なら、既定の 600 秒を、スクリプトに渡す', t => {
+        const root = createScriptCopy(t);
+        const { nodeBin, argumentsFile } = createFakeNode(root, { versionCheckExitCode: 0, exitCode: 0 });
+        fs.writeFileSync(path.join(root, '.env'), 'KINDLE_FETCH_TIME_LIMIT_SECONDS=\n');
+
+        runShellEntry(root, ['fetch'], { KINDLE_NODE_BIN: nodeBin });
+
+        const scriptArguments = fs.readFileSync(argumentsFile, 'utf8').trimEnd().split('\n');
+        assert.equal(scriptArguments[scriptArguments.indexOf('--time-limit-seconds') + 1], '600');
+    });
+
+    const invalidTimeLimits = [
+        ['整数でない', '10"分"'],
+        ['0 だ', '0'],
+        ['タイマーの待てる長さを超えている', '2147484'],
+        ['数として比べるとあふれるほど桁が多い', '99999999999999999999999']
+    ];
+    for (const [label, timeLimit] of invalidTimeLimits) {
+        test(`制限時間が${label}と、スクリプトを呼ばずに、終了コード 1 で終わり、失敗を記録する`, t => {
+            const root = createScriptCopy(t);
+            const { nodeBin, argumentsFile } = createFakeNode(root, { versionCheckExitCode: 0, exitCode: 0 });
+
+            const result = runShellEntry(root, ['fetch'], { KINDLE_NODE_BIN: nodeBin, KINDLE_FETCH_TIME_LIMIT_SECONDS: timeLimit });
+
+            assert.equal(result.status, 1);
+            assert.match(readStatus(root).errorMessage, /KINDLE_FETCH_TIME_LIMIT_SECONDS を、1 以上 2147483 以下の整数/);
+            assert.equal(fs.existsSync(argumentsFile), false);
+        });
+    }
+
+    test('login のときも、制限時間が正しくなければ、スクリプトを呼ばずに、終了コード 1 で終わる。取得の失敗としては記録しない', t => {
         const root = createScriptCopy(t);
         const { nodeBin, argumentsFile } = createFakeNode(root, { versionCheckExitCode: 0, exitCode: 0 });
 
-        const result = runShellEntry(root, ['fetch'], { KINDLE_NODE_BIN: nodeBin, KINDLE_FETCH_TIME_LIMIT_SECONDS: '10"分"' });
+        const result = runShellEntry(root, ['login'], { KINDLE_NODE_BIN: nodeBin, KINDLE_FETCH_TIME_LIMIT_SECONDS: '0' });
 
         assert.equal(result.status, 1);
-        assert.match(readStatus(root).errorMessage, /KINDLE_FETCH_TIME_LIMIT_SECONDS/);
+        assert.match(result.stderr, /KINDLE_FETCH_TIME_LIMIT_SECONDS/);
+        assert.equal(fs.existsSync(path.join(root, STATUS_FILE)), false);
         assert.equal(fs.existsSync(argumentsFile), false);
     });
 

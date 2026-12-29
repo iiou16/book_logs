@@ -529,36 +529,42 @@ describe('createBrowserLaunchError', () => {
 
 describe('readOptions', () => {
     const PATH_ARGUMENTS = ['--profile-dir', '/profile', '--books-file', '/data/kindle.json', '--status-file', '/data/status.json'];
-    const FILE_ARGUMENTS = [...PATH_ARGUMENTS, '--time-limit-seconds', '600'];
+    const REQUIRED_ARGUMENTS = [...PATH_ARGUMENTS, '--time-limit-seconds', '600'];
 
     test('fetch と、フォルダやファイル、制限時間の指定を読む。画面は出さない', () => {
-        assert.deepEqual(readOptions(['fetch', ...FILE_ARGUMENTS]), {
+        assert.deepEqual(readOptions(['fetch', ...REQUIRED_ARGUMENTS]), {
             command: 'fetch', profileDir: '/profile', booksFile: '/data/kindle.json', statusFile: '/data/status.json',
             timeLimitSeconds: 600, headed: false, signInIfNeeded: false
         });
     });
 
+    test('制限時間は、タイマーの待てる長さの上限（2147483 秒）まで読む', () => {
+        assert.equal(readOptions(['fetch', ...PATH_ARGUMENTS, '--time-limit-seconds', '2147483']).timeLimitSeconds, 2147483);
+    });
+
     test('--headed を付けると、画面を出す指定になる', () => {
-        assert.equal(readOptions(['fetch', '--headed', ...FILE_ARGUMENTS]).headed, true);
+        assert.equal(readOptions(['fetch', '--headed', ...REQUIRED_ARGUMENTS]).headed, true);
     });
 
     test('--sign-in-if-needed を付けると、サインインが要るときに利用者のサインインを待つ指定になる', () => {
-        assert.equal(readOptions(['fetch', '--sign-in-if-needed', ...FILE_ARGUMENTS]).signInIfNeeded, true);
+        assert.equal(readOptions(['fetch', '--sign-in-if-needed', ...REQUIRED_ARGUMENTS]).signInIfNeeded, true);
     });
 
     test('login を読む', () => {
-        assert.equal(readOptions(['login', ...FILE_ARGUMENTS]).command, 'login');
+        assert.equal(readOptions(['login', ...REQUIRED_ARGUMENTS]).command, 'login');
     });
 
     const invalidArguments = [
-        ['login も fetch もない', FILE_ARGUMENTS, 'login か fetch'],
-        ['知らない言葉を指定した', ['sync', ...FILE_ARGUMENTS], 'sync'],
-        ['login と fetch を両方指定した', ['login', 'fetch', ...FILE_ARGUMENTS], 'login か fetch'],
+        ['login も fetch もない', REQUIRED_ARGUMENTS, 'login か fetch'],
+        ['知らない言葉を指定した', ['sync', ...REQUIRED_ARGUMENTS], 'sync'],
+        ['login と fetch を両方指定した', ['login', 'fetch', ...REQUIRED_ARGUMENTS], 'login か fetch'],
         ['ファイルと制限時間の指定が欠けている', ['fetch', '--profile-dir', '/profile'], '--books-file --status-file --time-limit-seconds'],
-        ['制限時間が 0 だ', ['fetch', ...PATH_ARGUMENTS, '--time-limit-seconds', '0'], '--time-limit-seconds は 1 以上の整数'],
-        ['制限時間が整数でない', ['fetch', ...PATH_ARGUMENTS, '--time-limit-seconds', '1.5'], '--time-limit-seconds は 1 以上の整数'],
-        ['制限時間が数でない', ['fetch', ...PATH_ARGUMENTS, '--time-limit-seconds', '10m'], '--time-limit-seconds は 1 以上の整数'],
-        ['知らない引数がある', ['fetch', '--unknown', ...FILE_ARGUMENTS], '--unknown']
+        ['制限時間が 0 だ', ['fetch', ...PATH_ARGUMENTS, '--time-limit-seconds', '0'], '--time-limit-seconds は 1 以上 2147483 以下の整数'],
+        ['制限時間が整数でない', ['fetch', ...PATH_ARGUMENTS, '--time-limit-seconds', '1.5'], '--time-limit-seconds は 1 以上 2147483 以下の整数'],
+        ['制限時間が数でない', ['fetch', ...PATH_ARGUMENTS, '--time-limit-seconds', '10m'], '--time-limit-seconds は 1 以上 2147483 以下の整数'],
+        ['制限時間が、タイマーの待てる長さを超えている', ['fetch', ...PATH_ARGUMENTS, '--time-limit-seconds', '2147484'], '--time-limit-seconds は 1 以上 2147483 以下の整数'],
+        ['login で、制限時間が整数でない', ['login', ...PATH_ARGUMENTS, '--time-limit-seconds', '10m'], '--time-limit-seconds は 1 以上 2147483 以下の整数'],
+        ['知らない引数がある', ['fetch', '--unknown', ...REQUIRED_ARGUMENTS], '--unknown']
     ];
     for (const [label, argv, expectedText] of invalidArguments) {
         test(`${label}と、何が正しくないかを含む KindleFetchArgumentError を投げる`, () => {

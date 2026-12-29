@@ -7,7 +7,8 @@
  *
  * @template T
  * @param {function(): Promise<T>} run - 制限時間を付ける処理
- * @param {number} limitMs - 制限時間（ミリ秒）。0 より大きい数
+ * @param {number} limitMs - 制限時間（ミリ秒）。0 より大きく、2147483647 以下の数。
+ *     これを超えると、Node.js のタイマーが待ち時間を 1 ミリ秒に置き換えるので、すぐに制限時間を過ぎたことになる
  * @param {function(): Error} createTimeLimitError - 制限時間を過ぎたときに投げる例外を作る関数
  * @returns {Promise<T>} run の結果
  * @throws {Error} run が制限時間のうちに失敗したときは、その例外をそのまま投げる。

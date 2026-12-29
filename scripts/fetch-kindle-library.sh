@@ -14,6 +14,7 @@
 #
 # fetch は、全体（ブラウザの起動から終了まで。サインインを待つ時間も含む）が KINDLE_FETCH_TIME_LIMIT_SECONDS 秒のうちに
 # 終わらなければ、失敗を記録し、起動したブラウザを止めて、終了コード 1 で終わる。login には、この制限時間はかからない
+# （値が正しいかは、設定の誤りに早く気づけるように、login でも確かめる）
 #
 # 保存するもの:
 #   kindle.json                     本の一覧。BOOKSHELF_DATA_DIR があればその中、なければ data/ に書く
@@ -26,7 +27,7 @@
 #   KINDLE_NODE_BIN      node の場所（既定 node）。ローカルサーバーを systemd のサービスとして動かしているときなど、
 #                        node に PATH が通っていないときに、絶対パスで書く
 #   KINDLE_FETCH_TIME_LIMIT_SECONDS
-#                        fetch の全体にかけてよい秒数（既定 600）。1 以上の整数
+#                        fetch の全体にかけてよい秒数（既定 600）。1 以上 2147483 以下の整数
 
 set -euo pipefail
 
@@ -40,6 +41,8 @@ STATUS_FILE="data/kindle-fetch-status.json"
 NODE_BIN="${KINDLE_NODE_BIN:-node}"
 # サインインを待つ時間（最大 4 分）と、本が多いときの初回の取得を合わせても、ふつうは届かない長さにする
 TIME_LIMIT_SECONDS="${KINDLE_FETCH_TIME_LIMIT_SECONDS:-600}"
+# scripts/kindle-fetch/options.mjs が受け付ける、制限時間の上限（秒）
+MAX_TIME_LIMIT_SECONDS=2147483
 REQUIRED_NODE_MAJOR=22
 # scripts/kindle-fetch/main.mjs が、引数の誤りのときに返す終了コード
 EXIT_CODE_INVALID_ARGUMENTS=2
@@ -62,8 +65,9 @@ record_failure() {
     fi
 }
 
-if ! [[ "$TIME_LIMIT_SECONDS" =~ ^[1-9][0-9]*$ ]]; then
-    MESSAGE="取得の制限時間が正しくありません。.env の KINDLE_FETCH_TIME_LIMIT_SECONDS を、1 以上の整数にしてください"
+# 桁の多い値は、数として比べるとあふれるので、先に桁数を絞る
+if ! [[ "$TIME_LIMIT_SECONDS" =~ ^[1-9][0-9]{0,6}$ ]] || [ "$TIME_LIMIT_SECONDS" -gt "$MAX_TIME_LIMIT_SECONDS" ]; then
+    MESSAGE="取得の制限時間が正しくありません。.env の KINDLE_FETCH_TIME_LIMIT_SECONDS を、1 以上 $MAX_TIME_LIMIT_SECONDS 以下の整数にしてください"
     echo "❌ $MESSAGE（書かれていた値: $TIME_LIMIT_SECONDS）" >&2
     record_failure "$MESSAGE"
     exit 1
