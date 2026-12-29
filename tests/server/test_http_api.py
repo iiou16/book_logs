@@ -1448,7 +1448,7 @@ class TestHost:
 
         assert response.status == HTTPStatus.FORBIDDEN
         assert response.headers["Content-Type"] == "text/html; charset=utf-8"
-        assert response.headers["Cache-Control"] == "no-store"
+        assert response.headers.get_all("Cache-Control") == ["no-store"]
         page = response.body.decode("utf-8")
         assert host in page
         assert ALLOWED_HOSTS_SETTING_NAME in page
@@ -1477,6 +1477,7 @@ class TestHost:
         assert response.status == HTTPStatus.FORBIDDEN
         assert response.headers["Content-Type"] == "text/html; charset=utf-8"
         assert response.headers["Content-Length"] == str(page_length)
+        assert response.headers.get_all("Cache-Control") == ["no-store"]
 
     def test_head_rejection_sends_no_body(self, loopback_names_api: ServerAddress) -> None:
         """断った HEAD の応答は、ヘッダーだけを送り、ページの本文は送らない。"""
@@ -1867,6 +1868,37 @@ class TestStaticFiles:
 
         assert response.status == HTTPStatus.OK
         assert response.body.decode("utf-8") == expected_content
+
+    @pytest.mark.parametrize("method", ["GET", "HEAD"])
+    def test_served_file_must_be_revalidated_before_reuse(self, empty_api: ServerAddress, method: str) -> None:
+        """配るファイルには、ブラウザが使う前に毎回問い合わせるよう、`Cache-Control: no-cache` を付ける。"""
+        response = _send(empty_api, method, "/js/app.js")
+
+        assert response.status == HTTPStatus.OK
+        assert response.headers["Cache-Control"] == "no-cache"
+
+    def test_unchanged_file_is_not_sent_again(self, empty_api: ServerAddress) -> None:
+        """前に受け取ったときから変わっていないファイルは、中身を送り直さずに 304 を返し、次も問い合わせさせる。"""
+        last_modified = _send(empty_api, "GET", "/js/app.js").headers["Last-Modified"]
+
+        response = _send(empty_api, "GET", "/js/app.js", headers={"If-Modified-Since": last_modified})
+
+        assert response.status == HTTPStatus.NOT_MODIFIED
+        assert response.body == b""
+        assert response.headers["Cache-Control"] == "no-cache"
+
+    def test_missing_file_response_must_be_revalidated(self, empty_api: ServerAddress) -> None:
+        """ないファイルの 404 にも `Cache-Control: no-cache` を付け、後でファイルを置いたときに気づけるようにする。"""
+        response = _send(empty_api, "GET", "/missing.html")
+
+        assert response.status == HTTPStatus.NOT_FOUND
+        assert response.headers.get_all("Cache-Control") == ["no-cache"]
+
+    def test_api_response_is_only_not_stored(self, empty_api: ServerAddress) -> None:
+        """API の応答の Cache-Control は、ファイル用の値を足さず、`no-store` だけにする。"""
+        response = _send(empty_api, "GET", "/api/library")
+
+        assert response.headers.get_all("Cache-Control") == ["no-store"]
 
     def test_missing_file_is_not_found(self, empty_api: ServerAddress) -> None:
         """ないファイルは 404 を返す。"""
