@@ -1,0 +1,251 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+    addRule, clearAutoAssign, forgetAssignments, getAutoAssign, moveRule, readStoredAutoAssign, recordManualAddition,
+    recordManualRemoval, rememberAssignments, removeRule, replaceRule
+} from '../js/domain/bookshelf-auto-assign.js';
+import { BookshelfNotFoundError, InvalidBookshelfRuleError, InvalidUserDataError } from '../js/domain/errors.js';
+import {
+    clearBookData, createUserDataFromLibraryFile, readStoredUserData, removeBookReferences, removeBookshelf,
+    renameBookReferences
+} from '../js/domain/user-data.js';
+import { parseLibraryFile } from '../js/domain/library-file.js';
+
+const MANGA_RULE = Object.freeze({ id: 'rule_manga', bookshelfId: 'manga', clue: 'label', keyword: 'コミック' });
+const NOVEL_RULE = Object.freeze({ id: 'rule_novel', bookshelfId: 'novel', clue: 'label', keyword: '文庫' });
+const TECH_RULE = Object.freeze({ id: 'rule_tech', bookshelfId: 'tech', clue: 'no-label' });
+
+/**
+ * 中身まで書き換えられないようにする。操作が元のデータを書き換えたら、テストが例外で落ちる。
+ * @param {*} value
+ */
+function deepFreeze(value) {
+    if (value !== null && typeof value === 'object') {
+        Object.values(value).forEach(deepFreeze);
+        Object.freeze(value);
+    }
+    return value;
+}
+
+/** 本棚が 3 つあり、決まりも覚えも持たない、凍結したユーザーデータ */
+function createUserData() {
+    return deepFreeze({
+        bookshelves: [
+            { id: 'manga', name: '漫画', books: ['A', 'B'] },
+            { id: 'novel', name: '小説', books: ['C'] },
+            { id: 'tech', name: '技術書', books: [] }
+        ],
+        notes: {},
+        bookOrder: {},
+        seriesOverrides: {},
+        settings: {}
+    });
+}
+
+/** 決まりが 3 つ、自動で入れた覚えが A・B・C に、手で外した覚えが D にある、凍結したユーザーデータ */
+function createUserDataWithRecords() {
+    return deepFreeze({
+        ...createUserData(),
+        bookshelfAutoAssign: {
+            rules: [MANGA_RULE, NOVEL_RULE, TECH_RULE],
+            assignments: {
+                A: { bookshelfId: 'manga', reason: 'rule', ruleId: 'rule_manga' },
+                B: { bookshelfId: 'manga', reason: 'series' },
+                C: { bookshelfId: 'novel', reason: 'rule', ruleId: 'rule_novel' }
+            },
+            exclusions: { manga: ['D'], novel: ['A', 'D'] }
+        }
+    });
+}
+
+describe('決まりと覚えを読む', () => {
+    test('項目を持たないユーザーデータは、決まりも覚えもないとして読む。項目は足さない', () => {
+        const userData = readStoredUserData({ bookshelves: [] });
+
+        assert.equal(Object.hasOwn(userData, 'bookshelfAutoAssign'), false);
+        assert.deepEqual(getAutoAssign(userData), { rules: [], assignments: {}, exclusions: {} });
+    });
+
+    test('保存されていた決まりと覚えを、そのまま読む', () => {
+        const stored = createUserDataWithRecords();
+
+        assert.deepEqual(getAutoAssign(readStoredUserData(stored)), stored.bookshelfAutoAssign);
+    });
+
+    test('蔵書ファイルに書かれた決まりと覚えを、ユーザーデータに写す。書かれていなければ、項目を足さない', () => {
+        const { bookshelfAutoAssign } = createUserDataWithRecords();
+        const createdAt = new Date('2026-12-01T00:00:00.000Z');
+
+        const withRecords = createUserDataFromLibraryFile(parseLibraryFile({ books: {}, bookshelfAutoAssign }), createdAt);
+        const withoutRecords = createUserDataFromLibraryFile(parseLibraryFile({ books: {} }), createdAt);
+
+        assert.deepEqual(withRecords.bookshelfAutoAssign, bookshelfAutoAssign);
+        assert.equal(Object.hasOwn(withoutRecords, 'bookshelfAutoAssign'), false);
+    });
+
+    test('正しい形でない決まりと覚えは、捨てずに、読み込みを失敗にする', () => {
+        const valid = { rules: [MANGA_RULE], assignments: {}, exclusions: {} };
+        const invalidValues = [
+            null,
+            [],
+            { ...valid, rules: 'コミック' },
+            { ...valid, rules: [{ ...MANGA_RULE, keyword: '' }] },
+            { ...valid, rules: [{ ...MANGA_RULE, clue: 'genre' }] },
+            { ...valid, rules: [MANGA_RULE, MANGA_RULE] },
+            { ...valid, assignments: [] },
+            { ...valid, assignments: { A: { bookshelfId: 'manga', reason: 'rule' } } },
+            { ...valid, assignments: { A: { bookshelfId: '', reason: 'series' } } },
+            { ...valid, assignments: { A: { bookshelfId: 'manga', reason: 'guess' } } },
+            { ...valid, exclusions: { manga: 'A' } },
+            { ...valid, exclusions: { manga: [1] } },
+            { rules: [], assignments: {} }
+        ];
+
+        invalidValues.forEach(bookshelfAutoAssign => {
+            assert.throws(
+                () => readStoredAutoAssign(bookshelfAutoAssign), InvalidUserDataError, JSON.stringify(bookshelfAutoAssign)
+            );
+            assert.throws(() => readStoredUserData({ bookshelves: [], bookshelfAutoAssign }), InvalidUserDataError);
+        });
+    });
+});
+
+describe('決まりを足す・直す・消す・並べ替える', () => {
+    test('addRule は、決まりを並びの最後に足す。本棚の中身は変えない', () => {
+        const userData = createUserData();
+
+        const added = addRule(addRule(userData, MANGA_RULE), NOVEL_RULE);
+
+        assert.deepEqual(getAutoAssign(added).rules, [MANGA_RULE, NOVEL_RULE]);
+        assert.equal(added.bookshelves, userData.bookshelves);
+    });
+
+    test('ない本棚を行き先にする決まりと、同じ ID の決まりは、足さない', () => {
+        const userData = addRule(createUserData(), MANGA_RULE);
+
+        assert.throws(() => addRule(userData, { ...NOVEL_RULE, bookshelfId: 'missing' }), BookshelfNotFoundError);
+        assert.throws(() => addRule(userData, { ...NOVEL_RULE, id: MANGA_RULE.id }), InvalidBookshelfRuleError);
+    });
+
+    test('replaceRule は、同じ ID の決まりを、並びの位置を変えずに入れ替える', () => {
+        const userData = createUserDataWithRecords();
+        const edited = { ...NOVEL_RULE, clue: 'title', keyword: '物語' };
+
+        assert.deepEqual(getAutoAssign(replaceRule(userData, edited)).rules, [MANGA_RULE, edited, TECH_RULE]);
+        assert.throws(() => replaceRule(userData, { ...edited, id: 'missing' }), InvalidBookshelfRuleError);
+        assert.throws(() => replaceRule(userData, { ...edited, bookshelfId: 'missing' }), BookshelfNotFoundError);
+    });
+
+    test('removeRule は、決まりを消す。その決まりで入れた本は本棚に残し、覚えも残す', () => {
+        const userData = createUserDataWithRecords();
+
+        const removed = removeRule(userData, MANGA_RULE.id);
+
+        assert.deepEqual(getAutoAssign(removed).rules, [NOVEL_RULE, TECH_RULE]);
+        assert.equal(removed.bookshelves, userData.bookshelves);
+        assert.deepEqual(getAutoAssign(removed).assignments, userData.bookshelfAutoAssign.assignments);
+        assert.throws(() => removeRule(userData, 'missing'), InvalidBookshelfRuleError);
+    });
+
+    test('moveRule は、決まりを試す順の中で動かす。端を越える分は、端で止める', () => {
+        const userData = createUserDataWithRecords();
+        const readOrder = moved => getAutoAssign(moved).rules.map(rule => rule.id);
+
+        assert.deepEqual(readOrder(moveRule(userData, TECH_RULE.id, -1)), ['rule_manga', 'rule_tech', 'rule_novel']);
+        assert.deepEqual(readOrder(moveRule(userData, MANGA_RULE.id, 1)), ['rule_novel', 'rule_manga', 'rule_tech']);
+        assert.equal(moveRule(userData, MANGA_RULE.id, -1), userData);
+        assert.equal(moveRule(userData, TECH_RULE.id, 1), userData);
+        assert.throws(() => moveRule(userData, 'missing', 1), InvalidBookshelfRuleError);
+    });
+});
+
+describe('覚えを書く・消す', () => {
+    test('rememberAssignments は、自動で入れた覚えを書き、同じ本の前の覚えを置き換える', () => {
+        const userData = createUserDataWithRecords();
+
+        const remembered = rememberAssignments(userData, { A: { bookshelfId: 'novel', reason: 'series' } });
+
+        assert.deepEqual(getAutoAssign(remembered).assignments.A, { bookshelfId: 'novel', reason: 'series' });
+        assert.deepEqual(getAutoAssign(remembered).assignments.B, { bookshelfId: 'manga', reason: 'series' });
+        assert.equal(rememberAssignments(userData, {}), userData);
+    });
+
+    test('forgetAssignments は、自動で入れた覚えを消す。覚えのない本だけなら、何も変えない', () => {
+        const userData = createUserDataWithRecords();
+
+        assert.deepEqual(Object.keys(getAutoAssign(forgetAssignments(userData, ['A', 'Z'])).assignments), ['B', 'C']);
+        assert.equal(forgetAssignments(userData, ['Z']), userData);
+    });
+
+    test('recordManualRemoval は、手で外したことを覚え、その本棚への、自動で入れた覚えを消す', () => {
+        const userData = createUserDataWithRecords();
+
+        const { assignments, exclusions } = getAutoAssign(recordManualRemoval(userData, 'manga', ['A', 'C']));
+
+        assert.deepEqual(exclusions, { manga: ['D', 'A', 'C'], novel: ['A', 'D'] });
+        // C の覚えは、別の本棚（小説）へのものなので、残す
+        assert.deepEqual(Object.keys(assignments), ['B', 'C']);
+    });
+
+    test('recordManualRemoval は、もう覚えている本を、重ねて覚えない', () => {
+        const userData = createUserDataWithRecords();
+
+        assert.equal(recordManualRemoval(userData, 'manga', ['D']), userData);
+    });
+
+    test('recordManualAddition は、その本棚の、手で外した覚えを消す。外した本がなくなった本棚は、キーごと消す', () => {
+        const userData = createUserDataWithRecords();
+
+        assert.deepEqual(getAutoAssign(recordManualAddition(userData, 'novel', ['A'])).exclusions, { manga: ['D'], novel: ['D'] });
+        assert.deepEqual(getAutoAssign(recordManualAddition(userData, 'manga', ['D'])).exclusions, { novel: ['A', 'D'] });
+    });
+
+    test('recordManualAddition は、自動で入れた覚えを書かない。手で外した覚えがなければ、何も変えない', () => {
+        const userData = createUserDataWithRecords();
+        const userDataWithoutRecords = createUserData();
+
+        assert.equal(recordManualAddition(userData, 'tech', ['Z']), userData);
+        assert.equal(recordManualAddition(userDataWithoutRecords, 'manga', ['A']), userDataWithoutRecords);
+    });
+});
+
+describe('本棚や本を消す・ID を変えるときに、覚えも直す', () => {
+    test('removeBookshelf は、その本棚を行き先にする決まりと、その本棚への覚えを消す', () => {
+        const removed = removeBookshelf(createUserDataWithRecords(), 'manga');
+
+        assert.deepEqual(getAutoAssign(removed), {
+            rules: [NOVEL_RULE, TECH_RULE],
+            assignments: { C: { bookshelfId: 'novel', reason: 'rule', ruleId: 'rule_novel' } },
+            exclusions: { novel: ['A', 'D'] }
+        });
+    });
+
+    test('決まりも覚えも持たないユーザーデータの本棚を消しても、項目を足さない', () => {
+        assert.equal(Object.hasOwn(removeBookshelf(createUserData(), 'manga'), 'bookshelfAutoAssign'), false);
+    });
+
+    test('removeBookReferences は、消した本の覚えを消す', () => {
+        const { assignments, exclusions } = getAutoAssign(removeBookReferences(createUserDataWithRecords(), 'A'));
+
+        assert.deepEqual(Object.keys(assignments), ['B', 'C']);
+        assert.deepEqual(exclusions, { manga: ['D'], novel: ['D'] });
+    });
+
+    test('renameBookReferences は、覚えを新しい ID に付け替える', () => {
+        const { assignments, exclusions } = getAutoAssign(renameBookReferences(createUserDataWithRecords(), 'A', 'A2'));
+
+        assert.deepEqual(assignments.A2, { bookshelfId: 'manga', reason: 'rule', ruleId: 'rule_manga' });
+        assert.equal(Object.hasOwn(assignments, 'A'), false);
+        assert.deepEqual(exclusions, { manga: ['D'], novel: ['A2', 'D'] });
+    });
+
+    test('clearBookData は、本棚がなくなるので、決まりも覚えもすべて消す', () => {
+        assert.deepEqual(getAutoAssign(clearBookData(createUserDataWithRecords())), { rules: [], assignments: {}, exclusions: {} });
+    });
+
+    test('clearAutoAssign は、決まりも覚えもなければ、何も変えない', () => {
+        const userData = createUserData();
+
+        assert.equal(clearAutoAssign(userData), userData);
+    });
+});

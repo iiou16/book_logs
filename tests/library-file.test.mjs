@@ -32,6 +32,11 @@ function createFullContent() {
         bookshelves: [{ id: 'bookshelf_1', name: '技術書', emoji: '💻', description: '', isPublic: true, books: ['B000000001'], createdAt: '2026-01-01T00:00:00.000Z' }],
         bookOrder: { all: ['-DFzEAAAQBAJ', 'B000000001'], bookshelf_1: ['B000000001'] },
         seriesOverrides: { B000000001: { seriesName: 'シリーズ', volumeNumber: 1 }, '-DFzEAAAQBAJ': { excluded: true } },
+        bookshelfAutoAssign: {
+            rules: [{ id: 'rule_1', bookshelfId: 'bookshelf_1', clue: 'no-label' }],
+            assignments: { B000000001: { bookshelfId: 'bookshelf_1', reason: 'rule', ruleId: 'rule_1' } },
+            exclusions: { bookshelf_1: ['-DFzEAAAQBAJ'] }
+        },
         settings: { defaultView: 'covers', booksPerPage: 100, sortOrder: 'custom' }
     };
 }
@@ -71,6 +76,7 @@ describe('serializeLibraryFile', () => {
             settings: content.settings,
             bookOrder: content.bookOrder,
             seriesOverrides: content.seriesOverrides,
+            bookshelfAutoAssign: content.bookshelfAutoAssign,
             stats: { totalBooks: 2, notesCount: 1 },
             version: '2.0'
         });
@@ -155,7 +161,7 @@ describe('parseLibraryFile', () => {
         assert.deepEqual(parsed.notes, { B000000002: { memo: 'メモ' } });
     });
 
-    test('books のほかの項目がないファイルは、空の本棚・並び順・シリーズ設定として読む', () => {
+    test('books のほかの項目がないファイルは、空の本棚・並び順・シリーズ設定として読み、振り分けの決まりと覚えはないとする', () => {
         const parsed = parseLibraryFile({ books: {} });
 
         assert.deepEqual(parsed, {
@@ -164,6 +170,7 @@ describe('parseLibraryFile', () => {
             bookshelves: [],
             bookOrder: {},
             seriesOverrides: {},
+            bookshelfAutoAssign: null,
             settings: null,
             exportDate: null,
             stats: null,

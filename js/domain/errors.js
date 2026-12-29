@@ -138,6 +138,19 @@ class InvalidKindleFetchStatusError extends Error {
     }
 }
 
+/**
+ * 本を本棚へ振り分ける決まりが、決められた形でないことを表す。
+ */
+class InvalidBookshelfRuleError extends Error {
+    /**
+     * @param {string} message - 決まりのどの項目が、なぜ不正かを含むメッセージ
+     */
+    constructor(message) {
+        super(message);
+        this.name = 'InvalidBookshelfRuleError';
+    }
+}
+
 export {
     InvalidBookRecordError,
     IncompleteLegacyDataError,
@@ -148,5 +161,6 @@ export {
     SeriesNotFoundError,
     InvalidUserDataError,
     InvalidSettingsError,
-    InvalidKindleFetchStatusError
+    InvalidKindleFetchStatusError,
+    InvalidBookshelfRuleError
 };
