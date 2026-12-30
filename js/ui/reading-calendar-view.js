@@ -11,13 +11,14 @@ import {
     listUnknownReadDays, selectEntriesInMonth, summarizeReadingMonth
 } from '../domain/reading-calendar.js';
 import { BookNotFoundError } from '../domain/errors.js';
-import { applyReadingCorrections } from '../domain/reading-corrections.js';
 import { listInsightReadDays } from '../domain/reading-history.js';
-import { getReadingCorrections } from '../domain/user-data.js';
+import { assembleReadingHistoryWithoutLog } from '../usecases/reading-history.js';
 import { formatBookshelfLabel } from './bookshelf-label.js';
 import { renderCalendarGrid } from './calendar-grid-html.js';
 import { html, setHtml } from './html.js';
-import { renderDayMarksOrNull, renderHoverCard, renderMonthSummary, renderReadingNow } from './reading-calendar-html.js';
+import {
+    formatMissingBookTitle, renderDayMarksOrNull, renderHoverCard, renderMonthSummary, renderReadingNow
+} from './reading-calendar-html.js';
 import { ReadingPanelView } from './reading-panel-view.js';
 import { readUrlParam, writeUrlParam } from './url-params.js';
 
@@ -154,7 +155,9 @@ class ReadingCalendarView {
         let unexpectedError = null;
         try {
             const log = await this.logReading;
-            records = { isLoaded: true, log, history: log === null ? this.describeHistoryWithoutLog() : await this.assembleReadingHistory(log), problem: null };
+            const history = log === null
+                ? assembleReadingHistoryWithoutLog(this.session, this.toLocalDay) : await this.assembleReadingHistory(log);
+            records = { isLoaded: true, log, history, problem: null };
         } catch (error) {
             // どの失敗でも、読み込みの途中の表示や、前の履歴を残さないように、失敗したことを出す
             records = { isLoaded: true, log: null, history: null, problem: error instanceof Error ? error.message : String(error) };
@@ -193,13 +196,22 @@ class ReadingCalendarView {
     }
 
     /**
+     * 本棚での絞り込みを外して、月を出す。ほかの画面が、すべての本から数えた履歴を、絞り込みに隠さずに確かめられるようにする。
+     * @param {import('../domain/calendar-grid.js').YearMonth|null} month - 出す月。null なら、今の月のまま
+     */
+    showAllBooks(month) {
+        this.bookshelfSelect.value = ALL_BOOKS_SELECTION;
+        this.showMonth(month ?? this.currentMonth());
+    }
+
+    /**
      * @param {string} bookId
      * @returns {import('./reading-calendar-html.js').BookDescription}
      */
     describeBook(bookId) {
         const book = this.session.books.find(candidate => candidate.bookId === bookId);
         if (book === undefined) {
-            return { bookId, title: `蔵書にない本（${bookId}）`, seriesName: null, coverImageUrl: null, isInLibrary: false };
+            return { bookId, title: formatMissingBookTitle(bookId), seriesName: null, coverImageUrl: null, isInLibrary: false };
         }
         return {
             bookId,
@@ -219,15 +231,6 @@ class ReadingCalendarView {
             return LOADING_MESSAGE;
         }
         return this.records.problem === null ? null : `⚠️ 読書の履歴を組み立てられません: ${this.records.problem}`;
-    }
-
-    /**
-     * 控えが 1 つもないときの履歴。履歴は空で、保存してある直しは、すべて、当てはまらなくなった直しになる。
-     * 控えをなくした後でも、残っている直しを見て、消せるようにする。
-     * @returns {import('../domain/reading-corrections.js').CorrectedReadingHistory}
-     */
-    describeHistoryWithoutLog() {
-        return applyReadingCorrections([], getReadingCorrections(this.session.userData), this.toLocalDay);
     }
 
     /**

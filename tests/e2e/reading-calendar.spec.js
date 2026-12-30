@@ -1,6 +1,6 @@
 // @ts-check
 // 画面を切り替えるタブと、読書のカレンダー、履歴を直す操作を確かめる E2E テスト。
-// 控えは、テストが、サーバーの読むフォルダ（テストごとの一時フォルダ）に書く。「今日」は、2026-12-31（日本時間）に固定する
+// 控えは、テストが、サーバーの読むフォルダ（テストごとの一時フォルダ）に書く（tests/e2e/reading-log-data.js）。「今日」は、2026-12-31（日本時間）に固定する
 const fs = require('node:fs');
 const path = require('node:path');
 const { test, expect } = require('./app-test');
@@ -8,24 +8,12 @@ const {
     FIXTURE_BOOK_COUNT, FIXTURE_LIBRARY_PATH, failLibrarySaves, readStoredUserData, serveFixtureData, serveLibraryJson,
     waitForBookshelf, writeStoredUserData, SAVE_FAILURE_MESSAGE
 } = require('./fixture-data');
+const {
+    MANGA_BOOKSHELF, NOVEL, NOW, OPENED, SINGLE, UNDECIDED, VOLUME_1, VOLUME_2, writeFollowup, writeReadingLog, writeSnapshot
+} = require('./reading-log-data');
 
 test.use({ timezoneId: 'Asia/Tokyo' });
 
-const NOW = new Date('2026-12-31T03:00:00.000Z');
-/** 同じシリーズ（冒険譚）の 1 巻と 2 巻。テスト用の本棚「漫画」に入れる */
-const VOLUME_1 = 'B000000001';
-const VOLUME_2 = 'B000000002';
-const SINGLE = 'B000000006';
-/** 日付が決まらない履歴になる本（星の物語） */
-const UNDECIDED = 'B000000007';
-/** 開いただけの履歴になる本（月の物語） */
-const OPENED = 'B000000008';
-/** 終わりの位置がある本（星座の本 1） */
-const NOVEL = 'B000000011';
-const MANGA_BOOKSHELF = {
-    id: 'bookshelf_1', name: '漫画', emoji: '📚', description: '', isPublic: false, books: [VOLUME_1, VOLUME_2],
-    createdAt: '2026-12-01T00:00:00.000Z'
-};
 /** 日付が決まらない履歴の ID（本、期間の始まりの控え、今回の控え） */
 const UNDECIDED_ENTRY_ID = `${UNDECIDED}:33333333:44444444`;
 
@@ -34,63 +22,6 @@ const cell = (page, date) => page.locator(`.cal__cell[data-date="${date}"]`);
 const panel = page => page.locator('#calendar-panel');
 const panelItem = (page, bookTitle) => panel(page).locator('.daypanel__item', { hasText: bookTitle });
 const reviewButton = (page, label) => page.locator('#calendar-review button', { hasText: label });
-
-/**
- * 控えを、サーバーの読むフォルダに書く。
- * @param {string} directory
- * @param {{captureId: string, fetchedAt: string, books: Object<string, number|{position: number, endPosition: number}>}} capture -
- *     books は、「最近の順」に並べた、asin から位置。終わりの位置を持つ本（漫画でない本）は、位置と終わりの位置を渡す
- */
-function writeSnapshot(directory, { captureId, fetchedAt, books }) {
-    fs.mkdirSync(directory, { recursive: true });
-    const stamp = fetchedAt.replace(/[-:]|\.\d+/g, '');
-    fs.writeFileSync(path.join(directory, `${stamp}-${captureId}.snapshot.json`), JSON.stringify({
-        formatVersion: 1, captureId, fetchedAt, positionsReadAt: fetchedAt, listOrder: Object.keys(books),
-        books: Object.entries(books).map(([asin, value]) => (typeof value === 'number'
-            ? { asin, isManga: true, position: value, endPosition: null }
-            : { asin, isManga: false, ...value }))
-    }));
-}
-
-/**
- * 取得の後の記録（読書インサイトの読んだ日）を、サーバーの読むフォルダに書く。
- * @param {string} directory
- * @param {{captureId: string, fetchedAt: string, days: string[]}} followup
- */
-function writeFollowup(directory, { captureId, fetchedAt, days }) {
-    const stamp = fetchedAt.replace(/[-:]|\.\d+/g, '');
-    fs.writeFileSync(path.join(directory, `${stamp}-${captureId}.followup.json`), JSON.stringify({
-        formatVersion: 1, captureId, fetchedAt, orderAfterFetch: null, daysRead: { fetchedAt, since: null, days }
-    }));
-}
-
-/**
- * 5 回分の控えを書く。どれも、日本時間の 0 時 30 分に取得したもので、前の日の分として数えられる。
- *
- * | 日付 | 履歴 |
- * | --- | --- |
- * | 12/20 | 読んだ日（どの本かは分からない） |
- * | 12/26（土） | 冒険譚 1 を読んだ |
- * | 12/27（日） | 冒険譚 1（先の巻へ進んだので、読了の推定）、冒険譚 2、単発の本を読んだ |
- * | 12/28〜12/29 | 星の物語を読んだ（取得が 1 回抜けたので、日付が決まらない） |
- * | 12/30 | 冒険譚 2、星座の本 1（終わりに達した）を読んだ。月の物語を開いた |
- * @param {string} directory
- */
-function writeReadingLog(directory) {
-    const novel = position => ({ position, endPosition: 1000 });
-    writeSnapshot(directory, { captureId: '11111111', fetchedAt: '2026-12-25T15:30:00.000Z',
-        books: { [VOLUME_1]: 10, [VOLUME_2]: 10, [SINGLE]: 10, [UNDECIDED]: 10, [NOVEL]: novel(100) } });
-    writeSnapshot(directory, { captureId: '22222222', fetchedAt: '2026-12-26T15:30:00.000Z',
-        books: { [VOLUME_1]: 50, [VOLUME_2]: 10, [SINGLE]: 10, [UNDECIDED]: 10, [NOVEL]: novel(100) } });
-    writeSnapshot(directory, { captureId: '33333333', fetchedAt: '2026-12-27T15:30:00.000Z',
-        books: { [VOLUME_1]: 90, [VOLUME_2]: 40, [SINGLE]: 30, [UNDECIDED]: 10, [NOVEL]: novel(100) } });
-    writeSnapshot(directory, { captureId: '44444444', fetchedAt: '2026-12-29T15:30:00.000Z',
-        books: { [UNDECIDED]: 60, [VOLUME_1]: 90, [VOLUME_2]: 40, [SINGLE]: 30, [NOVEL]: novel(100) } });
-    writeSnapshot(directory, { captureId: '55555555', fetchedAt: '2026-12-30T15:30:00.000Z',
-        books: { [OPENED]: 30, [VOLUME_2]: 80, [NOVEL]: novel(990), [UNDECIDED]: 60, [VOLUME_1]: 90, [SINGLE]: 30 } });
-    writeFollowup(directory, { captureId: '55555555', fetchedAt: '2026-12-30T15:30:00.000Z',
-        days: ['2026-12-20', '2026-12-26', '2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30'] });
-}
 
 /**
  * ページを開き、起動が終わるまで待つ。カレンダーを開いたときは、控えを読み終えるまで待つ。
@@ -147,12 +78,12 @@ test.describe('画面の切り替え（R-暦-1）', () => {
         await expect(page.locator('#calendar-month')).toHaveText('2026年11月');
     });
 
-    test('サマリーのタブは、まだ画面がないことを出す。ブラウザの「戻る」で、前の画面に戻る', async ({ page }) => {
+    test('サマリーのタブを開ける。ブラウザの「戻る」で、前の画面に戻る', async ({ page }) => {
         await open(page, '/?view=calendar');
 
         await page.getByRole('tab', { name: 'サマリー' }).click();
 
-        await expect(page.locator('#summary-view')).toContainText('サマリーの画面は、まだありません');
+        await expect(page.locator('#summary-view')).toBeVisible();
         await expect(calendar(page)).toBeHidden();
 
         await page.goBack();

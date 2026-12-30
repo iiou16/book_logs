@@ -170,7 +170,7 @@ function monthRange({ year, month }) {
 /**
  * 件数を、マスの濃さの段階にする。
  * @param {number} count - その日の件数
- * @param {number} max - その月の、件数の最大
+ * @param {number} max - 濃さを比べる範囲（月や年）の、件数の最大
  * @returns {number} 0〜4。件数か最大が 0 以下なら 0。境目は「超える」で数えるので、割合がちょうど 0.5 なら 2
  */
 function intensityLevel(count, max) {

@@ -76,13 +76,19 @@ function findLayerOrNull(moduleFile) {
 const SHARED_MODULE_DEPENDENCIES = {
     'domain/calendar-grid.js': [],
     'domain/app-view.js': [],
+    'domain/summary-stats.js': [],
+    'domain/summary-chart.js': ['domain/calendar-grid.js'],
+    'domain/summary-params.js': [],
+    'domain/summary-period.js': [],
     'ui/calendar-grid-html.js': ['domain/calendar-grid.js', 'ui/html.js'],
+    'ui/summary-chart-html.js': ['domain/calendar-grid.js', 'domain/summary-chart.js', 'domain/summary-stats.js', 'ui/html.js'],
+    'ui/summary-list-html.js': ['domain/summary-chart.js', 'domain/summary-stats.js', 'ui/html.js', 'ui/summary-chart-html.js'],
     'ui/url-params.js': [],
     'ui/view-tabs.js': ['domain/app-view.js', 'ui/url-params.js']
 };
 
 describe('モジュールの依存の向き', () => {
-    test('共通の部品は、本・本棚・履歴のモジュールを import していない（R-暦-12）', () => {
+    test('共通の部品（カレンダーの格子、タブ、サマリーの集計と計算の部品）は、本・本棚・履歴のモジュールを import していない（R-暦-12、R-集計-9）', () => {
         const violations = Object.entries(SHARED_MODULE_DEPENDENCIES).flatMap(([moduleFile, allowed]) =>
             listImportedFiles(moduleFile)
                 .filter(imported => !allowed.includes(imported))

@@ -52,13 +52,23 @@ class SeriesCatalog {
     }
 
     /**
+     * 本が入っているシリーズを返す。
+     * @param {string} bookId
+     * @returns {Object|null} どのシリーズにも入っていなければ null
+     */
+    findSeriesOfBookOrNull(bookId) {
+        const seriesId = this.bookToSeriesMap.get(bookId);
+        return seriesId === undefined ? null : this.findSeriesOrNull(seriesId);
+    }
+
+    /**
      * 本が入っているシリーズの名前を返す。
      * @param {string} bookId
      * @returns {string|null} どのシリーズにも入っていなければ null
      */
     findSeriesNameOrNull(bookId) {
-        const seriesId = this.bookToSeriesMap.get(bookId);
-        return seriesId === undefined ? null : this.findSeriesOrNull(seriesId).seriesName;
+        const series = this.findSeriesOfBookOrNull(bookId);
+        return series === null ? null : series.seriesName;
     }
 }
 

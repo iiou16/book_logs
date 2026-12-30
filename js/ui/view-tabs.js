@@ -19,17 +19,22 @@ class ViewTabs {
 
     /** タブを押したときと、ブラウザの「戻る」「進む」のときの処理を登録する。起動時に 1 度だけ呼ぶ。 */
     bindControls() {
-        this.tabs.forEach(tab => tab.addEventListener('click', () => {
-            const view = tab.dataset.view;
-            // 開いている画面のタブを押すたびに、同じ URL を履歴に足すと、「戻る」で前の画面に戻れなくなる。
-            // 画面は出し直す（読み込みに失敗した画面を、タブを押して読み直せるようにする）
-            if (view !== parseViewParam(readUrlParam(VIEW_PARAM))) {
-                // URL に指定がないときに開く画面は、URL に書かない。前からある URL のままで、蔵書が開くようにする
-                writeUrlParam(VIEW_PARAM, view === DEFAULT_APP_VIEW ? null : view, { addHistory: true });
-            }
-            this.showFromUrl();
-        }));
+        this.tabs.forEach(tab => tab.addEventListener('click', () => this.open(tab.dataset.view)));
         window.addEventListener('popstate', () => this.showFromUrl());
+    }
+
+    /**
+     * 画面を開く。タブを押したときと、ほかの画面から送るときに使う。
+     * @param {string} view - 画面の名前
+     */
+    open(view) {
+        // 開いている画面のタブを押すたびに、同じ URL を履歴に足すと、「戻る」で前の画面に戻れなくなる。
+        // 画面は出し直す（読み込みに失敗した画面を、タブを押して読み直せるようにする）
+        if (view !== parseViewParam(readUrlParam(VIEW_PARAM))) {
+            // URL に指定がないときに開く画面は、URL に書かない。前からある URL のままで、蔵書が開くようにする
+            writeUrlParam(VIEW_PARAM, view === DEFAULT_APP_VIEW ? null : view, { addHistory: true });
+        }
+        this.showFromUrl();
     }
 
     /** URL にある画面を出し、ほかの画面を隠す。 */
