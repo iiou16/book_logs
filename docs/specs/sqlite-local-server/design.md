@@ -135,17 +135,13 @@ ID で引けるまとまり（本、メモ、シリーズ設定、本棚）は 1
 表の形の版を `PRAGMA user_version` に持つ（今は 1）。起動時に、空のデータベースなら表を作り、
 知らない版なら、起動せずに理由を表示する。
 
-### 4.3 読書ログを足すとき
+### 4.3 読書の記録は、データベースに持たない
 
-読書ログの記録は `userData.readingLogs` に、本の ID をキーにして持つ計画である。足すときは、版を 2 に上げ、次の表を足す。
-
-| 表 | 1 行が表すもの | 列 |
-| --- | --- | --- |
-| `reading_logs` | 1 回の読書 | `book_id`、`position`（何回目か）、`started_on`、`finished_on`。主キーは `book_id` と `position` |
-
-日付は形が決まっている（`YYYY-MM-DD` か、ない）ので、JSON ではなく列で持てる。サーバーの側は、ユーザーデータを
-表に分ける処理（`server/adapters/json_payload.py`）と、読み書き（`server/adapters/sqlite_library_store.py`）に、
-`readingLogs` の分を足すだけで済む。API の形と、画面の側の保存の処理は変わらない（R-保存-8）。
+読書の履歴は、手で入れる記録（`userData.readingLogs`）ではなく、Kindle の読んだ位置を毎日取得した控えから組み立てる
+（[../reading-log/design.md](../reading-log/design.md)）。控えは、取得のスクリプトが、サーバーを通さずにファイル（フォルダ `reading-log/`）へ書くので、
+データベースには表を足さない。読書ログの表を足せる作りにする要件（R-保存-8）は、廃止した。
+利用者が履歴を手で直した内容だけは、ユーザーデータの項目（`userData.readingCorrections`）として、データベースに保存する。
+ユーザーデータの知らない項目を、そのまま保存する今の作りで足り、表は足さない。
 
 ## 5. サーバーの部品
 
