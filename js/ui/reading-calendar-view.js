@@ -330,9 +330,15 @@ class ReadingCalendarView {
             this.panelView.close();
             return;
         }
+        const { subject } = this.subjectToggle;
+        if (subject === RECORD_SUBJECT.bought && this.panelView.mode !== null && this.panelView.mode.kind !== 'day') {
+            // 出す記録の種類は、サマリーの側でも変えられる。読書の、確かめるものの一覧を、買った本のカレンダーの横に残さない
+            this.panelView.close();
+            return;
+        }
         this.renderBookshelfOptions();
         this.subjectToggle.render();
-        const model = this.buildModel({ month, today, selection: this.bookshelfSelect.value, subject: this.subjectToggle.subject });
+        const model = this.buildModel({ month, today, selection: this.bookshelfSelect.value, subject });
         const isReading = model.subject === RECORD_SUBJECT.read;
         this.model = model;
         this.hideHoverCard();

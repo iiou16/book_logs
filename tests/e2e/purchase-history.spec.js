@@ -236,6 +236,20 @@ test.describe('買った本のカレンダーと、読書の控え（R-購入-4�
         await expect(cell(page, '2026-12-30')).toHaveAttribute('data-count', '0');
     });
 
+    test('確かめるものの一覧を開いたまま、サマリーの側で買った本に変えると、カレンダーに戻ったときに、一覧は閉じている', async ({ page, appServer }) => {
+        writeReadingLog(appServer.readingLogDirectory);
+        await open(page, '/?view=calendar&month=2026-12');
+        await page.locator('#calendar-review button', { hasText: '日付が決まっていない履歴' }).click();
+        await expect(panel(page)).toBeVisible();
+
+        await page.getByRole('tab', { name: 'サマリー' }).click();
+        await subjectButton(page, 'summary', 'bought').click();
+        await page.getByRole('tab', { name: 'カレンダー' }).click();
+
+        await expect(subjectButton(page, 'calendar', 'bought')).toHaveAttribute('aria-pressed', 'true');
+        await expect(panel(page)).toBeHidden();
+    });
+
     test('読めない控えがあっても、買った本のカレンダーは出る', async ({ page, appServer }) => {
         fs.mkdirSync(appServer.readingLogDirectory, { recursive: true });
         fs.writeFileSync(path.join(appServer.readingLogDirectory, '20261229T153000Z-bbbbbbbb.snapshot.json'), '{');
