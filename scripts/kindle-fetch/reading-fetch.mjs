@@ -41,7 +41,8 @@ const UNREADABLE_REASON_TEXTS = Object.freeze({
 /**
  * 画面を操作して、Kindle for Web と読書インサイトから値を受け取る部品。
  * @typedef {Object} ReadingReader
- * @property {function(): Promise<void>} openLibrary - 本の一覧を開く。サインインが要るときは KindleSignInRequiredError で拒否する
+ * @property {function(): Promise<void>} openLibrary - 本の一覧を開く。サインインが要るときは KindleSignInRequiredError、
+ *     画面を開けないときは KindleResponseFormatError で拒否する
  * @property {function(number): Promise<string>} requestRecencyList - 「最近の順」の応答の本文を返す。引数は、待つ時間の上限（ミリ秒）。
  *     応答がなければ KindleRequestTimeoutError、受け取れなければ KindleResponseFormatError で拒否する
  * @property {function({asin: string, isManga: boolean, timeoutMs: number}): Promise<import('./reading-page.mjs').BookHtmlResult>} requestBookHtml

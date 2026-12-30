@@ -53,7 +53,7 @@ async function walkRecencyPages(missingAsins, reader, foundValues) {
     let paginationToken = null;
     for (;;) {
         const page = parseRecencyPage(await reader.requestPage(paginationToken));
-        page.items.filter(item => item.mangaOrComic !== null).forEach(item => foundValues.set(item.asin, item.mangaOrComic));
+        page.items.forEach(item => foundValues.set(item.asin, item.mangaOrComic));
         if (page.nextPaginationToken === null) {
             return true;
         }
@@ -77,7 +77,7 @@ async function walkRecencyPages(missingAsins, reader, foundValues) {
  * 終わりまでたどっても一覧になかった本には null を付けて、次の取得で探し直さないようにする。
  * たどる途中で受け取った値は、前に null を付けた本にも付ける。
  *
- * 途中で失敗したときは、例外にせず、それまでに受け取った値を付けた本と、知らせを返す。
+ * 画面を開けない、応答がない、応答を読めない、という失敗では、例外にせず、それまでに受け取った値を付けた本と、知らせを返す。
  * 値は、本を本棚に振り分けるための手がかりで、これを受け取れないことで、本の一覧の取得までを失敗にしないためである。
  * 値のない本は、次の取得で探し直す。
  *
@@ -86,6 +86,7 @@ async function walkRecencyPages(missingAsins, reader, foundValues) {
  * @param {KindleLibraryReader} reader
  * @returns {Promise<{entries: import('./ownership-data.mjs').KindleFileEntry[], notices: string[]}>} entries は、
  *     値を付けた本（並びは渡されたまま）。notices は、途中で失敗したときの知らせ。なければ空
+ * @throws {Error} 上の 3 つのほかの失敗（ブラウザの画面を使えなくなった、など）のとき。reader の例外をそのまま投げる
  */
 async function addMangaFields(entries, previousEntries, reader) {
     const carried = carryOverMangaFields(entries, previousEntries);

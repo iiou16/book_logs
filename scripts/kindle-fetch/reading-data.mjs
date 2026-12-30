@@ -18,8 +18,7 @@ const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 /**
  * 「最近の順」の問い合わせの、1 回分の応答。
  * @typedef {Object} RecencyPage
- * @property {{asin: string, mangaOrComic: boolean|null}[]} items - 応答の順の本。mangaOrComic は、Amazon が漫画としているか。
- *     応答の値が真偽値でなければ null
+ * @property {{asin: string, mangaOrComic: boolean}[]} items - 応答の順の本。mangaOrComic は、Amazon が漫画としているか
  * @property {string|null} nextPaginationToken - 続きを問い合わせるときに渡す印。続きがなければ null
  */
 
@@ -66,6 +65,7 @@ function parseRecencyList(responseText) {
  * @param {string} responseText - 応答の本文
  * @returns {RecencyPage}
  * @throws {KindleResponseFormatError} JSON として読めないとき、itemsList が配列でないとき、asin のない本があるとき、
+ *     漫画かどうかの値（mangaOrComicAsin）が真偽値でない本があるとき、
  *     続きの印（paginationToken）が、空でない文字列でも、ないことを表す値（undefined、null）でもないとき
  */
 function parseRecencyPage(responseText) {
@@ -75,10 +75,14 @@ function parseRecencyPage(responseText) {
     if (!hasNoToken && (typeof token !== 'string' || token === '')) {
         throw new KindleResponseFormatError('「最近の順」の応答の、続きの印（paginationToken）を読めません。Kindle for Web の作りが変わった可能性があります');
     }
+    // 値を読めない本を、値なしとして受け取ると、一覧になかった本と区別できないまま、探し終えたことになる
+    if (!response.itemsList.every(item => typeof item.mangaOrComicAsin === 'boolean')) {
+        throw new KindleResponseFormatError(
+            '「最近の順」の応答に、漫画かどうかの値（mangaOrComicAsin）が真偽値でない本があります。Kindle for Web の作りが変わった可能性があります'
+        );
+    }
     return {
-        items: response.itemsList.map(item => ({
-            asin: item.asin, mangaOrComic: typeof item.mangaOrComicAsin === 'boolean' ? item.mangaOrComicAsin : null
-        })),
+        items: response.itemsList.map(item => ({ asin: item.asin, mangaOrComic: item.mangaOrComicAsin })),
         nextPaginationToken: hasNoToken ? null : token
     };
 }

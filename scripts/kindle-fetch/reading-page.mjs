@@ -7,6 +7,8 @@ const LIBRARY_PATH = '/kindle-library';
 const RECENCY_LIST_PATH = '/kindle-library/search';
 /** 「最近の順」の先頭から受け取るときに付ける指定。続きは、応答の続きの印を paginationToken で渡す */
 const FIRST_PAGE_QUERY = 'cursor=0';
+/** 「最近の順」の 1 回の問い合わせで受け取る冊数。Kindle for Web の画面が使っている値 */
+const RECENCY_PAGE_SIZE = 50;
 const INSIGHTS_PATH = '/kindle/reading/insights';
 const HTTP_STATUS_OK = 200;
 const MILLISECONDS_PER_SECOND = 1000;
@@ -66,9 +68,22 @@ function fetchTextInPage(page, url, timeoutMs) {
  * @param {string} readerOrigin - 画面を開くサイト。ふだんは KINDLE_READER_ORIGIN を渡す
  * @returns {Promise<void>}
  * @throws {KindleSignInRequiredError} サインインの画面へ移されたとき
+ * @throws {KindleResponseFormatError} 画面を開けなかったとき（つながらない、開き終わらない、ウィンドウが閉じられた、など）
  */
 async function openKindleLibrary(page, readerOrigin) {
-    await page.goto(`${readerOrigin}${LIBRARY_PATH}`);
+    try {
+        await page.goto(`${readerOrigin}${LIBRARY_PATH}`);
+    } catch (error) {
+        // 画面を開けない失敗は、どの種類でも、ブラウザを動かす部品の例外をここで自分たちの例外に変える。
+        // 呼び出した側が、Kindle for Web の側の失敗として見分けられるようにするためである
+        if (!(error instanceof Error)) {
+            throw error;
+        }
+        throw new KindleResponseFormatError(
+            `Kindle for Web の本の一覧の画面を開けませんでした（${error.message.split('\n')[0]}）。通信の状態を確かめてください`,
+            { cause: error }
+        );
+    }
     if (!isOnPage(page.url(), readerOrigin, LIBRARY_PATH)) {
         throw new KindleSignInRequiredError(
             'Amazon にサインインしていないか、サインインの期限が切れています。'
@@ -89,7 +104,7 @@ async function openKindleLibrary(page, readerOrigin) {
  */
 async function requestRecencyPage(page, readerOrigin, { paginationToken, timeoutMs }) {
     const position = paginationToken === null ? FIRST_PAGE_QUERY : `paginationToken=${encodeURIComponent(paginationToken)}`;
-    const query = `query=&libraryType=BOOKS&${position}&sortType=recency&querySize=50`;
+    const query = `query=&libraryType=BOOKS&${position}&sortType=recency&querySize=${RECENCY_PAGE_SIZE}`;
     const response = await fetchTextInPage(page, `${readerOrigin}${RECENCY_LIST_PATH}?${query}`, timeoutMs);
     if (response.outcome === 'timeout') {
         throw new KindleRequestTimeoutError(

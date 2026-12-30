@@ -214,7 +214,7 @@ test('読書インサイトの画面に、読んだ日の値がなければ、�
     expect(() => parseDaysRead(value)).toThrow(KindleResponseFormatError);
 });
 
-test('値のない本があれば、「最近の順」を、続きの印を渡して終わりまでたどり、漫画かどうかの値を付ける', async ({ page }) => {
+test('値のない本があれば、「最近の順」を、続きの印を渡して終わりまでたどり、漫画かどうかの値を付ける（R-決まり-8）', async ({ page }) => {
     const { openKindleLibrary, requestRecencyPage, addMangaFields } = await loadScriptModules();
     const entries = [{ asin: NOVEL.asin }, { asin: 'B0NOTLISTED' }, { asin: MANGA.asin }];
 
@@ -237,7 +237,7 @@ test('値のない本があれば、「最近の順」を、続きの印を渡�
     ]);
 });
 
-test('Kindle for Web がサインインを求めても、例外にせず、値を受け取れなかった知らせを返す', async ({ page }) => {
+test('Kindle for Web がサインインを求めても、例外にせず、値を受け取れなかった知らせを返す（R-決まり-8）', async ({ page }) => {
     const { openKindleLibrary, requestRecencyPage, addMangaFields } = await loadScriptModules();
     amazon.isSignedIn = false;
 
@@ -250,4 +250,19 @@ test('Kindle for Web がサインインを求めても、例外にせず、値�
     expect(result.entries).toEqual([{ asin: MANGA.asin }]);
     expect(result.notices).toHaveLength(1);
     expect(result.notices[0]).toContain('1 冊について受け取れませんでした');
+});
+
+test('Kindle for Web の画面そのものを開けなくても、例外にせず、値を受け取れなかった知らせを返す（R-決まり-8）', async ({ page }) => {
+    const { openKindleLibrary, requestRecencyPage, addMangaFields } = await loadScriptModules();
+    // だれも待ち受けていないポート。つながらない
+    const unreachableOrigin = 'http://127.0.0.1:1';
+
+    const result = await addMangaFields([{ asin: MANGA.asin }], [], {
+        openLibrary: () => openKindleLibrary(page, unreachableOrigin),
+        requestPage: paginationToken => requestRecencyPage(page, unreachableOrigin, { paginationToken, timeoutMs: REQUEST_TIMEOUT_MS }),
+        waitBeforeNextPage: async () => {}
+    });
+
+    expect(result.entries).toEqual([{ asin: MANGA.asin }]);
+    expect(result.notices[0]).toContain('画面を開けませんでした');
 });

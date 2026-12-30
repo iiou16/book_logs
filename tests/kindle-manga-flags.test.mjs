@@ -50,7 +50,7 @@ function createReader(responses) {
     };
 }
 
-describe('parseRecencyPage', () => {
+describe('parseRecencyPage（R-決まり-8）', () => {
     test('本の asin と、漫画かどうかの値と、続きの印を返す', () => {
         assert.deepEqual(parseRecencyPage(createPageText([['B000000001', true], ['B000000002', false]], '32')), {
             items: [{ asin: 'B000000001', mangaOrComic: true }, { asin: 'B000000002', mangaOrComic: false }],
@@ -63,11 +63,13 @@ describe('parseRecencyPage', () => {
         assert.equal(parseRecencyPage(JSON.stringify({ itemsList: [], paginationToken: null })).nextPaginationToken, null);
     });
 
-    test('漫画かどうかの値が真偽値でない本は、値を null にする', () => {
-        assert.deepEqual(parseRecencyPage(createPageText([['B000000001', 'true'], ['B000000002', undefined]], null)).items, [
-            { asin: 'B000000001', mangaOrComic: null }, { asin: 'B000000002', mangaOrComic: null }
-        ]);
-    });
+    for (const [label, value] of [['文字列', 'true'], ['ない', undefined], ['null', null]]) {
+        test(`漫画かどうかの値が${label}本があれば、KindleResponseFormatError を投げる`, () => {
+            assert.throws(
+                () => parseRecencyPage(createPageText([['B000000001', true], ['B000000002', value]], null)), KindleResponseFormatError
+            );
+        });
+    }
 
     for (const [label, token] of [['数', 32], ['空の文字列', '']]) {
         test(`続きの印が${label}なら、KindleResponseFormatError を投げる`, () => {
@@ -83,7 +85,7 @@ describe('parseRecencyPage', () => {
     });
 });
 
-describe('addMangaFields: 値のない本がないとき', () => {
+describe('addMangaFields: 値のない本がないとき（R-決まり-8）', () => {
     test('どの本も値を持っていれば、Kindle for Web を開かない', async () => {
         const entries = [createEntry('A', { mangaOrComic: true }), createEntry('B', { mangaOrComic: null })];
         const reader = createReader([]);
@@ -105,7 +107,7 @@ describe('addMangaFields: 値のない本がないとき', () => {
     });
 });
 
-describe('addMangaFields: 値のない本があるとき', () => {
+describe('addMangaFields: 値のない本があるとき（R-決まり-8）', () => {
     test('値のない本がすべて見つかったところで、たどるのをやめる。並びは変えない', async () => {
         const entries = [createEntry('NEW'), createEntry('OLD', { mangaOrComic: false })];
         const reader = createReader([createPageText([['NEW', true], ['OLD', false]], '32')]);
@@ -137,12 +139,14 @@ describe('addMangaFields: 値のない本があるとき', () => {
         assert.deepEqual(result.notices, []);
     });
 
-    test('一覧にあっても、値が真偽値でない本は、見つかっていないものとして扱う', async () => {
+    test('一覧にあっても、値が真偽値でない本があれば、一覧になかったことにせず、値なしのままにして、知らせを返す', async () => {
         const reader = createReader([createPageText([['A', 'yes']], null)]);
 
         const result = await addMangaFields([createEntry('A')], [], reader);
 
-        assert.equal(result.entries[0].mangaOrComic, null);
+        assert.equal(Object.hasOwn(result.entries[0], 'mangaOrComic'), false);
+        assert.match(result.notices[0], /1 冊について受け取れませんでした/);
+        assert.match(result.notices[0], /真偽値でない本があります/);
     });
 
     test('たどる途中で受け取った値は、前に null を付けた本にも付ける', async () => {
@@ -155,7 +159,7 @@ describe('addMangaFields: 値のない本があるとき', () => {
     });
 });
 
-describe('addMangaFields: 途中で失敗したとき', () => {
+describe('addMangaFields: 途中で失敗したとき（R-決まり-8）', () => {
     const failures = [
         ['応答がない', new KindleRequestTimeoutError('応答しませんでした')],
         ['応答の形が違う', new KindleResponseFormatError('形が違います')]
