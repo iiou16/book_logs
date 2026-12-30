@@ -2,7 +2,7 @@
 # Kindle の購入済みの本の一覧を Amazon から取得し、kindle.json として保存する。
 # アプリは起動時に data/kindle.json を読み、新しい本を蔵書に足す。
 # fetch-reading は、Kindle の読んだ位置を取得し、控えを data/reading-log/ に足す。毎日 1 回動かすことを想定していて、控えが、読書の履歴の元になる。
-# 画面の「Kindle を今すぐ取得」のボタンが押されたときは、ローカルサーバーが fetch --sign-in-if-needed で呼ぶ。
+# 画面の「Kindle を今すぐ取得」「読書の記録を今すぐ取得」のボタンが押されたときは、ローカルサーバーが fetch か fetch-reading を、--sign-in-if-needed を付けて呼ぶ。
 #
 # 使い方:
 #   scripts/fetch-kindle-library.sh login            # 初回と、サインインの期限が切れたとき。ブラウザが開くのでサインインする

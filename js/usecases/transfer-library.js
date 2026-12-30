@@ -4,7 +4,7 @@ import { getAutoAssign } from '../domain/bookshelf-auto-assign.js';
 import { serializeLibraryFile } from '../domain/library-file.js';
 import { normalizeSettings } from '../domain/settings.js';
 import { SeriesManager } from '../domain/series.js';
-import { clearBookData, createUserDataFromLibraryFile } from '../domain/user-data.js';
+import { clearBookData, createUserDataFromLibraryFile, getReadingCorrections } from '../domain/user-data.js';
 
 /** 設定ファイルに書き出す、表示の設定の名前 */
 const CONFIG_FILE_SETTINGS = Object.freeze([
@@ -27,6 +27,7 @@ function createLibraryFileData(session, exportedAt) {
         bookOrder,
         seriesOverrides,
         bookshelfAutoAssign: getAutoAssign(session.userData),
+        readingCorrections: getReadingCorrections(session.userData),
         settings
     }, exportedAt);
 }
@@ -52,7 +53,7 @@ function applyLibraryFile(session, libraryFile, appliedAt) {
 }
 
 /**
- * 蔵書を空にし、本に付いていたデータ（本棚・メモ・並び順・シリーズ設定）もすべて消す。表示の設定は残す。
+ * 蔵書を空にし、本に付いていたデータ（本棚・メモ・並び順・シリーズ設定・読書の履歴への直し）もすべて消す。表示の設定は残す。
  * @param {import('./library-session.js').LibrarySession} session
  * @returns {Promise<void>}
  */

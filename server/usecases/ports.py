@@ -2,6 +2,8 @@
 
 from typing import Protocol
 
+from server.domain.kindle_fetch_kind import KindleFetchKind
+from server.domain.reading_log import ReadingLogFolderEntry
 from server.domain.stored_data import LoadedSnapshot, SnapshotChanges, SnapshotImport
 
 
@@ -75,12 +77,15 @@ class LibraryStore(Protocol):
 
 
 class KindleFetchCommand(Protocol):
-    """Kindle の購入済みの本の一覧を、Amazon から取得する処理。"""
+    """Kindle の本の一覧か、読書の記録を、Amazon から取得する処理。"""
 
-    def run(self) -> bool:
-        """一覧を取得し、終わるまで待つ。
+    def run(self, kind: KindleFetchKind) -> bool:
+        """取得し、終わるまで待つ。
 
-        取得した一覧と、成功か失敗かの記録は、処理の側がファイルに書く。失敗したときは、記録を書けずに終わることもある。
+        取得したものと、成功か失敗かの記録は、処理の側がファイルに書く。失敗したときは、記録を書けずに終わることもある。
+
+        Args:
+            kind: 取得するもの。
 
         Returns:
             取得に成功したら True、失敗したら False。
@@ -91,5 +96,35 @@ class KindleFetchCommand(Protocol):
                 断られたとき。Amazon には問い合わせていない。
             KindleFetchLockUnavailableError: 取得とサインインを同時に 1 つだけにする仕組みがなく、取得を始められなかったとき。
                 Amazon には問い合わせていない。
+        """
+        ...
+
+
+class ReadingLogFolder(Protocol):
+    """読んだ位置の控えを置く、この PC の中のフォルダ。"""
+
+    def list_entries(self) -> tuple[ReadingLogFolderEntry, ...]:
+        """フォルダの直下にあるものを、すべて返す。
+
+        Returns:
+            直下にあるもの。順は決まっていない。フォルダが空なら、空の並び。
+
+        Raises:
+            ReadingLogFolderNotFoundError: フォルダがないとき。
+            ReadingLogAccessError: フォルダを読めないとき。
+        """
+        ...
+
+    def read_text(self, name: str) -> str:
+        """フォルダの直下のファイルの中身を、そのまま読む。
+
+        Args:
+            name: フォルダを含まない名前。`list_entries` が返した、ファイルの名前であること。
+
+        Returns:
+            ファイルの中身。改行も含めて、書かれているとおりの文字列。
+
+        Raises:
+            ReadingLogAccessError: ファイルを読めないとき、中身が UTF-8 の文字列でないとき。
         """
         ...

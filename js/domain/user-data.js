@@ -1,11 +1,12 @@
-// ユーザーデータ（本棚・メモ・並び順・シリーズ設定・表示の設定）の形と、それを変える操作。
+// ユーザーデータ（本棚・メモ・並び順・シリーズ設定・表示の設定・読書の履歴の直し）の形と、それを変える操作。
 // どの操作も元のユーザーデータを書き換えず、新しいユーザーデータを返す
 import {
     assertAutoAssignMatchesBookshelves, clearAutoAssign, forgetBook, forgetBookshelf, readStoredAutoAssign,
     renameBookInAutoAssign
 } from './bookshelf-auto-assign.js';
-import { BookshelfNotFoundError, InvalidUserDataError } from './errors.js';
+import { BookshelfNotFoundError, InvalidReadingCorrectionError, InvalidUserDataError } from './errors.js';
 import { isPlainObject } from './plain-object.js';
+import { assertValidReadingCorrection, readStoredReadingCorrections } from './reading-corrections.js';
 
 /** 書き出すユーザーデータの形式の版 */
 const USER_DATA_VERSION = '2.0';
@@ -33,6 +34,8 @@ const USER_DATA_VERSION = '2.0';
  * @property {string[]} [hiddenBooks] - 隠す本の bookId。古いデータにだけある
  * @property {import('./bookshelf-auto-assign.js').AutoAssignState} [bookshelfAutoAssign] - 本棚への自動の振り分けの、
  *     決まりと覚え。項目を持たない保存データや蔵書ファイルから作ったユーザーデータには、ないことがある。読むときは getAutoAssign を使う
+ * @property {Object<string, import('./reading-corrections.js').ReadingCorrection>} [readingCorrections] - 履歴の ID をキーにした、
+ *     読書の履歴の、手での直し。1 度も直していなければ、ないことがある。読むときは getReadingCorrections を使う
  * @property {string} exportDate - このユーザーデータを作った日時（ISO 8601）
  * @property {{totalBooks: number, notesCount: number}} stats - 蔵書ファイルに書かれていた冊数とメモの数
  * @property {string} version - 形式の版
@@ -79,7 +82,27 @@ function createUserDataFromLibraryFile(libraryFile, createdAt) {
         userData.bookshelfAutoAssign = readStoredAutoAssign(libraryFile.bookshelfAutoAssign);
         assertAutoAssignMatchesBookshelves(userData);
     }
+    if (libraryFile.readingCorrections !== undefined) {
+        userData.readingCorrections = readReadingCorrections(libraryFile.readingCorrections);
+    }
     return userData;
+}
+
+/**
+ * 保存データや蔵書ファイルから読んだ、読書の履歴の直しを、形を確かめて返す。
+ * @param {*} stored
+ * @returns {Object<string, import('./reading-corrections.js').ReadingCorrection>}
+ * @throws {InvalidUserDataError} 形が違うとき。読み込みの失敗として、ほかの項目の形の誤りと同じに扱えるようにする
+ */
+function readReadingCorrections(stored) {
+    try {
+        return readStoredReadingCorrections(stored);
+    } catch (error) {
+        if (!(error instanceof InvalidReadingCorrectionError)) {
+            throw error;
+        }
+        throw new InvalidUserDataError(`ユーザーデータの readingCorrections が正しい形ではありません: ${error.message}`, { cause: error });
+    }
 }
 
 /**
@@ -140,7 +163,43 @@ function readStoredUserData(stored) {
         userData.bookshelfAutoAssign = readStoredAutoAssign(stored.bookshelfAutoAssign);
         assertAutoAssignMatchesBookshelves(userData);
     }
+    if (Object.hasOwn(stored, 'readingCorrections')) {
+        userData.readingCorrections = readReadingCorrections(stored.readingCorrections);
+    }
     return userData;
+}
+
+/**
+ * 読書の履歴の、手での直しを返す。
+ * @param {UserData} userData
+ * @returns {Object<string, import('./reading-corrections.js').ReadingCorrection>} 履歴の ID をキーにした直し。1 度も直していなければ、空
+ */
+function getReadingCorrections(userData) {
+    return userData.readingCorrections ?? {};
+}
+
+/**
+ * 読書の履歴 1 件への直しを、足すか、置き換える。
+ * @param {UserData} userData
+ * @param {string} entryId - 直す履歴の ID
+ * @param {import('./reading-corrections.js').ReadingCorrection} correction - reviseReadingCorrection で作った直し
+ * @returns {UserData}
+ * @throws {import('./errors.js').InvalidReadingCorrectionError} 履歴の ID か、直しが、決められた形でないとき
+ */
+function setReadingCorrection(userData, entryId, correction) {
+    assertValidReadingCorrection(entryId, correction);
+    return { ...userData, readingCorrections: { ...getReadingCorrections(userData), [entryId]: correction } };
+}
+
+/**
+ * 読書の履歴 1 件への直しを消す。その履歴は、決まりで組み立てた結果に戻る。直しがなければ、何も変えない。
+ * @param {UserData} userData
+ * @param {string} entryId
+ * @returns {UserData}
+ */
+function removeReadingCorrection(userData, entryId) {
+    const { [entryId]: removed, ...rest } = getReadingCorrections(userData);
+    return removed === undefined ? userData : { ...userData, readingCorrections: rest };
 }
 
 /**
@@ -358,7 +417,7 @@ function renameBookReferences(userData, oldBookId, newBookId) {
 }
 
 /**
- * 蔵書を空にしたときに、本に付いていたデータをすべて消す。本棚がなくなるので、振り分けの決まりも消す。表示の設定は残す。
+ * 蔵書を空にしたときに、本に付いていたデータをすべて消す。本棚がなくなるので、振り分けの決まりも消す。読書の履歴への直しも消す。表示の設定は残す。
  * @param {UserData} userData
  * @returns {UserData}
  */
@@ -373,6 +432,9 @@ function clearBookData(userData) {
     };
     if (Object.hasOwn(userData, 'hiddenBooks')) {
         cleared.hiddenBooks = [];
+    }
+    if (Object.hasOwn(userData, 'readingCorrections')) {
+        cleared.readingCorrections = {};
     }
     return clearAutoAssign(cleared);
 }
@@ -393,5 +455,8 @@ export {
     setBookOrder,
     removeBookReferences,
     renameBookReferences,
-    clearBookData
+    clearBookData,
+    getReadingCorrections,
+    setReadingCorrection,
+    removeReadingCorrection
 };

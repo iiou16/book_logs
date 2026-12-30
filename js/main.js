@@ -1,10 +1,13 @@
 // アプリの起動。部品を作ってつなぐだけにして、処理は各モジュールに置く
 import {
     fetchConfig, fetchHighlightFile, fetchHighlightIndexOrNull, fetchKindleBooksOrNull, fetchKindleFetchStatusOrNull,
+    fetchReadingFetchStatusOrNull,
     fetchLibraryFileOrNull
 } from './adapters/data-file-source.js';
 import { GoogleBooksClient } from './adapters/google-books-client.js';
-import { requestKindleFetch } from './adapters/kindle-fetch-client.js';
+import { requestKindleFetch, requestReadingFetch } from './adapters/kindle-fetch-client.js';
+import { toLocalDay } from './adapters/local-day.js';
+import { fetchReadingLogOrNull } from './adapters/reading-log-client.js';
 import { KnownKindleBooksStore } from './adapters/known-kindle-books-store.js';
 import { LegacyBrowserStorage } from './adapters/legacy-browser-storage.js';
 import { ServerLibraryRepository } from './adapters/server-library-repository.js';
@@ -13,6 +16,7 @@ import { SeriesManager } from './domain/series.js';
 import { HighlightsLoader } from './usecases/highlights-loader.js';
 import { importLegacyData } from './usecases/legacy-data.js';
 import { openLibrarySession } from './usecases/library-session.js';
+import { assembleReadingHistory } from './usecases/reading-history.js';
 import { SeriesCatalog } from './usecases/series-catalog.js';
 import { AddBookView } from './ui/add-book-view.js';
 import { showBookCount } from './ui/book-count-view.js';
@@ -30,6 +34,7 @@ import { DataTransferView } from './ui/data-transfer-view.js';
 import { ImportView } from './ui/import-view.js';
 import { KindleAutoImportView } from './ui/kindle-auto-import-view.js';
 import { KindleFetchNowView } from './ui/kindle-fetch-now-view.js';
+import { ReadingFetchView } from './ui/reading-fetch-view.js';
 import { LazyImageLoader } from './ui/lazy-image-loader.js';
 import { LegacyDataNoticeView } from './ui/legacy-data-notice-view.js';
 import { notifyIfOperationFailed } from './ui/operation-failure-notice.js';
@@ -65,6 +70,7 @@ import { hideLoading, showStartupError } from './ui/startup-view.js';
  * @property {ImportView} [importView]
  * @property {KindleAutoImportView} [kindleAutoImportView]
  * @property {KindleFetchNowView} [kindleFetchNowView]
+ * @property {ReadingFetchView} [readingFetchView]
  * @property {LegacyDataNoticeView} [legacyDataNoticeView]
  * @property {AddBookView} [addBookView]
  */
@@ -206,7 +212,7 @@ function createBookshelfViews(parts) {
 }
 
 /**
- * 共有ページ、データの出し入れ、Kindle の取り込み（手で選ぶ画面、自動の取り込み、一覧を今すぐ取得するボタン）、
+ * 共有ページ、データの出し入れ、Kindle の取り込み（手で選ぶ画面、自動の取り込み、一覧を今すぐ取得するボタン、読書の記録の取得のボタンと知らせ）、
  * ブラウザに残っているデータの知らせ、本を手で足す画面を作る。
  * 前提: createBookViews を呼び終えていること。
  * @param {AppParts} parts
@@ -240,6 +246,13 @@ function createTransferViews(parts) {
         requestKindleFetch: () => requestKindleFetch(fetchFromServer),
         importFetchedBooks: failedFetchStartedAtOrNull => parts.kindleAutoImportView.run(failedFetchStartedAtOrNull),
         showMessages: messages => parts.kindleAutoImportView.showMessages(messages)
+    });
+    parts.readingFetchView = new ReadingFetchView({
+        requestReadingFetch: () => requestReadingFetch(fetchFromServer),
+        fetchReadingFetchStatusOrNull,
+        fetchReadingLogOrNull: () => fetchReadingLogOrNull(fetchFromServer),
+        assembleReadingHistory: log => assembleReadingHistory(log, { fetchKindleBooksOrNull, toLocalDay }, session),
+        getNow
     });
     parts.legacyDataNoticeView = new LegacyDataNoticeView({
         legacyStorage: legacySources.legacyStorage,
@@ -275,6 +288,7 @@ function bindControls(parts) {
     parts.importView.bindControls();
     parts.kindleAutoImportView.bindControls();
     parts.kindleFetchNowView.bindControls();
+    parts.readingFetchView.bindControls();
     parts.legacyDataNoticeView.bindControls();
     parts.addBookView.bindControls();
     parts.bookshelfSelectorView.bindControls();
@@ -312,6 +326,8 @@ async function startApp() {
     // 失敗は、自動の取り込みが知らせの欄に出したうえで、window の unhandledrejection に届く。
     // 取り込みが 2 つ同時に動かないように、成功でも失敗でも、終わってから「今すぐ取得」のボタンを押せるようにする
     parts.kindleAutoImportView.run(null).finally(() => parts.kindleFetchNowView.enable());
+    // 読書の記録の知らせも、同じく、起動を終えた後に出す。本の一覧の取り込みとは、互いを待たない
+    parts.readingFetchView.showStartupNotices().finally(() => parts.readingFetchView.enable());
 }
 
 window.addEventListener('error', event => notifyIfOperationFailed(event.error));

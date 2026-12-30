@@ -1,4 +1,4 @@
-"""HTTP の要求を受け付ける。/api/ 以下は保存と Kindle の本の一覧の取得の API、それ以外はファイルの配信。"""
+"""HTTP の要求を受け付ける。/api/ 以下は保存と、Kindle からの取得と、読んだ位置の控えの API、それ以外はファイルの配信。"""
 
 import ipaddress
 import sys
@@ -19,6 +19,7 @@ from server.adapters.json_payload import (
     parse_known_kindle_book_ids_body,
     parse_snapshot_changes,
     parse_snapshot_import,
+    reading_log_files_to_json,
     revision_to_json,
 )
 from server.adapters.json_text import JsonTextError, parse_json_text, to_json_text
@@ -29,12 +30,16 @@ from server.domain.errors import (
     KindleFetchLaunchError,
     KindleFetchLockUnavailableError,
     KindleFetchTooSoonError,
+    ReadingLogAccessError,
+    ReadingLogFolderNotFoundError,
     StoreAlreadyInitializedError,
     StoreConflictError,
     StoreNotInitializedError,
 )
+from server.domain.kindle_fetch_kind import KindleFetchKind
 from server.usecases.kindle_fetch import KindleFetchService
 from server.usecases.ports import LibraryStore
+from server.usecases.reading_log import ReadingLogService
 from server.web.host_check import (
     HostCheck,
     check_host,
@@ -50,6 +55,8 @@ LIBRARY_PATH = "/api/library"
 IMPORT_PATH = "/api/import"
 KNOWN_KINDLE_BOOK_IDS_PATH = "/api/known-kindle-book-ids"
 KINDLE_FETCH_PATH = "/api/kindle-fetch"
+READING_FETCH_PATH = "/api/reading-fetch"
+READING_LOG_PATH = "/api/reading-log"
 
 JSON_CONTENT_TYPE = "application/json"
 HTML_CONTENT_TYPE = "text/html"
@@ -89,12 +96,14 @@ class ApiServices:
 
     Attributes:
         store: 蔵書・ユーザーデータ・確かめ済みの Kindle の本の ID の保存先。
-        kindle_fetch: Kindle の本の一覧の取得。
+        kindle_fetch: Kindle の本の一覧と、読書の記録の取得。
+        reading_log: 読んだ位置の控えのフォルダの読み取り。
         get_now: 今の日時を、タイムゾーンつきで返す関数。取得を始めた日時を、画面に伝えるのに使う。
     """
 
     store: LibraryStore
     kindle_fetch: KindleFetchService
+    reading_log: ReadingLogService
     get_now: Callable[[], datetime]
 
 
@@ -133,8 +142,13 @@ def is_local_client(client_address: str, server_side_address: str) -> bool:
     return client_address == server_side_address or is_loopback_address(client_address)
 
 
-def _require_local_client(client_address: str, server_side_address: str) -> None:
-    """要求が、この PC の中から届いたことを確かめる。
+def _require_local_client(client_address: str, server_side_address: str, kind: KindleFetchKind) -> None:
+    """取得の求めが、この PC の中から届いたことを確かめる。
+
+    Args:
+        client_address: 接続元のアドレス。
+        server_side_address: その接続を受けた、この PC の側のアドレス。
+        kind: 求められた取得。断る理由の文に使う。
 
     Raises:
         ApiFailure: 要求が、この PC の外の端末から届いたとき。
@@ -143,7 +157,7 @@ def _require_local_client(client_address: str, server_side_address: str) -> None
         raise ApiFailure(
             HTTPStatus.FORBIDDEN,
             "forbidden_remote_client",
-            "Kindle の本の一覧の取得は、サーバーを動かしている PC で開いたページからだけ始められます",
+            f"{kind.label}の取得は、サーバーを動かしている PC で開いたページからだけ始められます",
         )
 
 
@@ -167,6 +181,10 @@ def _to_api_failure(error: Exception) -> ApiFailure | None:
         return ApiFailure(HTTPStatus.INTERNAL_SERVER_ERROR, "kindle_fetch_launch_error", str(error))
     if isinstance(error, KindleFetchLockUnavailableError):
         return ApiFailure(HTTPStatus.INTERNAL_SERVER_ERROR, "kindle_fetch_lock_unavailable", str(error))
+    if isinstance(error, ReadingLogFolderNotFoundError):
+        return ApiFailure(HTTPStatus.NOT_FOUND, "reading_log_not_found", str(error))
+    if isinstance(error, ReadingLogAccessError):
+        return ApiFailure(HTTPStatus.INTERNAL_SERVER_ERROR, "reading_log_error", str(error))
     return None
 
 
@@ -298,6 +316,8 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
                 "PUT": self._put_known_kindle_book_ids,
             },
             KINDLE_FETCH_PATH: {"POST": self._post_kindle_fetch},
+            READING_FETCH_PATH: {"POST": self._post_reading_fetch},
+            READING_LOG_PATH: {"GET": self._get_reading_log},
         }
         path = self._request_path()
         if path not in handlers:
@@ -324,13 +344,22 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
         self.services.store.save_known_kindle_book_ids(parse_known_kindle_book_ids_body(self._read_json_body()))
 
     def _post_kindle_fetch(self) -> dict[str, Any]:
-        """Kindle の本の一覧を取得し、終わってから結果を返す。取得を始めないときは、理由を表す例外を投げる。"""
+        return self._fetch_from_kindle(KindleFetchKind.LIBRARY)
+
+    def _post_reading_fetch(self) -> dict[str, Any]:
+        return self._fetch_from_kindle(KindleFetchKind.READING)
+
+    def _fetch_from_kindle(self, kind: KindleFetchKind) -> dict[str, Any]:
+        """Kindle の本の一覧か、読書の記録を取得し、終わってから結果を返す。取得を始めないときは、理由を表す例外を投げる。"""
         # ほかの端末から開けるように待ち受けていても、この PC の利用者の Amazon のサインインを使う取得は、ほかの端末に起動させない
-        _require_local_client(self.client_address[0], self.connection.getsockname()[0])
+        _require_local_client(self.client_address[0], self.connection.getsockname()[0], kind)
         # 本文の中身は使わない。ほかのサイトのページが、確かめの要求（preflight）なしには送れない形の要求だけを受け付けるために読む
         self._read_json_body()
         started_at = self.services.get_now()
-        return kindle_fetch_result_to_json(self.services.kindle_fetch.fetch_now(), started_at)
+        return kindle_fetch_result_to_json(self.services.kindle_fetch.fetch_now(kind), started_at)
+
+    def _get_reading_log(self) -> dict[str, Any]:
+        return reading_log_files_to_json(self.services.reading_log.load())
 
     def _check_host_and_log_rejection(self) -> HostCheck:
         """要求の Host を確かめる。受け付けない Host なら、サーバーの記録に残す。

@@ -1,8 +1,9 @@
-// アプリと同じ場所に置かれたファイル（data/ 以下の蔵書ファイル・設定ファイル・ハイライトのファイル・Kindle の本の一覧とその取得の記録、
+// アプリと同じ場所に置かれたファイル（data/ 以下の蔵書ファイル・設定ファイル・ハイライトのファイル・Kindle の本の一覧とその取得の記録・読んだ位置の取得の記録、
 // 共有ページのテンプレート）を読み込む
-import { InvalidKindleFetchStatusError } from '../domain/errors.js';
+import { InvalidKindleFetchStatusError, InvalidReadingFetchStatusError } from '../domain/errors.js';
 import { parseKindleFetchStatus } from '../domain/kindle-fetch-status.js';
 import { parseLibraryFile } from '../domain/library-file.js';
+import { parseReadingFetchStatus } from '../domain/reading-fetch-status.js';
 import { DataFileReadError } from './errors.js';
 import { parseKindleFile } from './kindle-file-parser.js';
 
@@ -12,6 +13,7 @@ const HIGHLIGHT_INDEX_FILE_URL = 'data/highlights-index.json';
 const HIGHLIGHT_FILES_URL = 'data/HighlightsASCII/';
 const KINDLE_FILE_URL = 'data/kindle.json';
 const KINDLE_FETCH_STATUS_FILE_URL = 'data/kindle-fetch-status.json';
+const READING_FETCH_STATUS_FILE_URL = 'data/reading-fetch-status.json';
 const SHARED_PAGE_TEMPLATE_URL = 'templates/bookshelf-template.html';
 const HTTP_STATUS_NOT_FOUND = 404;
 
@@ -189,6 +191,31 @@ async function fetchKindleFetchStatusOrNull() {
 }
 
 /**
+ * 読んだ位置を取得した結果の記録（data/reading-fetch-status.json）を読み込む。
+ *
+ * 記録は取得を試みるたびに書き換わるので、ブラウザのキャッシュを使わずに取得する。
+ *
+ * @returns {Promise<import('../domain/reading-fetch-status.js').ReadingFetchStatus|null>} 最後に取得を試みた結果。
+ *     一度も試みていなければ（記録が置かれていなければ）null
+ * @throws {DataFileReadError} サーバーに届かなかったとき、サーバーが 404 以外の失敗を返したとき、
+ *     JSON として読めないとき、中身が記録の形でないとき
+ */
+async function fetchReadingFetchStatusOrNull() {
+    const text = await fetchFileTextOrNull(READING_FETCH_STATUS_FILE_URL, { cache: 'no-store' });
+    if (text === null) {
+        return null;
+    }
+    try {
+        return parseReadingFetchStatus(parseJsonFile(READING_FETCH_STATUS_FILE_URL, text));
+    } catch (error) {
+        if (!(error instanceof InvalidReadingFetchStatusError)) {
+            throw error;
+        }
+        throw new DataFileReadError(`${READING_FETCH_STATUS_FILE_URL} を読めません: ${error.message}`, { cause: error });
+    }
+}
+
+/**
  * 共有ページのテンプレート（templates/bookshelf-template.html）を読み込む。
  * @returns {Promise<string>} テンプレートの HTML。{{名前}} の形の置き換え箇所を持つ
  * @throws {DataFileReadError} サーバーに届かなかったとき、サーバーが失敗を返したとき（ファイルがないときを含む）
@@ -203,5 +230,5 @@ async function fetchSharedPageTemplate() {
 
 export {
     fetchLibraryFileOrNull, fetchConfig, fetchHighlightIndexOrNull, fetchHighlightFile, fetchKindleBooksOrNull,
-    fetchKindleFetchStatusOrNull, fetchSharedPageTemplate
+    fetchKindleFetchStatusOrNull, fetchSharedPageTemplate, fetchReadingFetchStatusOrNull
 };

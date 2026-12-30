@@ -165,6 +165,15 @@ class LibrarySession {
     }
 
     /**
+     * 読書の履歴 1 件への、手での直しを消す。
+     * @param {string} entryId
+     * @returns {Promise<void>}
+     */
+    removeReadingCorrection(entryId) {
+        return this.changeUserData(userData => userDataOperations.removeReadingCorrection(userData, entryId));
+    }
+
+    /**
      * 本棚を足す。
      * @param {import('../domain/user-data.js').Bookshelf} bookshelf
      * @returns {Promise<void>}

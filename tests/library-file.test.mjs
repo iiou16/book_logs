@@ -77,6 +77,7 @@ describe('serializeLibraryFile', () => {
             bookOrder: content.bookOrder,
             seriesOverrides: content.seriesOverrides,
             bookshelfAutoAssign: content.bookshelfAutoAssign,
+            readingCorrections: content.readingCorrections,
             stats: { totalBooks: 2, notesCount: 1 },
             version: '2.0'
         });
@@ -172,6 +173,7 @@ describe('parseLibraryFile', () => {
             seriesOverrides: {},
             hasBookshelfAutoAssign: false,
             bookshelfAutoAssign: undefined,
+            readingCorrections: undefined,
             settings: null,
             exportDate: null,
             stats: null,
