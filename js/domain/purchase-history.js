@@ -1,6 +1,9 @@
 // 蔵書の本の購入日から、「1 冊を、ある日に買った」記録を作り、カレンダーに出す形（日ごとの本、月の見出しの数）にまとめる
 
+import { MAX_YEAR, MIN_YEAR } from './summary-params.js';
+
 const YEAR_LENGTH = 'YYYY'.length;
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * 「1 冊を、ある日に買った」記録。
@@ -13,7 +16,7 @@ const YEAR_LENGTH = 'YYYY'.length;
  * 蔵書の本を、購入日のある本と、ない本に分けたもの。
  * @typedef {Object} PurchaseHistory
  * @property {Purchase[]} purchases - 購入日のある本の記録。買った日時の古い順。同じ日時なら、本の ID の順
- * @property {import('./book.js').BookRecord[]} undatedBooks - 購入日を持たない本。日付を作らないので、記録にしない
+ * @property {import('./book.js').BookRecord[]} undatedBooks - 購入日を持たないか、購入日を日付にできない本。記録にしない
  */
 
 /**
@@ -24,17 +27,42 @@ const YEAR_LENGTH = 'YYYY'.length;
  */
 
 /**
+ * 本の購入日を、日付にする。
+ * @param {import('./book.js').BookRecord} book
+ * @param {function(Date): string} toLocalDay - 日時を、日付（YYYY-MM-DD）にする
+ * @returns {string|null} 買った日付（YYYY-MM-DD）。購入日（acquiredTime）が有限の数でないとき、日時にできないとき、
+ *     年が MIN_YEAR〜MAX_YEAR の外のときは null
+ */
+function findPurchaseDayOrNull(book, toLocalDay) {
+    if (!Number.isFinite(book.acquiredTime)) {
+        return null;
+    }
+    const acquiredAt = new Date(book.acquiredTime);
+    if (Number.isNaN(acquiredAt.getTime())) {
+        return null;
+    }
+    const day = toLocalDay(acquiredAt);
+    if (!DAY_PATTERN.test(day)) {
+        return null;
+    }
+    const year = Number(day.slice(0, YEAR_LENGTH));
+    return year < MIN_YEAR || year > MAX_YEAR ? null : day;
+}
+
+/**
  * 蔵書の本から、購入の記録を作る。
  * @param {readonly import('./book.js').BookRecord[]} books - 蔵書の本
  * @param {function(Date): string} toLocalDay - 日時を、日付（YYYY-MM-DD）にする。日付の境目は、この関数の時間帯で決まる
- * @returns {PurchaseHistory} 購入日（acquiredTime）が有限の数でない本は、undatedBooks に入る
+ * @returns {PurchaseHistory} 購入日（acquiredTime）が有限の数でない本と、購入日の年が、カレンダーとサマリーの扱う範囲
+ *     （MIN_YEAR〜MAX_YEAR）の外になる本は、undatedBooks に入る。年を打ち間違えた 1 冊のために、集計の全体を止めない
  */
 function listPurchases(books, toLocalDay) {
-    const dated = books.filter(book => Number.isFinite(book.acquiredTime));
-    const purchases = dated
-        .toSorted((left, right) => left.acquiredTime - right.acquiredTime || (left.bookId < right.bookId ? -1 : 1))
-        .map(book => ({ book, day: toLocalDay(new Date(book.acquiredTime)) }));
-    return { purchases, undatedBooks: books.filter(book => !Number.isFinite(book.acquiredTime)) };
+    const datedBooks = books.map(book => ({ book, day: findPurchaseDayOrNull(book, toLocalDay) }));
+    const purchases = datedBooks
+        .filter(({ day }) => day !== null)
+        .toSorted(({ book: left }, { book: right }) =>
+            left.acquiredTime - right.acquiredTime || (left.bookId < right.bookId ? -1 : 1));
+    return { purchases, undatedBooks: datedBooks.filter(({ day }) => day === null).map(({ book }) => book) };
 }
 
 /**

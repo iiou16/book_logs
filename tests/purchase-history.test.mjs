@@ -79,6 +79,22 @@ describe('listPurchases（購入日を、日付にする。R-購入-1、R-購入
     test('本がなければ、記録も、購入日のない本もない', () => {
         assert.deepEqual(listPurchases([], toJstDay), { purchases: [], undatedBooks: [] });
     });
+
+    test('購入日を日時にできない本と、年が扱う範囲の外になる本は、記録に入れないで、別に返す', () => {
+        const unusable = [
+            { ...book('B0HUGE', null), acquiredTime: 1e16 },
+            { ...book('B0OLD', null), acquiredTime: Date.parse('0202-03-05T03:00:00.000Z') },
+            { ...book('B0FAR', null), acquiredTime: Date.parse('+012026-03-05T03:00:00.000Z') },
+            { ...book('B0EDGE', null), acquiredTime: Date.parse('1969-12-31T14:59:59.999Z') }
+        ];
+
+        const { purchases, undatedBooks } = listPurchases(
+            [...unusable, book('B0FIRST', '1969-12-31T15:00:00.000Z'), book('B0LAST', '2999-12-31T14:59:59.999Z')], toJstDay
+        );
+
+        assert.deepEqual(days(purchases), [{ bookId: 'B0FIRST', day: '1970-01-01' }, { bookId: 'B0LAST', day: '2999-12-31' }]);
+        assert.deepEqual(undatedBooks.map(({ bookId }) => bookId), ['B0HUGE', 'B0OLD', 'B0FAR', 'B0EDGE']);
+    });
 });
 
 describe('selectPurchasesInPeriod（期間の中の記録）', () => {
