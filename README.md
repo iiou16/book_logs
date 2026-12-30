@@ -786,6 +786,64 @@ Kindle for Web（read.amazon.co.jp）が持つ、本ごとの「読んだ位置�
 - Slack へ送れなかったときは、次の取得の終わりに、起きた順に送り直します（同じ知らせが 2 度届くことがあります）
 - URL が`https://hooks.slack.com/services/`で始まっていなければ、取得を始めずに失敗にします
 
+#### 毎日、自動で控える
+
+systemd のユーザータイマーで、1 日 1 回、読んだ位置の取得を動かせます。先に、手で`fetch-reading`を 1 度動かして、控えができることを確かめておいてください。
+
+`~/.config/systemd/user/`に、次の 2 つのファイルを作ります（パスは環境に合わせて書き換える。`%h`はホームディレクトリ）。
+
+```ini
+# ~/.config/systemd/user/book-logs-reading.service
+[Unit]
+Description=book_logs: Kindle の読んだ位置を控える
+# 断られ続けたときに、起動を 1 時間に 10 回までで止める（初めの 1 回と、やり直しの 9 回）
+StartLimitIntervalSec=3600
+StartLimitBurst=10
+
+[Service]
+# oneshot にはしない。systemd は、oneshot のサービスに RestartForceExitStatus= を書くと、読み込みを断る
+Type=exec
+WorkingDirectory=%h/book_logs
+ExecStart=%h/book_logs/scripts/fetch-kindle-library.sh fetch-reading
+# ほかの取得かサインインの途中で、断られたときだけ、間をあけてやり直す
+RestartForceExitStatus=75
+RestartSec=60
+```
+
+```ini
+# ~/.config/systemd/user/book-logs-reading.timer
+[Unit]
+Description=book_logs: Kindle の読んだ位置を、毎日控える
+
+[Timer]
+OnCalendar=*-*-* 00:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now book-logs-reading.timer   # タイマーを登録する（取得は、次の時刻に動く）
+```
+
+| したいこと | コマンド |
+| --- | --- |
+| 次に動く時刻と、前に動いた時刻を見る | `systemctl --user list-timers book-logs-reading.timer` |
+| 取得の表示や、失敗の理由を読む | `journalctl --user -u book-logs-reading -e` |
+| 時刻を待たずに、今すぐ動かす | `systemctl --user start book-logs-reading` |
+| 毎日の取得をやめる | `systemctl --user disable --now book-logs-reading.timer` |
+
+- **動かす時刻は、日付が変わった直後にします**（例は 0 時 30 分）。前の控えから位置が進んだ本を「その間に読んだ本」とするので、取得が日付の境目に近いほど、読んだ日がずれません。昼や夜に動かすと、その日の取得より後に読んだ分が、次の日の分に入ります。日付が変わってから取得までの間に読んだ分は、前の日の分に入ります
+- **PC が止まっていて逃した回は、次に起動したときに動きます**（`Persistent=true`）。逃した回が何日分あっても、動くのは 1 回です
+- **ほかの取得かサインインの途中だったとき**は、60 秒あけてやり直します。1 時間に 10 回断られ続けると、その回は諦めます（このときは、結果の記録も書かれません）。ほかの理由の失敗では、やり直しません。次の日の回を待つか、理由を直してから、上の「今すぐ動かす」で動かします
+- **サインインが切れていたら**、サインインの画面を開いて待たずに、失敗を記録して終わります。`./scripts/fetch-kindle-library.sh login`でサインインし直してください。気づけるように、上の「失敗を Slack で知る」を設定しておくことを勧めます
+- **取得のたびに、ブラウザのウィンドウが 1 分ほど開きます**。画面を出す仕組み（WSL なら WSLg）が動いていないと、ブラウザを起動できない失敗になります
+- 起動した直後で、保存先（同期フォルダ）がまだ見えないときも、控えは`data/reading-log/`に書かれます。保存先へは、次の取得で写ります
+- ログインしていない間も動かすには、サーバーのサービスと同じく、`sudo loginctl enable-linger $USER`が要ります。WSL では、WSL 自体が動いている間だけ、タイマーが動きます
+- タイマーは、そのときリポジトリのフォルダにあるスクリプトと`.env`を使います。リポジトリを更新しても、登録し直す必要はありません
+
 ### データの永続化とバックアップ
 
 画面で付けたメモ・本棚は、この PC のデータベース（既定`~/.local/share/book_logs/book_log.sqlite3`）に、変えるたびに保存されます。
