@@ -19,6 +19,7 @@ import { readUrlParam, writeUrlParam } from './url-params.js';
 
 const YEAR_PARAM = 'year';
 const LOADING_MESSAGE = '⏳ 読書の履歴を読み込んでいます…';
+const NO_LOG_BACKLOG_CAVEAT = 'ℹ️ 読書の記録を、まだ取得していないので、Kindle の読書の状態だけで数えています';
 const NO_LOG_MESSAGE = 'ℹ️ 読書の記録を、まだ取得していません。蔵書のタブの「📖 読書の記録を今すぐ取得」で取得すると、ここに集計が出ます';
 
 /** 控えや、本の一覧のファイルを読めなかったときの例外。読めない理由をメッセージに持つ */
@@ -218,7 +219,10 @@ class ReadingSummaryView {
         const undatedNote = purchase.undatedBookCount === 0 ? '' : `（購入日の分からない本が ${purchase.undatedBookCount} 冊あります）`;
         this.renderContent(hasRecord ? null : `この期間に買った本はありません${undatedNote}`, !hasRecord ? null : renderPurchaseSummary(purchase, {
             year, granularity: this.granularity, bookshelves: this.session.userData.bookshelves,
-            backlogUnavailableReason: this.describeUnavailableReasonOrNull()
+            backlogNotice: {
+                unavailableReason: this.describeUnavailableReasonOrNull(),
+                caveat: this.records.isLoaded && this.records.problem === null && this.records.log === null ? NO_LOG_BACKLOG_CAVEAT : null
+            }
         }));
     }
 

@@ -10,7 +10,7 @@ const MONTH_LENGTH = 'YYYY-MM'.length;
  * @typedef {Object} PurchaseSummary
  * @property {import('../domain/summary-stats.js').Summary} summary - 「1 冊を、ある日に買った」記録の集計。ほかのアプリと同じ形
  * @property {number} authorCount - 期間の中に買った本の、著者の数
- * @property {import('../domain/summary-stats.js').SummaryRankingItem[]} authorRanking - 著者ごとの、買った冊数の多い順。
+ * @property {import('../domain/summary-stats.js').SummaryRankingItem[]} authorRanking - 著者ごとの、買った冊数の多い順（同数は、名前の順）の、上位 DEFAULT_RANKING_LIMIT 件。
  *     itemId と title は、著者名。共著の本は、著者のそれぞれで数える
  * @property {number} undatedBookCount - 購入日の分からない本の冊数。期間の指定に関わらない。集計には入っていない
  * @property {import('../domain/purchase-summary.js').Backlog|null} backlog - 積読の数。読書の履歴を読めていなければ null

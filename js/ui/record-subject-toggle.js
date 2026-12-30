@@ -1,6 +1,6 @@
 /**
  * カレンダーとサマリーに出す記録の種類（読んだ本、買った本）を選ぶ、切り替えのボタン。選んだ種類を、URL の `?records=` に持つ。
- * 2 つの画面が同じ値を読むので、片方で選ぶと、もう片方も同じ種類になる。
+ * 2 つの画面が同じ値を読むので、片方で選んでからタブで移ると、もう片方も同じ種類になる。
  */
 import { DEFAULT_RECORD_SUBJECT, parseSubjectParam } from '../domain/record-subject.js';
 import { readUrlParam, writeUrlParam } from './url-params.js';

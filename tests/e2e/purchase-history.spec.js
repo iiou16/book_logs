@@ -339,6 +339,11 @@ test.describe('買った本のサマリー（R-購入-1、R-購入-2、R-購入-
             await expect(yearRows.nth(1)).toContainText('1 / 4冊（25%）');
         });
 
+        test('読んだ位置の控えが 1 つもないときは、積読に、Kindle の読書の状態だけで数えていることを断る', async ({ page }) => {
+            await expect(block(page, 'backlog').locator('[data-summary-note="backlog-caveat"]'))
+                .toContainText('まだ取得していないので、Kindle の読書の状態だけで数えています');
+        });
+
         test('年を選ぶと、その年に買った本だけを数える。買った本のない年は、そのことを出す', async ({ page }) => {
             await page.locator('#summary-year').selectOption('2023');
 
@@ -370,6 +375,7 @@ test.describe('買った本のサマリー（R-購入-1、R-購入-2、R-購入-
         // 冒険譚 2、単発の本、星の物語は、どれも、読んだ履歴がある
         await expect(figure(page, 'unread-books')).toHaveText('0');
         await expect(block(page, 'backlog').locator('.summary-bars__row[data-year="2026"]')).toContainText('4 / 4冊（100%）');
+        await expect(block(page, 'backlog').locator('[data-summary-note="backlog-caveat"]')).toHaveCount(0);
         await expect(figure(page, 'total')).toHaveText('10');
         // 読書の、確かめるものへの入口は、出さない
         await expect(page.locator('#summary-review')).toBeEmpty();

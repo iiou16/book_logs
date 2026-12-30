@@ -53,7 +53,7 @@ function findPurchaseDayOrNull(book, toLocalDay) {
  * 蔵書の本から、購入の記録を作る。
  * @param {readonly import('./book.js').BookRecord[]} books - 蔵書の本
  * @param {function(Date): string} toLocalDay - 日時を、日付（YYYY-MM-DD）にする。日付の境目は、この関数の時間帯で決まる
- * @returns {PurchaseHistory} 購入日（acquiredTime）が有限の数でない本と、購入日の年が、カレンダーとサマリーの扱う範囲
+ * @returns {PurchaseHistory} 購入日（acquiredTime）が有限の数でない本、日時にできない本、購入日の年が、カレンダーとサマリーの扱う範囲
  *     （MIN_YEAR〜MAX_YEAR）の外になる本は、undatedBooks に入る。年を打ち間違えた 1 冊のために、集計の全体を止めない
  */
 function listPurchases(books, toLocalDay) {

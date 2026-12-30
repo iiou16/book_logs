@@ -1,4 +1,4 @@
-// 購入の記録から、本のアプリに固有の数（著者、積読）を数える
+// 購入の記録から、本のアプリに固有の数を出すための部品。著者名を 1 人ずつに分け、積読を数える
 import { UNSET_AUTHORS } from './book.js';
 import { yearOfPurchase } from './purchase-history.js';
 import { isReadEntry } from './reading-calendar.js';
@@ -47,9 +47,9 @@ function listReadBookIds(entries) {
 }
 
 /**
- * 積読の数を数える。読んだ本は、読書の記録があるか、Kindle の読書の状態が読了の本とする。
+ * 積読の数を数える。読んだ本は、「読んだ」履歴があるか、Kindle の読書の状態が読了の本とする。
  * @param {readonly import('./purchase-history.js').Purchase[]} purchases - 期間の中の、購入の記録
- * @param {ReadonlySet<string>} readBookIds - 読書の記録のある本の ID
+ * @param {ReadonlySet<string>} readBookIds - 「読んだ」履歴のある本の ID（listReadBookIds の結果）
  * @returns {Backlog}
  */
 function countBacklog(purchases, readBookIds) {
