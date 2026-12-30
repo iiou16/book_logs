@@ -110,7 +110,7 @@ describe('createBookRecord: 文字として出す項目', () => {
     }
 });
 
-describe('createBookRecord: Amazon が漫画としているかの値（R-決まり-7）', () => {
+describe('createBookRecord: Amazon が漫画としているかの値（R-決まり-9）', () => {
     for (const mangaOrComic of [true, false]) {
         test(`mangaOrComic が ${mangaOrComic} のデータは、その値を持つ本になる`, () => {
             assert.equal(createBookRecord({ ...FULL_SOURCE, mangaOrComic }, null).mangaOrComic, mangaOrComic);

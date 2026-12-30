@@ -395,7 +395,7 @@ describe('saveFetchedBooks', () => {
         });
     });
 
-    test('取得の中でできなかったことの知らせを、成功の記録に書いて、返す', async t => {
+    test('取得の中でできなかったことの知らせを、成功の記録に書いて、返す（R-決まり-8）', async t => {
         const files = createFiles(t);
         const { entries } = parseOwnershipBatch(createResponseText(1, [createItem(1)]));
 

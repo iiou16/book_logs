@@ -296,7 +296,7 @@ test('一覧も取得の記録も置かれていなければ、何も取り込�
     expect(await readBrowserStorage(page)).toEqual({});
 });
 
-test('成功した取得の中で、できなかったことの知らせがあれば、画面に出す', async ({ page }) => {
+test('成功した取得の中で、できなかったことの知らせがあれば、画面に出す（R-決まり-8）', async ({ page }) => {
     await serveKindleJson(page, [LIBRARY_KINDLE_BOOK]);
     await serveFetchStatus(page, JSON.stringify({
         attemptedAt: '2026-12-24T04:00:00.000Z', succeeded: true, bookCount: 1, errorMessage: null,
@@ -308,7 +308,7 @@ test('成功した取得の中で、できなかったことの知らせがあ�
     await expect(notice(page)).toContainText('⚠️ Amazon が漫画としているかの値を、3 冊について受け取れませんでした');
 });
 
-test('一覧にある、Amazon が漫画としているかの値を、蔵書にもうある本に写して、知らせる（R-決まり-7）', async ({ page }) => {
+test('一覧にある、Amazon が漫画としているかの値を、蔵書にもうある本に写して、知らせる（R-決まり-9）', async ({ page }) => {
     await serveKindleJson(page, [{ ...LIBRARY_KINDLE_BOOK, mangaOrComic: true }]);
 
     await openAndWaitForAutoImport(page, () => page.goto('/'), FIXTURE_BOOK_COUNT);

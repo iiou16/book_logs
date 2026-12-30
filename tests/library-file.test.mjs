@@ -224,7 +224,7 @@ describe('serializeLibraryFile: 項目の足りない本', () => {
     });
 });
 
-describe('蔵書ファイル: Amazon が漫画としているかの値（R-決まり-7）', () => {
+describe('蔵書ファイル: Amazon が漫画としているかの値（R-データ-3）', () => {
     test('値を持つ本は、書き出して読み込むと、同じ値を持つ。値のない本は、項目を持たない', () => {
         const content = {
             ...createFullContent(),

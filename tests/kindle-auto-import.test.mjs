@@ -297,7 +297,7 @@ describe('autoImportKindleBooks', () => {
     });
 });
 
-describe('Amazon が漫画としているかの値を、蔵書の本に写す（R-決まり-7）', () => {
+describe('Amazon が漫画としているかの値を、蔵書の本に写す（R-決まり-9）', () => {
     test('planKindleAutoImport は、蔵書にもうある本のうち、一覧の値と違う本を、蔵書の順に選ぶ', () => {
         const libraryBooks = [
             createLibraryBook('NO_VALUE', OLD_TIME),

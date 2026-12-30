@@ -29,7 +29,7 @@ describe('parseKindleFetchStatus', () => {
         });
     }
 
-    test('知らせのない、前の形の記録は、知らせなしとして読む', () => {
+    test('知らせのない、前の形の記録は、知らせなしとして読む（R-決まり-8）', () => {
         const stored = { attemptedAt: ATTEMPTED_AT.toISOString(), succeeded: true, bookCount: 3, errorMessage: null };
 
         assert.deepEqual(parseKindleFetchStatus(stored).notices, []);
