@@ -1,13 +1,17 @@
-// Kindle の購入済みの本の一覧を取得して、ファイルに書き出すスクリプトの入口。scripts/fetch-kindle-library.sh から呼ぶ
+// Kindle の購入済みの本の一覧と、読んだ位置を取得して、ファイルに書き出すスクリプトの入口。scripts/fetch-kindle-library.sh から呼ぶ
 import { setTimeout as wait } from 'node:timers/promises';
 import { AMAZON_ORIGIN, openContentList, requestOwnershipBatch, waitForSignIn } from './content-page.mjs';
 import {
     KindleBrowserLaunchError, KindleFetchArgumentError, KindleFetchRecordError, KindleFetchTimeLimitError,
-    KindleListRejectedError, KindleRequestTimeoutError, KindleResponseFormatError, KindleSignInRequiredError
+    KindleListRejectedError, KindleRequestTimeoutError, KindleResponseFormatError, KindleSignInRequiredError,
+    ReadingLogFileExistsError, ReadingPositionsUnreadableError
 } from './errors.mjs';
 import { saveFetchedBooks } from './fetch-record.mjs';
 import { readOptions } from './options.mjs';
 import { collectOwnedBooks } from './ownership-data.mjs';
+import { runReadingFetch } from './reading-fetch.mjs';
+import { syncReadingLogFoldersWithin } from './reading-log-mirror.mjs';
+import { KINDLE_READER_ORIGIN, openKindleLibrary, readDaysReadValue, requestBookHtml, requestRecencyList } from './reading-page.mjs';
 import { fetchAfterSignInIfNeeded } from './sign-in-on-demand.mjs';
 import { withTimeLimit } from './time-limit.mjs';
 
@@ -29,7 +33,7 @@ const EXIT_CODE_INVALID_ARGUMENTS = 2;
 /** 理由と対処をメッセージに持つ、起こりうる失敗。これ以外の例外は、起きた場所も表示する */
 const EXPECTED_ERRORS = [
     KindleBrowserLaunchError, KindleFetchArgumentError, KindleFetchRecordError, KindleFetchTimeLimitError, KindleListRejectedError,
-    KindleRequestTimeoutError, KindleResponseFormatError, KindleSignInRequiredError
+    KindleRequestTimeoutError, KindleResponseFormatError, KindleSignInRequiredError, ReadingLogFileExistsError, ReadingPositionsUnreadableError
 ];
 
 /**
@@ -110,6 +114,33 @@ async function runFetch(options, attemptedAt) {
 }
 
 /**
+ * 読んだ位置を取得して、控えを書き、結果を記録する。
+ *
+ * ブラウザは、いつも画面を出して動かす。Amazon は、画面なしのブラウザからの漫画の画面の求めを断るためである。
+ *
+ * @param {import('./options.mjs').KindleFetchOptions} options - fetch-reading の引数
+ * @param {Date} attemptedAt - 取得を始めた日時として記録する時刻
+ * @returns {Promise<void>}
+ * @throws {Error} 控えを保存できなかったとき、結果の記録を書けなかったとき（runReadingFetch と同じ）
+ */
+async function runReadingCommand(options, attemptedAt) {
+    const withReader = useReader => useBrowserPage({ profileDir: options.profileDir, headless: false }, page => useReader({
+        openLibrary: () => openKindleLibrary(page, KINDLE_READER_ORIGIN),
+        requestRecencyList: timeoutMs => requestRecencyList(page, KINDLE_READER_ORIGIN, timeoutMs),
+        requestBookHtml: request => requestBookHtml(page, KINDLE_READER_ORIGIN, request),
+        readDaysReadValue: () => readDaysReadValue(page, AMAZON_ORIGIN)
+    }));
+    const { bookCount, notices } = await runReadingFetch(options, {
+        attemptedAt, now: () => new Date(), wait, withReader, syncReadingLog: syncReadingLogFoldersWithin,
+        waitForUserSignIn: () => runLogin(options, SIGN_IN_DURING_FETCH_TIMEOUT_MS)
+    });
+    console.log(`✅ ${bookCount} 冊の読んだ位置を ${options.readingLogDir} に控えました`);
+    for (const notice of notices) {
+        console.log(`⚠️ ${notice}`);
+    }
+}
+
+/**
  * 例外を、表示する文にする。
  * @param {unknown} error
  * @returns {string} 起こりうる失敗ならメッセージ。それ以外の例外なら、起きた場所（スタック）も含む。
@@ -123,7 +154,7 @@ function describeFailure(error) {
 }
 
 /**
- * 引数で指定された処理（サインインか取得）を行い、結果を終了コードにする。
+ * 引数で指定された処理（サインイン、一覧の取得、読んだ位置の取得）を行い、結果を終了コードにする。
  * @param {string[]} argv - スクリプト名より後ろの引数
  * @returns {Promise<number>} プロセスの終了コード。成功なら 0
  */
@@ -132,6 +163,8 @@ async function main(argv) {
         const options = readOptions(argv);
         if (options.command === 'login') {
             await runLogin(options, SIGN_IN_TIMEOUT_MS);
+        } else if (options.command === 'fetch-reading') {
+            await runReadingCommand(options, new Date());
         } else {
             await runFetch(options, new Date());
         }

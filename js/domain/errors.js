@@ -177,6 +177,45 @@ class InvalidBookshelfRuleError extends Error {
     }
 }
 
+/**
+ * 読んだ位置の控えか、取得の後の記録のファイルが、決められた形でないことを表す。
+ */
+class InvalidReadingLogFileError extends Error {
+    /**
+     * @param {string} message - どのファイルの、どの項目が、なぜ不正かを含むメッセージ
+     */
+    constructor(message) {
+        super(message);
+        this.name = 'InvalidReadingLogFileError';
+    }
+}
+
+/**
+ * 読んだ位置を取得した結果の記録（reading-fetch-status.json）が、決められた形でないことを表す。
+ */
+class InvalidReadingFetchStatusError extends Error {
+    /**
+     * @param {string} message - どの項目が、なぜ不正かを含むメッセージ
+     */
+    constructor(message) {
+        super(message);
+        this.name = 'InvalidReadingFetchStatusError';
+    }
+}
+
+/**
+ * 取得の失敗の知らせの控え（reading-fetch-notify-state.json）が、決められた形でないことを表す。
+ */
+class InvalidReadingFetchNotifyStateError extends Error {
+    /**
+     * @param {string} message - どの項目が、なぜ不正かを含むメッセージ
+     */
+    constructor(message) {
+        super(message);
+        this.name = 'InvalidReadingFetchNotifyStateError';
+    }
+}
+
 export {
     InvalidBookRecordError,
     IncompleteLegacyDataError,
@@ -190,5 +229,8 @@ export {
     InvalidKindleFetchStatusError,
     InvalidBookshelfRuleError,
     BookshelfRuleNotFoundError,
-    DuplicateBookshelfRuleError
+    DuplicateBookshelfRuleError,
+    InvalidReadingLogFileError,
+    InvalidReadingFetchStatusError,
+    InvalidReadingFetchNotifyStateError
 };

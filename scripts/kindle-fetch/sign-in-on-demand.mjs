@@ -2,9 +2,9 @@
 import { KindleSignInRequiredError } from './errors.mjs';
 
 /**
- * 一覧を取得する。サインインが要ると分かったら、利用者がサインインを終えるのを待ってから、もう 1 度だけ取得する。
+ * 取得する。サインインが要ると分かったら、利用者がサインインを終えるのを待ってから、もう 1 度だけ取得する。
  * @template T
- * @param {function(): Promise<T>} fetchOnce - 一覧を 1 度取得する。サインインが要るときは KindleSignInRequiredError で拒否する
+ * @param {function(): Promise<T>} fetchOnce - 1 度取得する。サインインが要るときは KindleSignInRequiredError で拒否する
  * @param {function(): Promise<void>} waitForUserSignIn - ブラウザの画面を出し、利用者がサインインを終えるまで待つ。
  *     サインインが終わらなかったら、その理由を持つ例外で拒否する
  * @returns {Promise<T>} fetchOnce の結果

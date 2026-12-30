@@ -87,5 +87,9 @@ class KindleFetchCommand(Protocol):
 
         Raises:
             KindleFetchLaunchError: 取得の処理を起動できなかったとき。
+            KindleFetchInProgressError: このサーバーを通さない取得かサインイン（ターミナルやタイマーからのもの）の途中で、
+                断られたとき。Amazon には問い合わせていない。
+            KindleFetchLockUnavailableError: 取得とサインインを同時に 1 つだけにする仕組みがなく、取得を始められなかったとき。
+                Amazon には問い合わせていない。
         """
         ...

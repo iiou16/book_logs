@@ -10,7 +10,7 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from server.adapters.json_payload import (
     kindle_fetch_result_to_json,
@@ -27,6 +27,7 @@ from server.domain.errors import (
     InvalidStoredDataError,
     KindleFetchInProgressError,
     KindleFetchLaunchError,
+    KindleFetchLockUnavailableError,
     KindleFetchTooSoonError,
     StoreAlreadyInitializedError,
     StoreConflictError,
@@ -43,6 +44,8 @@ from server.web.host_check import (
 )
 
 API_PATH_PREFIX = "/api/"
+HIDDEN_NAME_PREFIX = "."
+"""配らないファイルとフォルダの、名前の始まり（`.env`、`.git` など）。"""
 LIBRARY_PATH = "/api/library"
 IMPORT_PATH = "/api/import"
 KNOWN_KINDLE_BOOK_IDS_PATH = "/api/known-kindle-book-ids"
@@ -162,6 +165,8 @@ def _to_api_failure(error: Exception) -> ApiFailure | None:
         return ApiFailure(HTTPStatus.TOO_MANY_REQUESTS, "kindle_fetch_too_soon", str(error))
     if isinstance(error, KindleFetchLaunchError):
         return ApiFailure(HTTPStatus.INTERNAL_SERVER_ERROR, "kindle_fetch_launch_error", str(error))
+    if isinstance(error, KindleFetchLockUnavailableError):
+        return ApiFailure(HTTPStatus.INTERNAL_SERVER_ERROR, "kindle_fetch_lock_unavailable", str(error))
     return None
 
 
@@ -191,7 +196,7 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
             return
         host_check = self._check_host_and_log_rejection()
         if host_check.is_allowed:
-            self._serve_static_file(super().do_GET)
+            self._serve_static_file(self._hidden_file_not_found if self._is_hidden_file_request() else super().do_GET)
         else:
             self._send_forbidden_host_page(host_check, include_body=True)
 
@@ -199,7 +204,7 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
         """HEAD の要求を受ける。ファイルの配信だけが受け付ける。"""
         host_check = self._check_host_and_log_rejection()
         if host_check.is_allowed:
-            self._serve_static_file(super().do_HEAD)
+            self._serve_static_file(self._hidden_file_not_found if self._is_hidden_file_request() else super().do_HEAD)
         else:
             self._send_forbidden_host_page(host_check, include_body=False)
 
@@ -220,10 +225,10 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
         self._handle_api("PATCH")
 
     def _serve_static_file(self, serve: Callable[[], None]) -> None:
-        """親クラスのファイルの配信を呼び、その応答（304 と、ファイルがないときの 404 も）に Cache-Control を付ける。
+        """ファイルの配信の処理を呼び、その応答（304 と、ファイルがないときの 404 も）に Cache-Control を付ける。
 
         Args:
-            serve: 親クラスの `do_GET` か `do_HEAD`。
+            serve: 応答を返す処理。親クラスの `do_GET` か `do_HEAD`、または `_hidden_file_not_found`。
         """
         self._is_serving_static_file = True
         try:
@@ -233,6 +238,17 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
 
     def _request_path(self) -> str:
         return urlsplit(self.path).path
+
+    def _is_hidden_file_request(self) -> bool:
+        """求められた場所に、`.` で始まる名前（`.env`、`.git` など）が含まれるかを返す。
+
+        配る元のフォルダには、設定のファイル（秘密の値が入る）や、Git の管理の情報がある。アプリは、それらを読まないので、配らない。
+        """
+        return any(part.startswith(HIDDEN_NAME_PREFIX) for part in unquote(self._request_path()).split("/"))
+
+    def _hidden_file_not_found(self) -> None:
+        """`.` で始まる名前のファイルは、あるかどうかも教えずに、ないファイルと同じ 404 を返す。"""
+        self.send_error(HTTPStatus.NOT_FOUND, "File not found")
 
     def _is_api_request(self) -> bool:
         return self._request_path().startswith(API_PATH_PREFIX)

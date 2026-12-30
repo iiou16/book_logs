@@ -38,7 +38,7 @@ class ServerStartError(BookLogServerError, RuntimeError):
 
 
 class KindleFetchInProgressError(BookLogServerError, RuntimeError):
-    """Kindle の本の一覧の取得が動いている途中に、もう 1 つの取得を始めようとしたことを表す。"""
+    """ほかの取得かサインインが動いている途中に、Kindle の本の一覧の取得を始めようとしたことを表す。"""
 
 
 class KindleFetchTooSoonError(BookLogServerError, RuntimeError):
@@ -47,3 +47,7 @@ class KindleFetchTooSoonError(BookLogServerError, RuntimeError):
 
 class KindleFetchLaunchError(BookLogServerError, RuntimeError):
     """Kindle の本の一覧を取得するスクリプトを、起動できなかったことを表す。"""
+
+
+class KindleFetchLockUnavailableError(BookLogServerError, RuntimeError):
+    """取得とサインインを同時に 1 つだけにする仕組み（flock コマンド）がないか、使えず、取得を始められなかったことを表す。"""

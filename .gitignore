@@ -68,6 +68,10 @@ data/KindleHighlights
 data/HighlightsASCII
 data/kindle.json
 data/kindle-fetch-status.json
+data/kindle-fetch.lock
+data/reading-log
+data/reading-fetch-status.json
+data/reading-fetch-notify-state.json
 data/*.tmp
 static/
 

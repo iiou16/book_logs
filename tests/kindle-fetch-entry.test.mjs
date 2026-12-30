@@ -3,14 +3,23 @@
 // 写しには依存パッケージ（Playwright）がないので、ブラウザは起動せず、Amazon にも通信しない
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { parseKindleFetchStatus } from '../js/domain/kindle-fetch-status.js';
+import { parseReadingFetchStatus } from '../js/domain/reading-fetch-status.js';
 
 const REPOSITORY_ROOT = path.resolve(import.meta.dirname, '..');
 const STATUS_FILE = path.join('data', 'kindle-fetch-status.json');
+const READING_STATUS_FILE = path.join('data', 'reading-fetch-status.json');
+const LOCK_FILE = path.join('data', 'kindle-fetch.lock');
+const WEBHOOK_URL = 'https://hooks.slack.com/services/T000/B000/secret';
+/** ほかの取得かサインインの途中で、断られたときの終了コード */
+const EXIT_CODE_BUSY = 75;
+/** flock コマンドがないときの終了コード */
+const EXIT_CODE_LOCK_UNAVAILABLE = 69;
 /** 写した main.mjs が終わるのを待つ時間の上限（ミリ秒）。打ち切りが働かずに終わらないとき、テストを止めないためである */
 const RUN_MAIN_TIMEOUT_MS = 30 * 1000;
 const MILLISECONDS_PER_SECOND = 1000;
@@ -208,12 +217,318 @@ describe('scripts/fetch-kindle-library.sh', () => {
 
     test('スクリプトが引数の誤り以外で失敗したら、同じ終了コードで終わり、スクリプトが書いた記録を書き換えない', t => {
         const root = createScriptCopy(t);
-        const { nodeBin } = createFakeNode(root, { versionCheckExitCode: 0, exitCode: 1 });
+        const nodeBin = path.join(root, 'recording-then-failing-node');
+        const writtenStatus = '{"attemptedAt":"2026-12-30T15:30:02.000Z","succeeded":false,"bookCount":null,"errorMessage":"スクリプトが書いた理由"}';
+        fs.writeFileSync(nodeBin, `#!/bin/bash\nif [ "$1" = "-e" ]; then exit 0; fi\nprintf '%s' '${writtenStatus}' > ${STATUS_FILE}\nexit 1\n`, { mode: 0o755 });
 
         const result = runShellEntry(root, ['fetch'], { KINDLE_NODE_BIN: nodeBin });
 
         assert.equal(result.status, 1);
+        assert.equal(fs.readFileSync(path.join(root, STATUS_FILE), 'utf8'), writtenStatus);
+    });
+
+    for (const [command, statusFile] of [['fetch', STATUS_FILE], ['fetch-reading', READING_STATUS_FILE]]) {
+        test(`${command} のスクリプトが、結果を記録せずに失敗で終わったら（途中で落ちた、など）、前の成功の記録を残さずに、失敗を記録する`, t => {
+            const root = createScriptCopy(t);
+            fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+            fs.writeFileSync(path.join(root, statusFile), '{"attemptedAt":"2026-12-29T15:30:02.000Z","captureId":"3f9a1c2e","succeeded":true,"bookCount":2,"errorMessage":null,"notices":[]}');
+            const { nodeBin } = createFakeNode(root, { versionCheckExitCode: 0, exitCode: 134 });
+
+            const result = runShellEntry(root, [command], { KINDLE_NODE_BIN: nodeBin });
+
+            assert.equal(result.status, 134);
+            const status = JSON.parse(fs.readFileSync(path.join(root, statusFile), 'utf8'));
+            assert.equal(status.succeeded, false);
+            assert.match(status.errorMessage, /結果を記録せずに、失敗で終わりました/);
+        });
+    }
+
+    test('login のスクリプトが失敗で終わっても、取得の記録は書かない', t => {
+        const root = createScriptCopy(t);
+        const { nodeBin } = createFakeNode(root, { versionCheckExitCode: 0, exitCode: 1 });
+
+        const result = runShellEntry(root, ['login'], { KINDLE_NODE_BIN: nodeBin });
+
+        assert.equal(result.status, 1);
         assert.equal(fs.existsSync(path.join(root, STATUS_FILE)), false);
+    });
+});
+
+describe('scripts/fetch-kindle-library.sh: 取得とサインインのロック', () => {
+    /**
+     * ロックを持ったまま、合図を受けるまで終わらないプロセスを起動する。テストが終わったら止める。
+     * @param {import('node:test').TestContext} t
+     * @param {string} root - 写したフォルダ
+     */
+    function holdLock(t, root) {
+        const lockPath = path.join(root, LOCK_FILE);
+        const holder = spawn('flock', [lockPath, 'sleep', '60'], { stdio: 'ignore' });
+        t.after(() => holder.kill());
+        // ロックを取り終えるまで待つ
+        const deadlineMs = performance.now() + RUN_MAIN_TIMEOUT_MS;
+        while (spawnSync('flock', ['--nonblock', lockPath, 'true']).status === 0) {
+            assert.ok(performance.now() < deadlineMs, 'ロックを取り終えなかった');
+        }
+    }
+
+    for (const command of ['login', 'fetch', 'fetch-reading']) {
+        test(`ほかの取得かサインインの途中に ${command} を始めると、スクリプトを呼ばず、何も記録せずに、終了コード 75 で終わる`, t => {
+            const root = createScriptCopy(t);
+            const { nodeBin, argumentsFile } = createFakeNode(root, { versionCheckExitCode: 0, exitCode: 0 });
+            holdLock(t, root);
+
+            const result = runShellEntry(root, [command], { KINDLE_NODE_BIN: nodeBin, KINDLE_READING_SLACK_WEBHOOK_URL: WEBHOOK_URL });
+
+            assert.equal(result.status, EXIT_CODE_BUSY);
+            assert.match(result.stderr, /ほかの取得かサインインの途中です/);
+            assert.equal(fs.existsSync(argumentsFile), false);
+            assert.equal(fs.existsSync(path.join(root, STATUS_FILE)), false);
+            assert.equal(fs.existsSync(path.join(root, READING_STATUS_FILE)), false);
+        });
+    }
+
+    test('断られた取得は、先の取得が書いた記録を、書き換えない', t => {
+        const root = createScriptCopy(t);
+        const previousStatus = '{"attemptedAt":"2026-12-30T15:30:02.000Z","captureId":"3f9a1c2e","succeeded":true,"bookCount":2,"errorMessage":null,"notices":[]}';
+        fs.writeFileSync(path.join(root, READING_STATUS_FILE), previousStatus);
+        holdLock(t, root);
+
+        runShellEntry(root, ['fetch-reading'], { KINDLE_NODE_BIN: '/nonexistent/node' });
+
+        assert.equal(fs.readFileSync(path.join(root, READING_STATUS_FILE), 'utf8'), previousStatus);
+    });
+
+    test('flock コマンドがなければ、何も記録せずに、終了コード 69 で終わる', t => {
+        const root = createScriptCopy(t);
+        const binDir = path.join(root, 'bin-without-flock');
+        fs.mkdirSync(binDir);
+        for (const command of ['bash', 'dirname', 'date', 'mkdir', 'timeout']) {
+            fs.symlinkSync(spawnSync('bash', ['-c', `command -v ${command}`], { encoding: 'utf8' }).stdout.trim(), path.join(binDir, command));
+        }
+
+        const result = spawnSync(path.join(binDir, 'bash'), [path.join(root, 'scripts', 'fetch-kindle-library.sh'), 'fetch-reading'], {
+            env: { PATH: binDir, HOME: path.join(root, 'home') }, encoding: 'utf8'
+        });
+
+        assert.equal(result.status, EXIT_CODE_LOCK_UNAVAILABLE);
+        assert.match(result.stderr, /flock コマンドが見つかりません/);
+        assert.equal(fs.existsSync(path.join(root, READING_STATUS_FILE)), false);
+    });
+
+    test('ほかの取得の途中ではないのにロックできなければ、「途中」とは答えず、何も記録せずに、終了コード 69 で終わる', t => {
+        const root = createScriptCopy(t);
+        const binDir = path.join(root, 'bin-with-failing-flock');
+        fs.mkdirSync(binDir);
+        // ロックを使えない場所のときと同じく、競合の終了コードではない失敗で終わる flock
+        fs.writeFileSync(path.join(binDir, 'flock'), '#!/bin/bash\nexit 1\n', { mode: 0o755 });
+
+        const result = spawnSync('bash', [path.join(root, 'scripts', 'fetch-kindle-library.sh'), 'fetch-reading'], {
+            env: { PATH: `${binDir}:${process.env.PATH}`, HOME: path.join(root, 'home') }, encoding: 'utf8'
+        });
+
+        assert.equal(result.status, EXIT_CODE_LOCK_UNAVAILABLE);
+        assert.match(result.stderr, /ロックできません（flock の終了コード 1）/);
+        assert.doesNotMatch(result.stderr, /ほかの取得かサインインの途中/);
+        assert.equal(fs.existsSync(path.join(root, READING_STATUS_FILE)), false);
+    });
+
+    test('ロックのファイルを開けなければ、何も記録せずに、終了コード 69 で終わる', t => {
+        const root = createScriptCopy(t);
+        // ロックのファイルのはずの場所に、フォルダがある
+        fs.mkdirSync(path.join(root, LOCK_FILE), { recursive: true });
+
+        const result = runShellEntry(root, ['fetch-reading'], { KINDLE_NODE_BIN: '/nonexistent/node' });
+
+        assert.equal(result.status, EXIT_CODE_LOCK_UNAVAILABLE);
+        assert.match(result.stderr, /kindle-fetch\.lock を開けません/);
+        assert.equal(fs.existsSync(path.join(root, READING_STATUS_FILE)), false);
+    });
+
+    test('取得のスクリプトは、ロックを引き継いで動く（入口だけが止められても、ロックが外れない）', t => {
+        const root = createScriptCopy(t);
+        const nodeBin = path.join(root, 'lock-checking-node');
+        const resultFile = path.join(root, 'lock-check.txt');
+        // 取得のスクリプトの代わりに、別の口から同じロックを取れるかを試して、結果を書き出す
+        fs.writeFileSync(nodeBin, [
+            '#!/bin/bash', 'if [ "$1" = "-e" ]; then exit 0; fi',
+            `if flock --nonblock "${path.join(root, LOCK_FILE)}" true; then echo free > "${resultFile}"; else echo held > "${resultFile}"; fi`,
+            `ls /proc/$$/fd > "${resultFile}.fds"`, ''
+        ].join('\n'), { mode: 0o755 });
+
+        runShellEntry(root, ['fetch'], { KINDLE_NODE_BIN: nodeBin });
+
+        assert.equal(fs.readFileSync(resultFile, 'utf8').trim(), 'held');
+        assert.ok(fs.readFileSync(`${resultFile}.fds`, 'utf8').split('\n').includes('9'), '取得のスクリプトが、ロックのファイルを引き継いでいない');
+    });
+});
+
+describe('scripts/fetch-kindle-library.sh: fetch-reading', () => {
+    /**
+     * 写したフォルダに書かれた、読んだ位置の取得の記録を、アプリと同じ読み方で読む。
+     * @param {string} root
+     */
+    function readReadingStatus(root) {
+        return parseReadingFetchStatus(JSON.parse(fs.readFileSync(path.join(root, READING_STATUS_FILE), 'utf8')));
+    }
+
+    /**
+     * node の代わりに呼ばれて、呼ばれるたびに、受け取った引数を 1 行に書き足すプログラムを作る。
+     * @param {string} root - 写したフォルダ
+     * @param {number} exitCode - 取得のスクリプトの呼び出しに返す終了コード
+     * @returns {{nodeBin: string, callsFile: string}}
+     */
+    function createCallRecordingNode(root, exitCode) {
+        const nodeBin = path.join(root, 'recording-node');
+        const callsFile = path.join(root, 'node-calls.txt');
+        fs.writeFileSync(nodeBin, [
+            '#!/bin/bash', 'if [ "$1" = "-e" ]; then exit 0; fi',
+            `echo "$* url=\${KINDLE_READING_SLACK_WEBHOOK_URL:-}" >> "${callsFile}"`,
+            `if [ "$1" = "scripts/kindle-fetch/main.mjs" ]; then exit ${exitCode}; fi`, ''
+        ].join('\n'), { mode: 0o755 });
+        return { nodeBin, callsFile };
+    }
+
+    test('控えのフォルダ、冊数の上限、読んだ位置の取得の記録の場所を、スクリプトに渡す', t => {
+        const root = createScriptCopy(t);
+        const { nodeBin, argumentsFile } = createFakeNode(root, { versionCheckExitCode: 0, exitCode: 0 });
+
+        const result = runShellEntry(root, ['fetch-reading', '--sign-in-if-needed'], { KINDLE_NODE_BIN: nodeBin });
+
+        assert.equal(result.status, 0);
+        assert.deepEqual(fs.readFileSync(argumentsFile, 'utf8').trimEnd().split('\n'), [
+            'scripts/kindle-fetch/main.mjs', 'fetch-reading', '--sign-in-if-needed',
+            '--profile-dir', path.join(root, 'home', '.local', 'share', 'book_logs', 'kindle-profile'),
+            '--books-file', 'data/kindle.json',
+            '--status-file', READING_STATUS_FILE,
+            '--time-limit-seconds', '600',
+            '--reading-log-dir', 'data/reading-log', '--reading-book-count', '50'
+        ]);
+    });
+
+    test('個人データの保存先があれば、その中の reading-log を、写しのフォルダとして渡す。控えのフォルダは、この PC の中のままにする', t => {
+        const root = createScriptCopy(t);
+        const { nodeBin, argumentsFile } = createFakeNode(root, { versionCheckExitCode: 0, exitCode: 0 });
+
+        runShellEntry(root, ['fetch-reading'], { KINDLE_NODE_BIN: nodeBin, BOOKSHELF_DATA_DIR: '/sync-folder', KINDLE_READING_BOOK_COUNT: '7' });
+
+        const scriptArguments = fs.readFileSync(argumentsFile, 'utf8').trimEnd().split('\n');
+        assert.equal(scriptArguments[scriptArguments.indexOf('--reading-log-dir') + 1], 'data/reading-log');
+        assert.equal(scriptArguments[scriptArguments.indexOf('--reading-log-mirror-dir') + 1], '/sync-folder/reading-log');
+        assert.equal(scriptArguments[scriptArguments.indexOf('--reading-book-count') + 1], '7');
+    });
+
+    for (const bookCount of ['0', '51', '5冊', '100']) {
+        test(`冊数の上限が ${bookCount} なら、スクリプトを呼ばずに、読んだ位置の取得の失敗として記録する`, t => {
+            const root = createScriptCopy(t);
+            const { nodeBin, argumentsFile } = createFakeNode(root, { versionCheckExitCode: 0, exitCode: 0 });
+
+            const result = runShellEntry(root, ['fetch-reading'], { KINDLE_NODE_BIN: nodeBin, KINDLE_READING_BOOK_COUNT: bookCount });
+
+            assert.equal(result.status, 1);
+            assert.match(readReadingStatus(root).errorMessage, /KINDLE_READING_BOOK_COUNT を、1 以上 50 以下の整数/);
+            assert.equal(fs.existsSync(argumentsFile), false);
+            assert.equal(fs.existsSync(path.join(root, STATUS_FILE)), false);
+        });
+    }
+
+    test('node が見つからなければ、読んだ位置の取得の記録に、アプリが読める形で失敗を書く', t => {
+        const root = createScriptCopy(t);
+
+        const result = runShellEntry(root, ['fetch-reading'], { KINDLE_NODE_BIN: '/nonexistent/node' });
+
+        assert.equal(result.status, 1);
+        const status = readReadingStatus(root);
+        assert.equal(status.succeeded, false);
+        assert.equal(status.captureId, null);
+        assert.deepEqual(status.notices, []);
+        assert.equal(fs.existsSync(path.join(root, STATUS_FILE)), false);
+    });
+
+    test('スクリプトが固まって、外から止めたときは、位置の控えは保存できていることがあると記録する', t => {
+        const root = createScriptCopy(t);
+        const nodeBin = path.join(root, 'hanging-node');
+        fs.writeFileSync(nodeBin, '#!/bin/bash\nif [ "$1" = "-e" ]; then exit 0; fi\nexec sleep 60\n', { mode: 0o755 });
+
+        const result = runShellEntry(root, ['fetch-reading'], { KINDLE_NODE_BIN: nodeBin, KINDLE_FETCH_TIME_LIMIT_SECONDS: '1' });
+
+        assert.equal(result.status, 1);
+        assert.match(readReadingStatus(root).errorMessage, /読んだ位置の取得が、制限時間を過ぎても.*位置の控えは、止める前に保存できていることがあります/);
+    });
+
+    test('Slack の送り先があれば、取得の初めに、送らない呼び出しを、終わりに、送る呼び出しをする。送り先は、引数に出さない', t => {
+        const root = createScriptCopy(t);
+        const { nodeBin, callsFile } = createCallRecordingNode(root, 1);
+
+        const result = runShellEntry(root, ['fetch-reading'], { KINDLE_NODE_BIN: nodeBin, KINDLE_READING_SLACK_WEBHOOK_URL: WEBHOOK_URL });
+
+        assert.equal(result.status, 1);
+        const calls = fs.readFileSync(callsFile, 'utf8').trimEnd().split('\n');
+        const notifyArguments = `scripts/kindle-fetch/notify-reading-fetch.mjs --status-file ${READING_STATUS_FILE} --state-file data/reading-fetch-notify-state.json`;
+        assert.equal(calls.length, 3);
+        assert.equal(calls[0], `${notifyArguments} url=${WEBHOOK_URL}`);
+        assert.match(calls[1], /^scripts\/kindle-fetch\/main\.mjs fetch-reading /);
+        assert.equal(calls[2], `${notifyArguments} --deliver url=${WEBHOOK_URL}`);
+        assert.doesNotMatch(calls[1].split(' url=')[0], /hooks\.slack\.com/);
+    });
+
+    test('入口が自分で記録した失敗（設定の誤り）も、終わりに、Slack へ送る呼び出しをする', t => {
+        const root = createScriptCopy(t);
+        const { nodeBin, callsFile } = createCallRecordingNode(root, 0);
+
+        const result = runShellEntry(root, ['fetch-reading'], {
+            KINDLE_NODE_BIN: nodeBin, KINDLE_READING_SLACK_WEBHOOK_URL: WEBHOOK_URL, KINDLE_READING_BOOK_COUNT: '0'
+        });
+
+        assert.equal(result.status, 1);
+        assert.equal(readReadingStatus(root).succeeded, false);
+        const calls = fs.readFileSync(callsFile, 'utf8').trimEnd().split('\n');
+        assert.match(calls.at(-1), /^scripts\/kindle-fetch\/notify-reading-fetch\.mjs .* --deliver /);
+        assert.equal(calls.some(call => call.startsWith('scripts/kindle-fetch/main.mjs')), false);
+    });
+
+    test('Slack の送り先がなければ、知らせのスクリプトを呼ばない', t => {
+        const root = createScriptCopy(t);
+        const { nodeBin, callsFile } = createCallRecordingNode(root, 0);
+
+        runShellEntry(root, ['fetch-reading'], { KINDLE_NODE_BIN: nodeBin });
+
+        const calls = fs.readFileSync(callsFile, 'utf8').trimEnd().split('\n');
+        assert.equal(calls.length, 1);
+        assert.match(calls[0], /^scripts\/kindle-fetch\/main\.mjs /);
+    });
+
+    test('fetch では、Slack の送り先があっても、知らせのスクリプトを呼ばない', t => {
+        const root = createScriptCopy(t);
+        const { nodeBin, callsFile } = createCallRecordingNode(root, 0);
+
+        runShellEntry(root, ['fetch'], { KINDLE_NODE_BIN: nodeBin, KINDLE_READING_SLACK_WEBHOOK_URL: WEBHOOK_URL });
+
+        assert.equal(fs.readFileSync(callsFile, 'utf8').trimEnd().split('\n').length, 1);
+    });
+
+    test('Slack の送り先が Incoming Webhook の形でなければ、取得を始めずに失敗を記録し、書かれていた値は、記録にも表示にも出さない', t => {
+        const root = createScriptCopy(t);
+        const { nodeBin, callsFile } = createCallRecordingNode(root, 0);
+
+        const result = runShellEntry(root, ['fetch-reading'], { KINDLE_NODE_BIN: nodeBin, KINDLE_READING_SLACK_WEBHOOK_URL: 'https://example.com/secret-hook' });
+
+        assert.equal(result.status, 1);
+        assert.match(readReadingStatus(root).errorMessage, /KINDLE_READING_SLACK_WEBHOOK_URL/);
+        assert.doesNotMatch(readReadingStatus(root).errorMessage + result.stderr, /secret-hook/);
+        assert.equal(fs.existsSync(callsFile), false);
+    });
+
+    test('知らせのスクリプトが失敗しても、取得の終了コードを変えない', t => {
+        const root = createScriptCopy(t);
+        const nodeBin = path.join(root, 'notify-failing-node');
+        fs.writeFileSync(nodeBin, [
+            '#!/bin/bash', 'if [ "$1" = "-e" ]; then exit 0; fi',
+            'if [ "$1" = "scripts/kindle-fetch/notify-reading-fetch.mjs" ]; then exit 1; fi', 'exit 0', ''
+        ].join('\n'), { mode: 0o755 });
+
+        const result = runShellEntry(root, ['fetch-reading'], { KINDLE_NODE_BIN: nodeBin, KINDLE_READING_SLACK_WEBHOOK_URL: WEBHOOK_URL });
+
+        assert.equal(result.status, 0);
     });
 });
 
@@ -279,12 +594,154 @@ describe('scripts/kindle-fetch/main.mjs', () => {
         assert.equal(fs.existsSync(path.join(root, 'data', 'kindle.json')), false);
     });
 
+    test('fetch-reading で、依存パッケージを読み込めなければ、終了コード 1 で終わり、読んだ位置の取得の失敗として記録する', t => {
+        const root = createScriptCopy(t);
+
+        const result = runMain(root, [
+            'fetch-reading', '--profile-dir', path.join(root, 'profile'), '--books-file', path.join(root, 'data', 'kindle.json'),
+            '--status-file', path.join(root, READING_STATUS_FILE), '--time-limit-seconds', '600',
+            '--reading-log-dir', path.join(root, 'data', 'reading-log'), '--reading-book-count', '50'
+        ]);
+
+        assert.equal(result.status, 1);
+        const status = parseReadingFetchStatus(JSON.parse(fs.readFileSync(path.join(root, READING_STATUS_FILE), 'utf8')));
+        assert.equal(status.succeeded, false);
+        assert.match(status.errorMessage, /@playwright\/test/);
+        assert.deepEqual(fs.readdirSync(path.join(root, 'data', 'reading-log')), []);
+    });
+
+    /**
+     * 写したフォルダの、ブラウザを起動する部品を、起動の引数と開いた画面を書き出して、作り物の画面を渡すものに置き換える。
+     * 作り物の画面は、「最近の順」に漫画 1 冊と小説 1 冊を返し、本の画面と、読んだ日を返す。
+     * @param {string} root - 写したフォルダ
+     * @returns {string} 起動の引数と、開いた画面の URL を、JSON で書き出すファイル
+     */
+    function replaceBrowserWithRecordingOne(root) {
+        const recordFile = path.join(root, 'browser-record.json');
+        fs.writeFileSync(path.join(root, 'scripts', 'kindle-fetch', 'browser.mjs'), String.raw`
+import fs from 'node:fs';
+async function withBrowserPage(launch, usePage) {
+    const record = { launch, openedUrls: [], requestedUrls: [] };
+    let currentUrl = 'about:blank';
+    const page = {
+        goto: async url => { currentUrl = url; record.openedUrls.push(url); },
+        url: () => currentUrl,
+        evaluate: async (pageFunction, argument) => {
+            if (argument === undefined) {
+                return ['2026-12-28', '2026-12-29'];
+            }
+            record.requestedUrls.push(argument.target);
+            if (argument.target.includes('sortType=recency')) {
+                const itemsList = [{ asin: 'B0MANGA', mangaOrComicAsin: true }, { asin: 'B0NOVEL', mangaOrComicAsin: false }];
+                return { outcome: 'ok', status: 200, text: JSON.stringify({ itemsList }) };
+            }
+            const text = argument.target.includes('/manga/') ? '{"mrpr":461}' : '{\\x22mostRecentPositionRead\\x22:117730}{\\x22endReadingPosition\\x22:118391}';
+            return { outcome: 'ok', status: 200, text };
+        }
+    };
+    try {
+        return await usePage(page);
+    } finally {
+        fs.writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify(record));
+    }
+}
+export { withBrowserPage };
+`);
+        return recordFile;
+    }
+
+    test('fetch-reading は、画面を出すブラウザで、Kindle for Web の一覧と本の画面、Amazon の読書インサイトを使い、控えを書く', t => {
+        const root = createScriptCopy(t);
+        const recordFile = replaceBrowserWithRecordingOne(root);
+        const readingLogDir = path.join(root, 'data', 'reading-log');
+
+        const result = runMain(root, [
+            'fetch-reading', '--profile-dir', path.join(root, 'profile'), '--books-file', path.join(root, 'data', 'kindle.json'),
+            '--status-file', path.join(root, READING_STATUS_FILE), '--time-limit-seconds', '600',
+            '--reading-log-dir', readingLogDir, '--reading-book-count', '50'
+        ]);
+
+        assert.equal(result.status, 0, result.stderr);
+        const record = JSON.parse(fs.readFileSync(recordFile, 'utf8'));
+        // 画面なしのブラウザでは、漫画の位置を受け取れない
+        assert.deepEqual(record.launch, { profileDir: path.join(root, 'profile'), headless: false });
+        assert.deepEqual(record.openedUrls, ['https://read.amazon.co.jp/kindle-library', 'https://www.amazon.co.jp/kindle/reading/insights']);
+        assert.deepEqual(record.requestedUrls.slice(1, 3), ['https://read.amazon.co.jp/manga/B0MANGA', 'https://read.amazon.co.jp/?asin=B0NOVEL']);
+        const status = parseReadingFetchStatus(JSON.parse(fs.readFileSync(path.join(root, READING_STATUS_FILE), 'utf8')));
+        assert.equal(status.succeeded, true);
+        assert.equal(status.bookCount, 2);
+        const names = fs.readdirSync(readingLogDir).sort();
+        assert.equal(names.length, 2);
+        const followup = JSON.parse(fs.readFileSync(path.join(readingLogDir, names.find(name => name.endsWith('.followup.json'))), 'utf8'));
+        assert.deepEqual(followup.daysRead.days, ['2026-12-28', '2026-12-29']);
+    });
+
     test('引数が誤っていれば、何が正しくないかを表示して、終了コード 2 で終わる', t => {
         const root = createScriptCopy(t);
 
         const result = runMain(root, ['fech']);
 
         assert.equal(result.status, 2);
-        assert.match(result.stderr, /login か fetch/);
+        assert.match(result.stderr, /login・fetch・fetch-reading のどれか 1 つ/);
+    });
+});
+
+describe('scripts/kindle-fetch/notify-reading-fetch.mjs', () => {
+    /**
+     * 知らせのスクリプトを、本物の node で起動して、終わるのを待つ。
+     * 送り先のサーバーが、このプロセスの中にあるので、終わるまで止まって待つ起動のしかたは使えない。
+     * @param {string} root - 写したフォルダ
+     * @param {string[]} scriptArguments
+     * @param {string} webhookUrl - 環境変数で渡す送り先
+     * @returns {Promise<{status: number|null, output: string}>}
+     */
+    function runNotify(root, scriptArguments, webhookUrl) {
+        return new Promise((resolve, reject) => {
+            const child = spawn(process.execPath, [path.join(root, 'scripts', 'kindle-fetch', 'notify-reading-fetch.mjs'), ...scriptArguments], {
+                cwd: root, env: { PATH: process.env.PATH, KINDLE_READING_SLACK_WEBHOOK_URL: webhookUrl }
+            });
+            let output = '';
+            child.stdout.on('data', chunk => { output += chunk; });
+            child.stderr.on('data', chunk => { output += chunk; });
+            child.on('error', reject);
+            child.on('close', status => resolve({ status, output }));
+        });
+    }
+
+    test('失敗の記録を、環境変数の送り先へ、1 件送り、次の呼び出しでは、同じ失敗を送らない。送り先は表示しない', async t => {
+        const root = createScriptCopy(t);
+        const received = [];
+        const server = http.createServer((request, response) => {
+            let body = '';
+            request.on('data', chunk => { body += chunk; });
+            request.on('end', () => { received.push({ path: request.url, body: JSON.parse(body) }); response.end('ok'); });
+        });
+        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+        t.after(() => server.close());
+        const webhookUrl = `http://127.0.0.1:${server.address().port}/services/T000/B000/secret`;
+        fs.writeFileSync(path.join(root, READING_STATUS_FILE), JSON.stringify({
+            attemptedAt: '2026-12-29T15:30:02.000Z', captureId: null, succeeded: false, bookCount: null,
+            errorMessage: 'Amazon にサインインしていません', notices: []
+        }));
+        const scriptArguments = ['--status-file', READING_STATUS_FILE, '--state-file', path.join('data', 'reading-fetch-notify-state.json'), '--deliver'];
+
+        const first = await runNotify(root, scriptArguments, webhookUrl);
+        const second = await runNotify(root, scriptArguments, webhookUrl);
+
+        assert.equal(first.status, 0, first.output);
+        assert.equal(second.status, 0, second.output);
+        assert.equal(received.length, 1);
+        assert.equal(received[0].path, '/services/T000/B000/secret');
+        assert.match(received[0].body.text, /Amazon にサインインしていません/);
+        assert.doesNotMatch(first.output + second.output, /127\.0\.0\.1|secret/);
+    });
+
+    test('送り先がなければ、理由を表示して、終了コード 1 で終わる', async t => {
+        const root = createScriptCopy(t);
+
+        const result = await runNotify(root, ['--status-file', READING_STATUS_FILE, '--state-file', path.join('data', 'state.json')], '');
+
+        assert.equal(result.status, 1);
+        assert.match(result.output, /KINDLE_READING_SLACK_WEBHOOK_URL が要ります/);
     });
 });
