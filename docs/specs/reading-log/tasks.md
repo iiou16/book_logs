@@ -1,7 +1,7 @@
 # タスク: 読書の履歴を、毎日の自動の取得で記録する
 
 - 作成日: 2026-12-29
-- 状態: タスク 1〜5 は完了。タスク 6 がレビュー待ち。控えがたまってから行う確認が残る
+- 状態: タスク 1〜6 は完了。タスク 7 がレビュー待ち。控えがたまってから行う確認が残る
 - 要件: [requirements.md](requirements.md) / 設計: [design.md](design.md)
 
 控えは、取り始めた日からの分しか残らない。そこで、取得と毎日の実行（タスク 2、3）を先に入れて、控えをため始め、
@@ -121,6 +121,23 @@
   - `npm test`、`npm run test:server`、`npm run test:e2e` がすべて通る
   - 集計の関数と、計算の部品が、本・本棚・履歴のモジュールを import していないことを、テストで確かめた
   - 実際の控えと蔵書で、サマリーに数が出ることを確かめた（本物のデータベースは変えず、写しで確かめる）
+
+## タスク 7: 購入の履歴
+
+- ブランチ: `feature/purchase-history`
+- 要件: R-購入-1〜4、R-購入暦-1〜5、R-購入集計-1〜6
+- 内容
+  - 購入の記録を作って、カレンダーに出す形にまとめる部品（`js/domain/purchase-history.js`）と、出す記録の種類の読み方（`js/domain/record-subject.js`）を足す
+  - 著者と積読を数える部品（`js/domain/purchase-summary.js`）と、購入の集計（`js/usecases/purchase-summary.js`）を足す。集計そのものは、タスク 6 の `summarizeRecords` を使う
+  - 切り替えのボタン（`js/ui/record-subject-toggle.js`）を足し、カレンダー（`js/ui/reading-calendar-view.js`・`reading-calendar-html.js`、`js/ui/reading-panel-view.js`・`reading-panel-html.js`）と、
+    サマリー（`js/ui/reading-summary-view.js`、`js/ui/purchase-summary-html.js`）に、買った本の表示を足す（`index.html`、`css/summary.css`）。
+    ランキングを 2 つ並べるために、ランキングの部品に、まとまりの名前を渡す（`js/ui/summary-list-html.js`）
+  - README に、買った本の見方と、数え方（購入日の日付、手で足した本の購入日、積読）を書く
+- 完了の条件
+  - `npm test`、`npm run test:server`、`npm run test:e2e` がすべて通る
+  - 読書の記録が 1 つもなくても、購入のカレンダーとサマリーが埋まる。購入日を持たない本が、日付のある本として数えられない
+  - 日付の境目（時間帯で前の日・次の日になる時刻）を、ユニットテストで確かめた
+  - 実際の蔵書で、買った本のカレンダーとサマリーに数が出ることを確かめた（本物のデータベースは変えず、写しで確かめる）
 
 ## 控えがたまってから行う確認
 
