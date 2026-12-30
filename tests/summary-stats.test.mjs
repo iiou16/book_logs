@@ -135,6 +135,19 @@ describe('summarizeRecords: ランキング', () => {
         ]);
     });
 
+    test('件数の多い順に並べ、上限の件数で切る。名前の順が前でも、件数が少なければ後ろになる', () => {
+        const records = [
+            record({ itemId: 'a', itemTitle: 'あ' }),
+            record({ date: '2026-12-10', itemId: 'n', itemTitle: 'ん' }), record({ date: '2026-12-11', itemId: 'n', itemTitle: 'ん' })
+        ];
+
+        const all = summarizeRecords(records, ALL_TIME);
+        const top = summarizeRecords(records, { year: null, rankingLimit: 1 });
+
+        assert.deepEqual(all.ranking.items.map(item => item.itemId), ['n', 'a']);
+        assert.deepEqual(top.ranking.items.map(item => item.itemId), ['n']);
+    });
+
     test('同数は名前の順、名前も同じなら代表の ID の順で、記録の並びに関わらず、同じ並びになる', () => {
         const records = [
             record({ itemId: 'id-2', itemTitle: '同じ名前' }),

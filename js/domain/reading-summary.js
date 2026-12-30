@@ -28,7 +28,7 @@ const MONTH_LENGTH = 'YYYY-MM'.length;
 /**
  * 履歴を、どの日の分として数えるかを返す。
  * @param {import('./reading-history.js').ReadingEntry} entry
- * @returns {string} 読んだ日付。決まっていなければ、候補のいちばん後の日（読書中の本を並べるときと、同じ数え方）
+ * @returns {string} 読んだ日付。決まっていなければ、候補のいちばん後の日（読書中の本を、最後に読んでからの日数で選ぶときと、同じ数え方）
  */
 function countedDay(entry) {
     return entry.day ?? entry.candidateDays.at(-1);
@@ -125,9 +125,9 @@ function listReadingYears(recordYears, insightReadDays) {
 
 /**
  * ヒートマップに出す年を決める。
- * @param {number|null} recordHeatmapYear - 記録から決めた年。記録がなければ null
+ * @param {number|null} recordHeatmapYear - 集計が決めた年（年を選んでいれば、その年）。全期間で、記録がなければ null
  * @param {readonly string[]} unknownReadDays - 期間の中の、どの本かが分からない読んだ日
- * @returns {number|null} 記録から決めた年。なければ、読んだ日のいちばん新しい年。どちらもなければ null
+ * @returns {number|null} recordHeatmapYear。それが null なら、読んだ日のいちばん新しい年。どちらもなければ null
  */
 function decideHeatmapYear(recordHeatmapYear, unknownReadDays) {
     if (recordHeatmapYear !== null || unknownReadDays.length === 0) {

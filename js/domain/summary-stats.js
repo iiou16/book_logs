@@ -37,7 +37,7 @@ const DEFAULT_RANKING_LIMIT = 10;
 
 /**
  * @typedef {Object} SummaryTrend
- * @property {number|null} heatmapYear - ヒートマップに出す年。年を選んでいればその年、全期間なら、記録のあるいちばん新しい年。記録がなければ null
+ * @property {number|null} heatmapYear - ヒートマップに出す年。年を選んでいれば、記録がなくてもその年。全期間なら、記録のあるいちばん新しい年で、記録がなければ null
  * @property {{month: string, count: number}[]} monthly - 月ごとの件数。YYYY-MM の順。0 件の月は入らない
  * @property {{date: string, count: number}[]} daily - heatmapYear の中の、日ごとの件数。日付の順。0 件の日は入らない
  */

@@ -61,6 +61,15 @@ describe('listReadRecords（1 冊を、ある日に読んだ記録）', () => {
         assert.deepEqual(records, [{ asin: 'B0A', month: '2026-12', date: null }]);
     });
 
+    test('日付が決まっていない履歴は、同じ本でも、1 件にまとめない', () => {
+        const records = listReadRecords([
+            pending({ candidateDays: ['2026-11-10', '2026-11-11'] }),
+            pending({ entryId: 'B0A:bbbbbbbb:cccccccc', candidateDays: ['2026-12-11', '2026-12-12'] })
+        ]);
+
+        assert.deepEqual(records, [{ asin: 'B0A', month: '2026-11', date: null }, { asin: 'B0A', month: '2026-12', date: null }]);
+    });
+
     test('手で決めた日付は、その日の分になる', () => {
         const records = listReadRecords([pending({ day: '2026-12-11', daySource: 'manual' })]);
 
@@ -98,6 +107,17 @@ describe('countReadingFigures', () => {
 
         assert.equal(figures.finishedBookCount, 3);
         assert.deepEqual(figures.estimatedMonths, [{ month: '2026-12', count: 1 }]);
+    });
+
+    test('同じ本を 2 度読み終えても、読み終えた冊数は 1 冊', () => {
+        const entries = [
+            entry({ finished: 'reached-end' }),
+            entry({ entryId: 'B0A:bbbbbbbb:cccccccc', day: '2026-12-11', candidateDays: ['2026-12-11'], finished: 'manual' })
+        ];
+
+        const figures = countReadingFigures(history(entries), [], ALL_TIME);
+
+        assert.equal(figures.finishedBookCount, 1);
     });
 
     test('「開いた」だけの履歴の件数を、別に返す', () => {
