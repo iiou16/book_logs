@@ -63,6 +63,16 @@ async function assembleReadingHistory(log, sources, session) {
 }
 
 /**
+ * 控えが 1 つもないときの履歴を返す。控えをなくした後でも、残っている直しを見て、消せるようにする。
+ * @param {import('./library-session.js').LibrarySession} session - 手での直しを読む
+ * @param {function(Date): string} toLocalDay - 日時を、この PC の時刻での日付にする
+ * @returns {import('../domain/reading-corrections.js').CorrectedReadingHistory} 履歴は空で、保存してある直しは、すべて、当てはまらなくなった直しになる
+ */
+function assembleReadingHistoryWithoutLog(session, toLocalDay) {
+    return applyReadingCorrections([], getReadingCorrections(session.userData), toLocalDay);
+}
+
+/**
  * 履歴 1 件を、手で直して、保存する。
  *
  * 今の直しは、保存の順番を待った後に読む。続けて直したときに、前の直しが保存される前の状態から作って、前の直しを消さないためである。
@@ -81,4 +91,4 @@ function correctReadingEntry(session, entry, changes, context) {
     });
 }
 
-export { assembleReadingHistory, correctReadingEntry };
+export { assembleReadingHistory, assembleReadingHistoryWithoutLog, correctReadingEntry };

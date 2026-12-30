@@ -23,6 +23,14 @@ const OPENED_LABEL = '開いた（読み進めたかは分からない）';
  */
 
 /**
+ * @param {string} bookId
+ * @returns {string} 蔵書にない本（一覧を取得し直していない本、蔵書から消した本）の、題名の代わりに出す文
+ */
+function formatMissingBookTitle(bookId) {
+    return `蔵書にない本（${bookId}）`;
+}
+
+/**
  * 表紙・タイトル・シリーズを並べる。
  * @param {BookDescription} book
  * @returns {import('./html.js').SafeHtml}
@@ -124,5 +132,5 @@ function renderReadingNow(entries, describeBook) {
 }
 
 export {
-    OPENED_LABEL, renderBookSummary, renderFinishedBadgeOrNull, renderDayMarksOrNull, renderMonthSummary, renderHoverCard, renderReadingNow
+    OPENED_LABEL, formatMissingBookTitle, renderBookSummary, renderFinishedBadgeOrNull, renderDayMarksOrNull, renderMonthSummary, renderHoverCard, renderReadingNow
 };
