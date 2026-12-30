@@ -1,7 +1,9 @@
 /**
  * 本の一覧の画面。検索、絞り込み、並び順、ページ、表示の設定を持ち、一覧を描く。
  */
-import { buildBookListItems, countPages, filterBooks, getPageItems, sortBooks } from '../domain/book-list.js';
+import {
+    buildBookListItems, countPages, filterBooks, getPageItems, selectUnshelvedBooks, sortBooks
+} from '../domain/book-list.js';
 import { selectLatestVolumeBook, selectSeriesCoverBook } from '../domain/series.js';
 import { moveBookInOrder } from '../domain/user-data.js';
 import { createBookCardElement, createSeriesCardElement } from './book-card.js';
@@ -10,6 +12,9 @@ import { renderPagination } from './pagination-view.js';
 
 /** 本棚を選んでいないこと（全ての本）を表す、本棚の選択欄の値 */
 const ALL_BOOKS_BOOKSHELF_ID = 'all';
+/** どの本棚にも入っていない本だけを出すことを表す、本棚の選択欄の値 */
+const UNSHELVED_BOOKS_BOOKSHELF_ID = 'unshelved';
+const UNSHELVED_BOOKS_EMPTY_MESSAGE = '📭 どの本棚にも入っていない本はありません';
 const COVER_SIZE_CLASSES = ['size-small', 'size-medium', 'size-large'];
 const TEXT_SORT_DIRECTION_LABELS = { asc: '↑ 昇順（A→Z）', desc: '↓ 降順（Z→A）' };
 /** 並び順ごとの、昇順・降順のボタンに出す文字 */
@@ -30,6 +35,27 @@ const SORT_DIRECTION_LABELS = {
  * @property {function(Object): void} onShowBookDetail - 本の「詳細」を押したときに、その本を渡して呼ぶ処理
  * @property {function(string): void} onShowSeriesDetail - シリーズの表紙を押したときに、シリーズの ID を渡して呼ぶ処理
  */
+
+/**
+ * 本棚の選択欄の値が、本棚ではない一覧（全ての本、どの本棚にも入っていない本）を指すかを返す。
+ * @param {string} bookshelfId - 本棚の選択欄の値
+ * @returns {boolean}
+ */
+function isSpecialListId(bookshelfId) {
+    return bookshelfId === ALL_BOOKS_BOOKSHELF_ID || bookshelfId === UNSHELVED_BOOKS_BOOKSHELF_ID;
+}
+
+/**
+ * 一覧に出す本がない理由を知らせる要素を作る。
+ * @param {string} message
+ * @returns {HTMLParagraphElement}
+ */
+function createEmptyNoticeElement(message) {
+    const notice = document.createElement('p');
+    notice.className = 'book-list-empty';
+    notice.textContent = message;
+    return notice;
+}
 
 class BookListView {
     /**
@@ -94,7 +120,8 @@ class BookListView {
 
     /**
      * 表示する本棚を変えて、一覧を選び直す。
-     * @param {string} bookshelfId - 本棚の ID。全ての本を出すなら 'all'
+     * @param {string} bookshelfId - 本棚の ID。全ての本を出すなら ALL_BOOKS_BOOKSHELF_ID、
+     *     どの本棚にも入っていない本だけを出すなら UNSHELVED_BOOKS_BOOKSHELF_ID
      */
     showBookshelf(bookshelfId) {
         this.currentBookshelfId = bookshelfId;
@@ -117,17 +144,45 @@ class BookListView {
         this.applyFilters();
     }
 
-    /** 今の絞り込みの条件で、一覧に出す本を選び直し、1 ページ目から表示する。 */
-    applyFilters() {
-        const { userData } = this.session;
-        const bookshelf = this.currentBookshelfId === ALL_BOOKS_BOOKSHELF_ID
-            ? undefined
-            : userData.bookshelves.find(candidate => candidate.id === this.currentBookshelfId);
-        this.filteredBooks = filterBooks(this.getLibraryView().books, {
-            bookshelfBookIds: bookshelf ? bookshelf.books : null,
+    /**
+     * 表示している本棚で、一覧に出せる本の ID を返す。
+     * @returns {readonly string[]|null} 全ての本を出すときと、表示していた本棚がなくなっているときは、本で絞り込まないことを表す null
+     */
+    findListableBookIdsOrNull() {
+        const { bookshelves } = this.session.userData;
+        if (this.currentBookshelfId === ALL_BOOKS_BOOKSHELF_ID) {
+            return null;
+        }
+        if (this.currentBookshelfId === UNSHELVED_BOOKS_BOOKSHELF_ID) {
+            return selectUnshelvedBooks(this.getLibraryView().books, bookshelves).map(book => book.bookId);
+        }
+        const bookshelf = bookshelves.find(candidate => candidate.id === this.currentBookshelfId);
+        return bookshelf ? bookshelf.books : null;
+    }
+
+    /** 今の絞り込みの条件と並び順で、一覧に出す本を選び直す。描き直しはしない。 */
+    selectBooks() {
+        const listableBooks = filterBooks(this.getLibraryView().books, {
+            bookshelfBookIds: this.findListableBookIdsOrNull(),
             searchQuery: this.searchQuery
         });
-        this.applySorting();
+        this.filteredBooks = sortBooks(listableBooks, { sortOrder: this.sortOrder, sortDirection: this.sortDirection });
+    }
+
+    /** 今の絞り込みの条件で、一覧に出す本を選び直し、1 ページ目から表示する。 */
+    applyFilters() {
+        this.selectBooks();
+        this.currentPage = 1;
+        this.render();
+    }
+
+    /**
+     * 一覧に出す本を選び直し、今のページのまま表示する。本が減って今のページがなくなったら、最後のページを表示する。
+     * 本棚の中身が変わって一覧の本が増減しても、見ていたページの続きから操作できるようにするときに使う。
+     */
+    refreshKeepingPage() {
+        this.selectBooks();
+        this.render();
     }
 
     /** 一覧に出す本を今の並び順に並べ、1 ページ目から表示する。 */
@@ -212,14 +267,23 @@ class BookListView {
         bookshelf.className = `bookshelf view-${this.currentView} size-${this.settings.coverSize}`;
         this.displayItems = this.buildDisplayItems();
         const { booksPerPage } = this.settings;
-        bookshelf.replaceChildren(
-            ...getPageItems(this.displayItems, this.currentPage, booksPerPage).map(item => this.createItemElement(item))
-        );
+        const totalPages = countPages(this.displayItems.length, booksPerPage);
+        this.currentPage = Math.min(this.currentPage, totalPages);
+        bookshelf.replaceChildren(...(this.hasNoUnshelvedBooksToShow()
+            ? [createEmptyNoticeElement(UNSHELVED_BOOKS_EMPTY_MESSAGE)]
+            : getPageItems(this.displayItems, this.currentPage, booksPerPage).map(item => this.createItemElement(item))));
         renderPagination(
-            document.getElementById('pagination'),
-            { currentPage: this.currentPage, totalPages: countPages(this.displayItems.length, booksPerPage) },
-            page => this.goToPage(page)
+            document.getElementById('pagination'), { currentPage: this.currentPage, totalPages }, page => this.goToPage(page)
         );
+    }
+
+    /**
+     * どの本棚にも入っていない本の一覧を出していて、そういう本が蔵書に 1 冊もないかを返す。
+     * @returns {boolean} 入っていない本はあるが、検索に合う本がないだけのときは false
+     */
+    hasNoUnshelvedBooksToShow() {
+        return this.currentBookshelfId === UNSHELVED_BOOKS_BOOKSHELF_ID
+            && selectUnshelvedBooks(this.getLibraryView().books, this.session.userData.bookshelves).length === 0;
     }
 
     createItemElement(item) {
@@ -270,4 +334,4 @@ class BookListView {
     }
 }
 
-export { ALL_BOOKS_BOOKSHELF_ID, BookListView };
+export { ALL_BOOKS_BOOKSHELF_ID, UNSHELVED_BOOKS_BOOKSHELF_ID, BookListView, isSpecialListId };

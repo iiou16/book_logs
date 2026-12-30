@@ -290,7 +290,7 @@ class LibrarySession {
 
     /**
      * 本棚の、手で並べた順を書き換える。
-     * @param {string} bookshelfId - 本棚の ID。全ての本の並び順なら 'all'
+     * @param {string} bookshelfId - 本棚の ID。全ての本の並び順なら 'all'、どの本棚にも入っていない本の並び順なら 'unshelved'
      * @param {string[]} order
      * @returns {Promise<void>}
      */

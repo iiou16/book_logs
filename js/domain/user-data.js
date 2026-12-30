@@ -28,7 +28,8 @@ const USER_DATA_VERSION = '2.0';
  * @typedef {Object} UserData
  * @property {Bookshelf[]} bookshelves - 本棚。画面に出す順
  * @property {Object<string, import('./library-file.js').BookNote>} notes - bookId をキーにしたメモ
- * @property {Object<string, string[]>} bookOrder - 本棚の ID（全ての本は 'all'）をキーにした、手で並べた本の順
+ * @property {Object<string, string[]>} bookOrder - 本棚の ID（全ての本は 'all'、どの本棚にも入っていない本は 'unshelved'）をキーにした、
+ *     手で並べた本の順
  * @property {Object<string, Object>} seriesOverrides - bookId をキーにした手動のシリーズ設定
  * @property {import('./settings.js').Settings} settings
  * @property {string[]} [hiddenBooks] - 隠す本の bookId。古いデータにだけある
@@ -331,7 +332,7 @@ function moveBookInOrder(order, bookId, targetBookId) {
 /**
  * 本棚の、手で並べた順を書き換える。
  * @param {UserData} userData
- * @param {string} bookshelfId - 本棚の ID。全ての本の並び順なら 'all'
+ * @param {string} bookshelfId - 本棚の ID。全ての本の並び順なら 'all'、どの本棚にも入っていない本の並び順なら 'unshelved'
  * @param {string[]} order - 新しい並び順
  * @returns {UserData}
  */

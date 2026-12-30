@@ -2,7 +2,8 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-    applyCustomOrder, buildBookListItems, countPages, filterBooks, getPageItems, groupBooksBySeries, sortBooks
+    applyCustomOrder, buildBookListItems, countPages, filterBooks, getPageItems, groupBooksBySeries, selectUnshelvedBooks,
+    sortBooks
 } from '../js/domain/book-list.js';
 import { selectSeriesCoverBook } from '../js/domain/series.js';
 
@@ -24,6 +25,30 @@ const BOOKS = Object.freeze([
     createBook('B', { title: 'apple の本', authors: '佐藤', acquiredTime: 1000 }),
     createBook('C', { title: 'Mango の本', authors: '田中', acquiredTime: 2000 })
 ]);
+
+describe('selectUnshelvedBooks', () => {
+    test('どの本棚にも入っていない本だけを、元の順で返す', () => {
+        const bookshelves = [{ books: ['B'] }, { books: [] }];
+
+        assert.deepEqual(ids(selectUnshelvedBooks(BOOKS, bookshelves)), ['A', 'C']);
+    });
+
+    test('本棚が 1 つもなければ、すべての本を返す', () => {
+        assert.deepEqual(ids(selectUnshelvedBooks(BOOKS, [])), ['A', 'B', 'C']);
+    });
+
+    test('2 つの本棚に入っている本も、1 つだけに入っている本も返さない', () => {
+        const bookshelves = [{ books: ['A', 'B'] }, { books: ['B', 'C'] }];
+
+        assert.deepEqual(selectUnshelvedBooks(BOOKS, bookshelves), []);
+    });
+
+    test('本棚が蔵書にない本を指していても、蔵書の本だけから選ぶ', () => {
+        const bookshelves = [{ books: ['A', '蔵書にない本'] }];
+
+        assert.deepEqual(ids(selectUnshelvedBooks(BOOKS, bookshelves)), ['B', 'C']);
+    });
+});
 
 describe('filterBooks', () => {
     test('条件がなければ、すべての本を元の順で返す', () => {

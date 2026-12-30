@@ -111,7 +111,7 @@ test.describe('本棚の管理', () => {
 
         await expect(page.locator('#bookshelf-form-modal')).not.toHaveClass(/show/);
         await expect(page.locator('#bookshelves-list .bookshelf-item h4')).toHaveText(/🔖 積読/);
-        await expect(page.locator('#bookshelf-selector option')).toHaveText(['📚 全ての本', '🔖 積読']);
+        await expect(page.locator('#bookshelf-selector option')).toHaveText(['📚 全ての本', /どの本棚にも入っていない本/, '🔖 積読']);
         const [bookshelf] = await readBookshelves(page);
         expect(bookshelf).toMatchObject({ name: '積読', emoji: '🔖', description: 'これから読む', isPublic: false, books: [] });
         expect(bookshelf.id).toMatch(/^bookshelf_\d+$/);
@@ -353,7 +353,7 @@ test.describe('本棚が変わったときの、ほかの画面への反映', ()
         await page.locator('#clear-library').click();
 
         await expect(page.locator('#bookshelves-overview')).toBeHidden();
-        await expect(page.locator('#bookshelf-selector option')).toHaveText(['📚 全ての本']);
+        await expect(page.locator('#bookshelf-selector option')).toHaveText(['📚 全ての本', '📭 どの本棚にも入っていない本（0冊）']);
         await expect(page.locator('#bookshelf-selector')).toHaveValue('all');
     });
 

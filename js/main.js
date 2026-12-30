@@ -25,7 +25,7 @@ import { BookDetailView } from './ui/book-detail-view.js';
 import {
     describeCardLinkTargets, describeDetailLinks, describeSharedBookLinks, findCoverImageUrlOrNull
 } from './ui/book-links.js';
-import { BookListView } from './ui/book-list-view.js';
+import { BookListView, UNSHELVED_BOOKS_BOOKSHELF_ID } from './ui/book-list-view.js';
 import { BookshelfManagerView } from './ui/bookshelf-manager-view.js';
 import { BookshelfMembership } from './ui/bookshelf-membership.js';
 import { BookshelfOverviewView } from './ui/bookshelf-overview-view.js';
@@ -176,7 +176,8 @@ function createBookViews(parts) {
 }
 
 /**
- * 本棚の管理画面、自動の振り分けの画面、本棚の一覧、本棚の選択欄、本棚への追加と削除を作り、本棚が変わったら選択欄を作り直すようにする。
+ * 本棚の管理画面、自動の振り分けの画面、本棚の一覧、本棚の選択欄、本棚への追加と削除を作り、本棚や蔵書が変わったら選択欄を作り直し、
+ * どの本棚にも入っていない本の一覧を出していれば、本棚の変化を一覧に反映するようにする。
  * 前提: createBookViews を呼び終えていること。
  * @param {AppParts} parts
  */
@@ -187,7 +188,12 @@ function createBookshelfViews(parts) {
         getNow: parts.getNow,
         onShareBookshelf: bookshelfId => parts.shareView.open(bookshelfId)
     });
-    parts.bookshelfRulesView = new BookshelfRulesView({ session, getNow: parts.getNow, onAssigned: parts.refreshBookList });
+    parts.bookshelfRulesView = new BookshelfRulesView({
+        session,
+        getNow: parts.getNow,
+        // 振り分けは蔵書を変えないので、冊数の表示は更新しない。振り分けた後も、見ていたページの続きから本を分けられるようにする
+        onAssigned: () => parts.bookListView.refreshKeepingPage()
+    });
     parts.bookshelfSelectorView = new BookshelfSelectorView({
         session,
         getCurrentBookshelfId: () => parts.bookListView.currentBookshelfId,
@@ -212,8 +218,14 @@ function createBookshelfViews(parts) {
         closeBookDetail: () => parts.bookDetailView.close()
     });
     session.subscribe((snapshot, previous) => {
-        if (snapshot.userData.bookshelves !== previous.userData.bookshelves) {
+        const isBookshelvesChanged = snapshot.userData.bookshelves !== previous.userData.bookshelves;
+        // 選択欄は、どの本棚にも入っていない本の冊数を出すので、蔵書が変わったときも作り直す
+        if (isBookshelvesChanged || snapshot.library !== previous.library) {
             parts.bookshelfSelectorView.render();
+        }
+        // 本棚の中身の変化を、その場で一覧に反映する（入れた本は消え、外した本は出る）。続けて次の本を分けられるように、ページは変えない
+        if (isBookshelvesChanged && parts.bookListView.currentBookshelfId === UNSHELVED_BOOKS_BOOKSHELF_ID) {
+            parts.bookListView.refreshKeepingPage();
         }
     });
 }
