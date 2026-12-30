@@ -408,4 +408,35 @@ describe('buildReadingHistory: 読み終えたこと', () => {
 
         assert.deepEqual(entries.filter(entry => entry.asin === 'B0V1').map(entry => [entry.toPosition, entry.finished]), [[100, null], [200, 'estimated']]);
     });
+
+    test('「開いた」だけの漫画の履歴には、位置が 7 日止まっても、推定を付けない（R-履歴-10）', () => {
+        const manga = position => ({ position, isManga: true });
+        const days = ['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04', '2027-01-05'];
+        const entries = build([
+            snapshot('aaaaaaaa', jst('2026-12-28'), { B0X: manga(5) }, ['B0X', 'B0OLD']),
+            snapshot('bbbbbbbb', jst('2026-12-29'), { B0OLD: manga(300), B0X: manga(5) }),
+            ...days.map((day, index) => snapshot(`c000000${index}`, jst(day), { B0OLD: manga(300), B0X: manga(5) }))
+        ]);
+
+        assert.deepEqual(entries.map(entry => [entry.asin, entry.fromPosition, entry.finished]), [['B0OLD', null, null]]);
+    });
+
+    test('同じシリーズの先の巻を、開いただけなら、前の巻を、読み終えたと推定しない', () => {
+        const manga = position => ({ position, isManga: true });
+        const entries = build([
+            snapshot('aaaaaaaa', jst('2026-12-26'), { B0V1: manga(10) }, ['B0V1', 'B0V2']),
+            snapshot('bbbbbbbb', jst('2026-12-27'), { B0V1: manga(200) }, ['B0V1', 'B0V2']),
+            snapshot('cccccccc', jst('2026-12-28'), { B0V2: manga(180), B0V1: manga(200) })
+        ], { seriesVolumes: { B0V1: { seriesId: 's1', volume: 1 }, B0V2: { seriesId: 's1', volume: 2 } } });
+
+        assert.deepEqual(entries.map(entry => [entry.asin, entry.fromPosition, entry.finished]), [['B0V1', 10, null], ['B0V2', null, null]]);
+    });
+
+    test('前へ戻ってから、同じ位置まで読み直して止まったら、読み直した履歴にだけ、推定を付ける（R-履歴-10）', () => {
+        const positions = [10, 200, 100, 200, 200, 200, 200, 200, 200, 200, 200];
+        const entries = build(positions.map((position, index) =>
+            snapshot(`a00000${String(index).padStart(2, '0')}`, jst(`2026-12-${19 + index}`), { B0A: { position, isManga: true } })));
+
+        assert.deepEqual(entries.map(entry => [entry.fromPosition, entry.toPosition, entry.finished]), [[10, 200, null], [100, 200, 'estimated']]);
+    });
 });

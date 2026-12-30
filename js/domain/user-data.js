@@ -417,7 +417,7 @@ function renameBookReferences(userData, oldBookId, newBookId) {
 }
 
 /**
- * 蔵書を空にしたときに、本に付いていたデータをすべて消す。本棚がなくなるので、振り分けの決まりも消す。表示の設定は残す。
+ * 蔵書を空にしたときに、本に付いていたデータをすべて消す。本棚がなくなるので、振り分けの決まりも消す。読書の履歴への直しも消す。表示の設定は残す。
  * @param {UserData} userData
  * @returns {UserData}
  */
@@ -432,6 +432,9 @@ function clearBookData(userData) {
     };
     if (Object.hasOwn(userData, 'hiddenBooks')) {
         cleared.hiddenBooks = [];
+    }
+    if (Object.hasOwn(userData, 'readingCorrections')) {
+        cleared.readingCorrections = {};
     }
     return clearAutoAssign(cleared);
 }

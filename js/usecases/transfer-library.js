@@ -53,7 +53,7 @@ function applyLibraryFile(session, libraryFile, appliedAt) {
 }
 
 /**
- * 蔵書を空にし、本に付いていたデータ（本棚・メモ・並び順・シリーズ設定）もすべて消す。表示の設定は残す。
+ * 蔵書を空にし、本に付いていたデータ（本棚・メモ・並び順・シリーズ設定・読書の履歴への直し）もすべて消す。表示の設定は残す。
  * @param {import('./library-session.js').LibrarySession} session
  * @returns {Promise<void>}
  */

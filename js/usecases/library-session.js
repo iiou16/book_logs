@@ -165,16 +165,6 @@ class LibrarySession {
     }
 
     /**
-     * 読書の履歴 1 件への、手での直しを保存する。
-     * @param {string} entryId - 直す履歴の ID
-     * @param {import('../domain/reading-corrections.js').ReadingCorrection} correction - reviseReadingCorrection で作った直し
-     * @returns {Promise<void>} 直しが決められた形でなければ InvalidReadingCorrectionError で拒否する。そのとき状態は変わらない
-     */
-    setReadingCorrection(entryId, correction) {
-        return this.changeUserData(userData => userDataOperations.setReadingCorrection(userData, entryId, correction));
-    }
-
-    /**
      * 読書の履歴 1 件への、手での直しを消す。
      * @param {string} entryId
      * @returns {Promise<void>}

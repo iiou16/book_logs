@@ -237,24 +237,42 @@ function listPeriodDays(startedAt, endedAt, toLocalDay) {
 }
 
 /**
- * 期間にかかる日付から、読んだ日付を決める。2 日以上にかかるときは、読書インサイトの読んだ日と突き合わせる。
- * @param {readonly string[]} periodDays - 期間にかかる日付。古い順
+ * 取得の後の記録にある、読書インサイトの読んだ日を、突き合わせに使う形にまとめたもの。
+ * 履歴の 1 件ごとに、すべての記録を読み直さないように、組み立ての初めに 1 度だけ作る。
+ * @typedef {Object} ReadDayIndex
+ * @property {{countedDay: string, since: string|null}[]} coverages - 読んだ日を取得できた記録ごとの、取得の日付と、持っている範囲の始まり
+ * @property {Set<string>} readDays - どれかの記録にあった、読んだ日
+ */
+
+/**
  * @param {readonly import('./reading-log.js').ReadingFollowup[]} followups
  * @param {function(Date): string} toLocalDay
+ * @returns {ReadDayIndex}
+ */
+function buildReadDayIndex(followups, toLocalDay) {
+    const allDaysRead = followups.filter(followup => followup.daysRead !== null).map(followup => followup.daysRead);
+    return {
+        coverages: allDaysRead.map(daysRead => ({ countedDay: toCountedDay(daysRead.fetchedAt, toLocalDay), since: daysRead.since })),
+        readDays: new Set(allDaysRead.flatMap(daysRead => daysRead.days))
+    };
+}
+
+/**
+ * 期間にかかる日付から、読んだ日付を決める。2 日以上にかかるときは、読書インサイトの読んだ日と突き合わせる。
+ * @param {readonly string[]} periodDays - 期間にかかる日付。古い順
+ * @param {ReadDayIndex} readDayIndex
  * @returns {{day: string|null, candidateDays: string[]}}
  */
-function decideReadingDay(periodDays, followups, toLocalDay) {
+function decideReadingDay(periodDays, { coverages, readDays }) {
     if (periodDays.length === 1) {
         return { day: periodDays[0], candidateDays: [...periodDays] };
     }
-    const allDaysRead = followups.filter(followup => followup.daysRead !== null).map(followup => followup.daysRead);
     // 当日の分は、まだ読んだ日に入っていないことがあるので、期間が終わった後に取得した、期間の全体を持つ記録があるときだけ、突き合わせる
-    const isSettled = allDaysRead.some(daysRead => toCountedDay(daysRead.fetchedAt, toLocalDay) > periodDays.at(-1)
-        && (daysRead.since === null || daysRead.since <= periodDays[0]));
+    const isSettled = coverages.some(({ countedDay, since }) => countedDay > periodDays.at(-1)
+        && (since === null || since <= periodDays[0]));
     if (!isSettled) {
         return { day: null, candidateDays: [...periodDays] };
     }
-    const readDays = new Set(allDaysRead.flatMap(daysRead => daysRead.days));
     const matched = periodDays.filter(day => readDays.has(day));
     if (matched.length === 1) {
         return { day: matched[0], candidateDays: matched };
@@ -343,6 +361,7 @@ function buildReadingHistory({ snapshots, followups, acquiredTimes, seriesVolume
     const asins = [...new Set(usable.flatMap(snapshot => snapshot.books.map(book => book.asin)))].sort();
     const allProgress = asins.flatMap(asin => collectBookProgress(asin, usable, acquiredTimes))
         .sort((left, right) => left.index - right.index || (left.asin < right.asin ? -1 : 1));
+    const readDayIndex = buildReadDayIndex(followups, toLocalDay);
     const entries = allProgress.map(progress => {
         const start = usable[progress.startIndex];
         const end = usable[progress.index];
@@ -353,7 +372,7 @@ function buildReadingHistory({ snapshots, followups, acquiredTimes, seriesVolume
             isManga: book.isManga,
             periodStartedAt: start.fetchedAt,
             periodEndedAt: end.fetchedAt,
-            ...decideReadingDay(listPeriodDays(start.fetchedAt, end.fetchedAt, toLocalDay), followups, toLocalDay),
+            ...decideReadingDay(listPeriodDays(start.fetchedAt, end.fetchedAt, toLocalDay), readDayIndex),
             daySource: 'auto',
             fromPosition: progress.fromPosition,
             toPosition: progress.toPosition,

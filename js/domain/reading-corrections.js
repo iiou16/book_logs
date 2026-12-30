@@ -87,11 +87,16 @@ function findCorrectionProblemOrNull(entryId, correction) {
  * @param {{day?: string|null, finished?: boolean|null, dismissed?: boolean}} changes - 変える項目だけを持つ。
  *     day に null を渡すと、決まりで決めた日付に戻す。finished に null を渡すと、決まりと推定で決めた読了に戻す
  * @param {{updatedAt: Date, toLocalDay: function(Date): string}} context - 直した日時と、履歴を組み立てたときと同じ、日付への変換
- * @returns {ReadingCorrection}
- * @throws {ReadingDayOutOfPeriodError} day が、履歴の期間にかかる日付でないとき
+ * @returns {ReadingCorrection} 今の直しの日付が、もう期間にかからなくなっていて、changes が日付を持たなければ、日付は null にする
+ * @throws {ReadingDayOutOfPeriodError} changes の day が、履歴の期間にかかる日付でないとき
  */
 function reviseReadingCorrection(entry, current, changes, { updatedAt, toLocalDay }) {
-    const revised = { day: null, finished: null, dismissed: false, ...current, ...changes, updatedAt: updatedAt.toISOString() };
+    // 利用者が今回選んでいない、前の日付を理由に断ると、当てはまらなくなった直しを、直し直せなくなる
+    const isCurrentDayStale = current !== null && current.day !== null && !isDayInPeriod(entry, current.day, toLocalDay);
+    const revised = {
+        day: null, finished: null, dismissed: false, ...current, ...(isCurrentDayStale ? { day: null } : {}), ...changes,
+        updatedAt: updatedAt.toISOString()
+    };
     if (revised.day !== null && !isDayInPeriod(entry, revised.day, toLocalDay)) {
         const periodDays = listPeriodDays(entry.periodStartedAt, entry.periodEndedAt, toLocalDay);
         throw new ReadingDayOutOfPeriodError(

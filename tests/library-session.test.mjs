@@ -458,6 +458,41 @@ describe('openLibrarySession', () => {
 
 describe('transfer-library', () => {
     const EXPORTED_AT = new Date('2026-12-02T00:00:00.000Z');
+    const CORRECTION = { day: null, finished: true, dismissed: false, updatedAt: '2027-01-03T02:10:00.000Z' };
+    const ENTRY_ID = 'B0A:aaaaaaaa:bbbbbbbb';
+
+    test('書き出して読み込むと、読書の履歴への、手での直しも元に戻る', async () => {
+        const source = new LibrarySession(createRepository(), {
+            ...createSnapshot(), userData: { ...createSnapshot().userData, readingCorrections: { [ENTRY_ID]: CORRECTION } }
+        });
+        const { session: target } = createSession();
+
+        await applyLibraryFile(target, parseLibraryFile(JSON.parse(JSON.stringify(createLibraryFileData(source, EXPORTED_AT)))), OPENED_AT);
+
+        assert.deepEqual(target.userData.readingCorrections, { [ENTRY_ID]: CORRECTION });
+    });
+
+    test('蔵書ファイルの直しの形が違えば、InvalidUserDataError で拒否し、状態も保存も変えない', async () => {
+        const { session: source } = createSession();
+        const fileData = { ...JSON.parse(JSON.stringify(createLibraryFileData(source, EXPORTED_AT))), readingCorrections: { [ENTRY_ID]: {} } };
+        const { session: target, repository } = createSession();
+        const before = target.userData;
+
+        await assert.rejects(applyLibraryFile(target, parseLibraryFile(fileData), OPENED_AT), InvalidUserDataError);
+
+        assert.equal(target.userData, before);
+        assert.deepEqual(repository.saved, []);
+    });
+
+    test('全データのクリアで、読書の履歴への、手での直しも消える', async () => {
+        const session = new LibrarySession(createRepository(), {
+            ...createSnapshot(), userData: { ...createSnapshot().userData, readingCorrections: { [ENTRY_ID]: CORRECTION } }
+        });
+
+        await clearAllLibraryData(session);
+
+        assert.deepEqual(session.userData.readingCorrections, {});
+    });
 
     test('createLibraryFileData で書き出して applyLibraryFile で読み込むと、本・メモ・本棚・並び順・シリーズ設定が元に戻る', async () => {
         const { session: source } = createSession();

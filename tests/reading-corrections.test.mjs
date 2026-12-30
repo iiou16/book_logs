@@ -48,6 +48,22 @@ describe('reviseReadingCorrection', () => {
             });
         });
     }
+
+    test('day と finished に null を渡すと、決まりで決めた結果に戻す直しになる', () => {
+        const current = { day: '2026-12-26', finished: true, dismissed: false, updatedAt: '2027-01-01T00:00:00.000Z' };
+
+        const revised = reviseReadingCorrection(entry(), current, { day: null, finished: null }, CONTEXT);
+
+        assert.deepEqual(revised, { day: null, finished: null, dismissed: false, updatedAt: '2027-01-03T02:10:00.000Z' });
+    });
+
+    test('今の直しの日付が、期間にかからなくなっていても、ほかの項目は直せる。そのとき、古い日付は外す', () => {
+        const stale = { day: '2026-12-31', finished: true, dismissed: false, updatedAt: '2027-01-01T00:00:00.000Z' };
+
+        const revised = reviseReadingCorrection(entry(), stale, { dismissed: true }, CONTEXT);
+
+        assert.deepEqual(revised, { day: null, finished: true, dismissed: true, updatedAt: '2027-01-03T02:10:00.000Z' });
+    });
 });
 
 describe('applyReadingCorrections（R-直し-2）', () => {
