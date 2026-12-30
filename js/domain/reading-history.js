@@ -14,6 +14,9 @@ const CONTINUOUS_CAPTURE_GAP_MS = 36 * MILLISECONDS_PER_HOUR;
 const DAY_ROLLOVER_GRACE_MS = MILLISECONDS_PER_HOUR;
 const MILLISECONDS_PER_DAY = 24 * MILLISECONDS_PER_HOUR;
 
+/** 履歴の ID の区切り。本の asin、期間の始まりの控えの取得の ID、今回の控えの取得の ID を、この順につなぐ */
+const ENTRY_ID_SEPARATOR = ':';
+
 /**
  * 読書の履歴の 1 件。前の控えから今回の控えまでの間に、1 冊の本を読んだ（か、開いた）こと。
  * @typedef {Object} ReadingEntry
@@ -253,7 +256,7 @@ function buildReadDayIndex(followups, toLocalDay) {
     const allDaysRead = followups.filter(followup => followup.daysRead !== null).map(followup => followup.daysRead);
     return {
         coverages: allDaysRead.map(daysRead => ({ countedDay: toCountedDay(daysRead.fetchedAt, toLocalDay), since: daysRead.since })),
-        readDays: new Set(allDaysRead.flatMap(daysRead => daysRead.days))
+        readDays: new Set(listInsightReadDays(followups))
     };
 }
 
@@ -367,7 +370,7 @@ function buildReadingHistory({ snapshots, followups, acquiredTimes, seriesVolume
         const end = usable[progress.index];
         const book = progress.timeline.books[progress.index];
         return {
-            entryId: `${progress.asin}:${start.captureId}:${end.captureId}`,
+            entryId: [progress.asin, start.captureId, end.captureId].join(ENTRY_ID_SEPARATOR),
             asin: progress.asin,
             isManga: book.isManga,
             periodStartedAt: start.fetchedAt,
@@ -387,4 +390,25 @@ function buildReadingHistory({ snapshots, followups, acquiredTimes, seriesVolume
     });
 }
 
-export { buildReadingHistory, listPeriodDays, STOPPED_DAYS_TO_ESTIMATE_FINISH, FINISHED_POSITION_RATIO };
+/**
+ * 取得の後の記録にある、読書インサイトの読んだ日を、まとめて返す。
+ * @param {readonly import('./reading-log.js').ReadingFollowup[]} followups
+ * @returns {string[]} どれかの記録にあった、読んだ日（YYYY-MM-DD）。重なりはなく、古い順
+ */
+function listInsightReadDays(followups) {
+    const days = followups.filter(followup => followup.daysRead !== null).flatMap(followup => followup.daysRead.days);
+    return [...new Set(days)].sort();
+}
+
+/**
+ * 履歴の ID から、本の ID を取り出す。当てはまらなくなって、ID と直しだけが残ったものの、本を知るのに使う。
+ * @param {string} entryId - buildReadingHistory が作った、履歴の ID
+ * @returns {string} 本の asin
+ */
+function readBookIdOfEntryId(entryId) {
+    return entryId.split(ENTRY_ID_SEPARATOR)[0];
+}
+
+export {
+    buildReadingHistory, listPeriodDays, listInsightReadDays, readBookIdOfEntryId, addDays, STOPPED_DAYS_TO_ESTIMATE_FINISH, FINISHED_POSITION_RATIO
+};

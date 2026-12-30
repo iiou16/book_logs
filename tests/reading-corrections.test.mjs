@@ -57,12 +57,12 @@ describe('reviseReadingCorrection', () => {
         assert.deepEqual(revised, { day: null, finished: null, dismissed: false, updatedAt: '2027-01-03T02:10:00.000Z' });
     });
 
-    test('今の直しの日付が、期間にかからなくなっていても、ほかの項目は直せる。そのとき、古い日付は外す', () => {
-        const stale = { day: '2026-12-31', finished: true, dismissed: false, updatedAt: '2027-01-01T00:00:00.000Z' };
+    test('今の直しの日付が、期間にかからなくなっていても、直せる。そのとき、履歴に重なっていなかった今の直しは、どの項目も引き継がない', () => {
+        const stale = { day: '2026-12-31', finished: true, dismissed: true, updatedAt: '2027-01-01T00:00:00.000Z' };
 
-        const revised = reviseReadingCorrection(entry(), stale, { dismissed: true }, CONTEXT);
+        const revised = reviseReadingCorrection(entry(), stale, { finished: false }, CONTEXT);
 
-        assert.deepEqual(revised, { day: null, finished: true, dismissed: true, updatedAt: '2027-01-03T02:10:00.000Z' });
+        assert.deepEqual(revised, { day: null, finished: false, dismissed: false, updatedAt: '2027-01-03T02:10:00.000Z' });
     });
 });
 

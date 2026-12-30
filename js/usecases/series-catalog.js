@@ -50,6 +50,16 @@ class SeriesCatalog {
     findSeriesOrNull(seriesId) {
         return this.seriesManager.getSeriesById(seriesId);
     }
+
+    /**
+     * 本が入っているシリーズの名前を返す。
+     * @param {string} bookId
+     * @returns {string|null} どのシリーズにも入っていなければ null
+     */
+    findSeriesNameOrNull(bookId) {
+        const seriesId = this.bookToSeriesMap.get(bookId);
+        return seriesId === undefined ? null : this.findSeriesOrNull(seriesId).seriesName;
+    }
 }
 
 export { SeriesCatalog };

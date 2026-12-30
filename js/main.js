@@ -11,6 +11,7 @@ import { fetchReadingLogOrNull } from './adapters/reading-log-client.js';
 import { KnownKindleBooksStore } from './adapters/known-kindle-books-store.js';
 import { LegacyBrowserStorage } from './adapters/legacy-browser-storage.js';
 import { ServerLibraryRepository } from './adapters/server-library-repository.js';
+import { APP_VIEW } from './domain/app-view.js';
 import { isAmazonProductCode } from './domain/book.js';
 import { SeriesManager } from './domain/series.js';
 import { HighlightsLoader } from './usecases/highlights-loader.js';
@@ -34,6 +35,7 @@ import { DataTransferView } from './ui/data-transfer-view.js';
 import { ImportView } from './ui/import-view.js';
 import { KindleAutoImportView } from './ui/kindle-auto-import-view.js';
 import { KindleFetchNowView } from './ui/kindle-fetch-now-view.js';
+import { ReadingCalendarView } from './ui/reading-calendar-view.js';
 import { ReadingFetchView } from './ui/reading-fetch-view.js';
 import { LazyImageLoader } from './ui/lazy-image-loader.js';
 import { LegacyDataNoticeView } from './ui/legacy-data-notice-view.js';
@@ -42,6 +44,7 @@ import { SeriesDetailView } from './ui/series-detail-view.js';
 import { SeriesEditorView } from './ui/series-editor-view.js';
 import { ShareView } from './ui/share-view.js';
 import { hideLoading, showStartupError } from './ui/startup-view.js';
+import { ViewTabs } from './ui/view-tabs.js';
 
 /**
  * 画面どうしをつなぐために、作った部品を置く入れ物。
@@ -71,6 +74,8 @@ import { hideLoading, showStartupError } from './ui/startup-view.js';
  * @property {KindleAutoImportView} [kindleAutoImportView]
  * @property {KindleFetchNowView} [kindleFetchNowView]
  * @property {ReadingFetchView} [readingFetchView]
+ * @property {ReadingCalendarView} [readingCalendarView]
+ * @property {ViewTabs} [viewTabs]
  * @property {LegacyDataNoticeView} [legacyDataNoticeView]
  * @property {AddBookView} [addBookView]
  */
@@ -275,6 +280,34 @@ function createTransferViews(parts) {
 }
 
 /**
+ * 読書のカレンダーと、主な画面（蔵書・カレンダー・サマリー）を切り替えるタブを作る。
+ * 前提: createBookViews を呼び終えていること。
+ * @param {AppParts} parts
+ */
+function createCalendarViews(parts) {
+    const { session, seriesCatalog, getNow } = parts;
+    parts.readingCalendarView = new ReadingCalendarView({
+        session,
+        fetchReadingLogOrNull: () => fetchReadingLogOrNull(fetchFromServer),
+        assembleReadingHistory: log => assembleReadingHistory(log, { fetchKindleBooksOrNull, toLocalDay }, session),
+        findSeriesNameOrNull: bookId => seriesCatalog.findSeriesNameOrNull(bookId),
+        findCoverImageUrlOrNull,
+        onShowBookDetail: book => parts.bookDetailView.show(book),
+        toLocalDay,
+        getNow
+    });
+    parts.viewTabs = new ViewTabs({
+        onViewShown: view => {
+            if (view === APP_VIEW.calendar) {
+                parts.readingCalendarView.show();
+            } else {
+                parts.readingCalendarView.hide();
+            }
+        }
+    });
+}
+
+/**
  * 画面のボタンや入力欄を、作った画面につなぐ。
  * @param {AppParts} parts
  */
@@ -292,6 +325,8 @@ function bindControls(parts) {
     parts.legacyDataNoticeView.bindControls();
     parts.addBookView.bindControls();
     parts.bookshelfSelectorView.bindControls();
+    parts.readingCalendarView.bindControls();
+    parts.viewTabs.bindControls();
     document.getElementById('open-series-editor').addEventListener('click', () => parts.seriesEditorView.open(null));
 }
 
@@ -317,8 +352,10 @@ async function startApp() {
     createBookViews(parts);
     createBookshelfViews(parts);
     createTransferViews(parts);
+    createCalendarViews(parts);
     parts.refreshBookList();
     bindControls(parts);
+    parts.viewTabs.showFromUrl();
     parts.bookshelfSelectorView.render();
     parts.bookshelfOverviewView.render();
     parts.legacyDataNoticeView.showIfNeeded();

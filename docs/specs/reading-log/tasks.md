@@ -1,7 +1,7 @@
 # タスク: 読書の履歴を、毎日の自動の取得で記録する
 
 - 作成日: 2026-12-29
-- 状態: タスク 1〜3 は完了。タスク 4 がレビュー待ち。控えがたまってから行う確認が残る
+- 状態: タスク 1〜4 は完了。タスク 5 がレビュー待ち。控えがたまってから行う確認が残る
 - 要件: [requirements.md](requirements.md) / 設計: [design.md](design.md)
 
 控えは、取り始めた日からの分しか残らない。そこで、取得と毎日の実行（タスク 2、3）を先に入れて、控えをため始め、
@@ -77,7 +77,7 @@
   - 履歴の組み立て（`js/domain/reading-history.js`、`js/usecases/reading-history.js`）を足す。
     読み終えたとする位置の割合は、「利用者と行う確認」の 6 の結果で決める
   - 手での直しを足す（`js/domain/reading-corrections.js`、`js/domain/user-data.js`・`errors.js`、`js/usecases/library-session.js`）。
-    直す画面は、Issue #57、#58 に入れるので、その Issue に、直せること（R-直し-1）を書き足す
+    直す画面は、タスク 5 で足す
   - サーバーに `GET /api/reading-log` を足す（`server/usecases/ports.py`・`reading_log.py`、`server/adapters/reading_log_folder.py`、
     `server/web/http_handler.py`、`server/__main__.py`、`scripts/serve.sh`）
   - `js/adapters/reading-log-client.js` を足し、`js/adapters/data-file-source.js` に、記録を読む関数を足す
@@ -91,6 +91,21 @@
   - `npm test`、`npm run test:server`、`npm run test:e2e` がすべて通る
   - この PC のサービスを起動し直し、実際のページで、ボタンから取得して、結果が出ることを確かめた
   - 実際の控えから履歴を組み立て、利用者が、読んだ覚えと合うことを確かめた（「利用者と行う確認」の 7 のうち、読んだ本と日付）
+
+## タスク 5: カレンダーと、履歴を直す画面
+
+- ブランチ: `feature/reading-calendar`
+- 要件: R-暦-1〜12、R-読書暦-1〜9、R-直し画面-1〜9
+- 内容
+  - カレンダーの計算の部品（`js/domain/calendar-grid.js`）と、画面の名前の読み方（`js/domain/app-view.js`）を足す。視聴履歴のアプリの部品と、名前と動きをそろえる
+  - 履歴を、カレンダーに出す形にまとめる部品（`js/domain/reading-calendar.js`）を足す
+  - タブ（`js/ui/view-tabs.js`、`js/ui/url-params.js`）、カレンダー（`js/ui/calendar-grid-html.js`、`js/ui/reading-calendar-view.js`・`reading-calendar-html.js`）、
+    横のパネルと履歴を直す操作（`js/ui/reading-panel-view.js`・`reading-panel-html.js`）を足す（`index.html`、`css/reading-calendar.css`、`js/main.js`）
+  - README に、カレンダーの見方と、履歴の直し方を書く
+- 完了の条件
+  - `npm test`、`npm run test:server`、`npm run test:e2e` がすべて通る
+  - 共通の部品が、本・本棚・履歴のモジュールを import していないことを、テストで確かめた
+  - 実際の控えと蔵書で、カレンダーに履歴が出て、直しを保存できることを確かめた（本物のデータベースは変えず、写しで確かめる）
 
 ## 控えがたまってから行う確認
 
