@@ -27,6 +27,7 @@ from server.domain.errors import (
     InvalidStoredDataError,
     KindleFetchInProgressError,
     KindleFetchLaunchError,
+    KindleFetchLockUnavailableError,
     KindleFetchTooSoonError,
     StoreAlreadyInitializedError,
     StoreConflictError,
@@ -162,6 +163,8 @@ def _to_api_failure(error: Exception) -> ApiFailure | None:
         return ApiFailure(HTTPStatus.TOO_MANY_REQUESTS, "kindle_fetch_too_soon", str(error))
     if isinstance(error, KindleFetchLaunchError):
         return ApiFailure(HTTPStatus.INTERNAL_SERVER_ERROR, "kindle_fetch_launch_error", str(error))
+    if isinstance(error, KindleFetchLockUnavailableError):
+        return ApiFailure(HTTPStatus.INTERNAL_SERVER_ERROR, "kindle_fetch_lock_unavailable", str(error))
     return None
 
 

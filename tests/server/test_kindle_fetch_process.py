@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from server.adapters.kindle_fetch_process import KindleFetchProcess
-from server.domain.errors import KindleFetchLaunchError
+from server.domain.errors import KindleFetchInProgressError, KindleFetchLaunchError, KindleFetchLockUnavailableError
 
 FAKE_COMMAND_PATH = Path(__file__).resolve().parents[1] / "fixtures" / "fake-kindle-fetch.sh"
 """呼ばれた引数を記録し、決められた終了コードで終わる、代わりのスクリプト。"""
@@ -53,6 +53,22 @@ def test_run_passes_fetch_with_sign_in_if_needed(fake_command_dir: Path) -> None
     KindleFetchProcess(FAKE_COMMAND_PATH).run()
 
     assert (fake_command_dir / "calls").read_text(encoding="utf-8").splitlines() == ["fetch --sign-in-if-needed"]
+
+
+def test_exit_code_for_busy_is_reported_as_fetch_in_progress(fake_command_dir: Path) -> None:
+    """スクリプトが、ほかの取得かサインインの途中で断られたら（終了コード 75）、取得の途中であることを表す例外で知らせる。"""
+    (fake_command_dir / "exit-code").write_text("75", encoding="utf-8")
+
+    with pytest.raises(KindleFetchInProgressError, match="ほかの取得かサインイン"):
+        KindleFetchProcess(FAKE_COMMAND_PATH).run()
+
+
+def test_exit_code_for_missing_lock_command_is_reported_with_how_to_fix(fake_command_dir: Path) -> None:
+    """スクリプトが、flock コマンドがなくて終わったら（終了コード 69）、入れるものを含む例外で知らせる。"""
+    (fake_command_dir / "exit-code").write_text("69", encoding="utf-8")
+
+    with pytest.raises(KindleFetchLockUnavailableError, match="flock"):
+        KindleFetchProcess(FAKE_COMMAND_PATH).run()
 
 
 def test_missing_command_file_is_a_launch_error(tmp_path: Path) -> None:

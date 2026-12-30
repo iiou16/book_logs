@@ -1,6 +1,7 @@
 #!/bin/bash
 # Kindle の購入済みの本の一覧を Amazon から取得し、kindle.json として保存する。
 # アプリは起動時に data/kindle.json を読み、新しい本を蔵書に足す。
+# fetch-reading は、Kindle の読んだ位置を取得し、控えを data/reading-log/ に足す。毎日 1 回動かして、読書の履歴の元にする。
 # 画面の「Kindle を今すぐ取得」のボタンが押されたときは、ローカルサーバーが fetch --sign-in-if-needed で呼ぶ。
 #
 # 使い方:
@@ -11,9 +12,16 @@
 #   scripts/fetch-kindle-library.sh fetch --sign-in-if-needed
 #                                                    # サインインが要るときは、ブラウザの画面を出してサインインを待ち、取得を続ける。
 #                                                    # 画面の前に人がいるとき用。ローカルサーバーは、これで呼ぶ
+#   scripts/fetch-kindle-library.sh fetch-reading    # 読んだ位置を取得して、控えを足す。ブラウザのウィンドウが、取得が終わるまで出る
+#   scripts/fetch-kindle-library.sh fetch-reading --sign-in-if-needed
+#                                                    # サインインが要るときは、サインインを待ってから、取得を続ける
+#
+# login・fetch・fetch-reading は、同時に 1 つだけ動く（同じプロファイルを、2 つのブラウザで同時には使えない）。
+# ほかが動いている間に始めると、何も記録せずに、終了コード 75 で終わる。flock コマンドがなければ、終了コード 69 で終わる
 #
 # fetch は、全体（ブラウザの起動から終了まで。サインインを待つ時間も含む）が KINDLE_FETCH_TIME_LIMIT_SECONDS 秒のうちに
-# 終わらなければ、失敗を記録し、起動したブラウザを止めて、終了コード 1 で終わる。login には、この制限時間はかからない
+# 終わらなければ、失敗を記録し、起動したブラウザを止めて、終了コード 1 で終わる。fetch-reading にも、同じ制限時間がかかる
+# （位置の控えを書いた後に時間が足りなくなったときは、失敗にしない）。login には、この制限時間はかからない
 # （値が正しいかは、設定の誤りに早く気づけるように、login でも確かめる）。
 # 取得のプロセスそのものが固まって、自分では終われないとき（同期フォルダの読み書きが返らない、など）は、
 # 制限時間の少し後に、このスクリプトが外から止めて、失敗を記録する
@@ -21,6 +29,11 @@
 # 保存するもの:
 #   kindle.json                     本の一覧。BOOKSHELF_DATA_DIR があればその中、なければ data/ に書く
 #   data/kindle-fetch-status.json   取得の結果（成功か失敗か、失敗の理由）。アプリが読んで、失敗を画面に出す
+#   data/reading-log/               読んだ位置の控え。取得 1 回につき、ファイルを 2 つ足す。書いたファイルは、書き換えない。
+#                                   BOOKSHELF_DATA_DIR があれば、その中の reading-log/ にも、同じファイルを写す
+#   data/reading-fetch-status.json  読んだ位置の取得の結果
+#   data/reading-fetch-notify-state.json
+#                                   Slack へ送った知らせの控え（KINDLE_READING_SLACK_WEBHOOK_URL があるときだけ）
 #
 # .env の項目（環境変数で指定すれば .env より優先される）:
 #   BOOKSHELF_DATA_DIR   個人データの保存先
@@ -29,7 +42,13 @@
 #   KINDLE_NODE_BIN      node の場所（既定 node）。ローカルサーバーを systemd のサービスとして動かしているときなど、
 #                        node に PATH が通っていないときに、絶対パスで書く
 #   KINDLE_FETCH_TIME_LIMIT_SECONDS
-#                        fetch の全体にかけてよい秒数（既定 600）。1 以上 2147483 以下の整数
+#                        fetch と fetch-reading の全体にかけてよい秒数（既定 600）。1 以上 2147483 以下の整数
+#   KINDLE_READING_BOOK_COUNT
+#                        fetch-reading で、位置を取得する冊数の上限（既定 50）。1 以上 50 以下の整数。
+#                        ふだんは、位置が変わっていない本が続いたところでやめるので、上限までは取得しない
+#   KINDLE_READING_SLACK_WEBHOOK_URL
+#                        fetch-reading の失敗を知らせる、Slack の Incoming Webhook の URL。空なら、送らない。
+#                        失敗が始まったとき、続いている間（23 時間に 1 回まで）、直ったときに送る
 
 set -euo pipefail
 
@@ -39,7 +58,13 @@ load_env .env
 
 PROFILE_DIR="${KINDLE_PROFILE_DIR:-$HOME/.local/share/book_logs/kindle-profile}"
 BOOKS_FILE="${BOOKSHELF_DATA_DIR:-data}/kindle.json"
-STATUS_FILE="data/kindle-fetch-status.json"
+LOCK_FILE="data/kindle-fetch.lock"
+READING_LOG_DIR="data/reading-log"
+NOTIFY_STATE_FILE="data/reading-fetch-notify-state.json"
+READING_BOOK_COUNT="${KINDLE_READING_BOOK_COUNT:-50}"
+MAX_READING_BOOK_COUNT=50
+SLACK_WEBHOOK_URL="${KINDLE_READING_SLACK_WEBHOOK_URL:-}"
+SLACK_WEBHOOK_URL_PATTERN='^https://hooks\.slack\.com/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+$'
 NODE_BIN="${KINDLE_NODE_BIN:-node}"
 # サインインを待つ時間（最大 4 分）と、本が多いときの初回の取得を合わせても、ふつうは届かない長さにする
 TIME_LIMIT_SECONDS="${KINDLE_FETCH_TIME_LIMIT_SECONDS:-600}"
@@ -55,24 +80,90 @@ EXIT_CODE_KILLED=137
 REQUIRED_NODE_MAJOR=22
 # scripts/kindle-fetch/main.mjs が、引数の誤りのときに返す終了コード
 EXIT_CODE_INVALID_ARGUMENTS=2
+# ほかの取得かサインインの途中で、断られたときの終了コード（sysexits.h の EX_TEMPFAIL）。間をあければ、やり直せる
+EXIT_CODE_BUSY=75
+# ロックを取る仕組み（flock コマンド）がないときの終了コード（sysexits.h の EX_UNAVAILABLE）
+EXIT_CODE_LOCK_UNAVAILABLE=69
 
 # login のほかは、失敗を記録する対象にする。引数を書き間違えた呼び出しも、取得のつもりかもしれないので、対象に入る
 IS_LOGIN=false
+IS_READING=false
 for ARGUMENT in "$@"; do
     if [ "$ARGUMENT" = "login" ]; then
         IS_LOGIN=true
     fi
+    if [ "$ARGUMENT" = "fetch-reading" ]; then
+        IS_READING=true
+    fi
 done
+if [ "$IS_READING" = true ]; then
+    STATUS_FILE="data/reading-fetch-status.json"
+    FETCH_LABEL="読んだ位置の取得"
+else
+    STATUS_FILE="data/kindle-fetch-status.json"
+    FETCH_LABEL="一覧の取得"
+fi
+
+# ロックを持たずに記録を書くと、動いているほうの取得の記録や、まだ知らせに回していない結果を消すことがあるので、
+# ロックを取れないときは、何も記録せずに終わる
+if ! command -v flock >/dev/null 2>&1; then
+    echo "❌ flock コマンドが見つかりません。util-linux を入れてください" >&2
+    exit "$EXIT_CODE_LOCK_UNAVAILABLE"
+fi
+mkdir -p data
+# ロックのファイルは、開いたまま、この後に起動する node に引き継ぐ。このシェルだけが止められて、node が残ったときに、
+# 次の取得が始まって、残ったほうと記録を書き合わないようにするためである。node が起動するブラウザには、引き継がれない
+exec 9>"$LOCK_FILE"
+if ! flock --nonblock 9; then
+    echo "❌ ほかの取得かサインインの途中です。終わってから、もう一度実行してください" >&2
+    exit "$EXIT_CODE_BUSY"
+fi
+
+# 読んだ位置の取得の結果を、知らせの控えに足す。--deliver を付けると、Slack へ送る。
+# 送り先の URL は、引数ではなく、環境変数で渡す（引数は、ほかの利用者にも見える）。
+# 知らせの失敗は、表示だけにして、取得の終了コードを変えない。位置は、その日にしか取れないので、知らせのために取得を止めない
+NOTIFY_ENABLED=false
+notify_reading_fetch() {
+    if [ "$NOTIFY_ENABLED" = true ] && command -v "$NODE_BIN" >/dev/null 2>&1; then
+        KINDLE_READING_SLACK_WEBHOOK_URL="$SLACK_WEBHOOK_URL" "$NODE_BIN" scripts/kindle-fetch/notify-reading-fetch.mjs \
+            --status-file "$STATUS_FILE" --state-file "$NOTIFY_STATE_FILE" "$@" || true
+    fi
+}
+if [ "$IS_READING" = true ] && [[ "$SLACK_WEBHOOK_URL" =~ $SLACK_WEBHOOK_URL_PATTERN ]]; then
+    NOTIFY_ENABLED=true
+    # 前の取得が、結果を記録した後、知らせの控えに足す前に止まっていたら、今回の取得が記録を書き換える前に、ここで足す。
+    # ここでは送らない。今回の結果が出る前に送ると、前の失敗だけを見て「続いている」を送ることになる
+    notify_reading_fetch
+    trap 'EXIT_STATUS=$?; notify_reading_fetch --deliver; exit "$EXIT_STATUS"' EXIT
+fi
 
 # ローカルサーバーから呼ばれたときは、ここの表示を利用者が見ていないので、node に任せられない失敗も、アプリの画面で気づけるように記録する。
 # 記録の形は js/domain/kindle-fetch-status.js に合わせる。
 # 理由の文には、引用符や環境ごとの値を入れない。記録が JSON として読めなくなるためである
 record_failure() {
-    if [ "$IS_LOGIN" = false ]; then
+    if [ "$IS_READING" = true ]; then
+        printf '{"attemptedAt":"%s","captureId":null,"succeeded":false,"bookCount":null,"errorMessage":"%s","notices":[]}' \
+            "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$1" > "$STATUS_FILE"
+    elif [ "$IS_LOGIN" = false ]; then
         printf '{"attemptedAt":"%s","succeeded":false,"bookCount":null,"errorMessage":"%s"}' \
             "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$1" > "$STATUS_FILE"
     fi
 }
+
+if [ "$IS_READING" = true ] && [ -n "$SLACK_WEBHOOK_URL" ] && [ "$NOTIFY_ENABLED" = false ]; then
+    # 書かれていた値は、送り先の秘密かもしれないので、表示にも記録にも出さない
+    MESSAGE="Slack の送り先が正しくありません。.env の KINDLE_READING_SLACK_WEBHOOK_URL を、https://hooks.slack.com/services/ で始まる Incoming Webhook の URL にしてください"
+    echo "❌ $MESSAGE" >&2
+    record_failure "$MESSAGE"
+    exit 1
+fi
+
+if [ "$IS_READING" = true ] && { ! [[ "$READING_BOOK_COUNT" =~ ^[1-9][0-9]?$ ]] || [ "$READING_BOOK_COUNT" -gt "$MAX_READING_BOOK_COUNT" ]; }; then
+    MESSAGE="位置を取得する冊数の上限が正しくありません。.env の KINDLE_READING_BOOK_COUNT を、1 以上 $MAX_READING_BOOK_COUNT 以下の整数にしてください"
+    echo "❌ $MESSAGE（書かれていた値: $READING_BOOK_COUNT）" >&2
+    record_failure "$MESSAGE"
+    exit 1
+fi
 
 # 桁の多い値は、数として比べるとあふれるので、先に桁数を絞る
 if ! [[ "$TIME_LIMIT_SECONDS" =~ ^[1-9][0-9]{0,6}$ ]] || [ "$TIME_LIMIT_SECONDS" -gt "$MAX_TIME_LIMIT_SECONDS" ]; then
@@ -109,6 +200,13 @@ NODE_ARGUMENTS=(scripts/kindle-fetch/main.mjs "$@"
     --books-file "$BOOKS_FILE"
     --status-file "$STATUS_FILE"
     --time-limit-seconds "$TIME_LIMIT_SECONDS")
+if [ "$IS_READING" = true ]; then
+    NODE_ARGUMENTS+=(--reading-log-dir "$READING_LOG_DIR" --reading-book-count "$READING_BOOK_COUNT")
+    # 控えは、ほかの個人データと違って、保存先へのリンクにしない。保存先は見えないことがあるので、いつも書ける場所に先に書き、後から写す
+    if [ -n "${BOOKSHELF_DATA_DIR:-}" ]; then
+        NODE_ARGUMENTS+=(--reading-log-mirror-dir "$BOOKSHELF_DATA_DIR/reading-log")
+    fi
+fi
 
 EXIT_CODE=0
 if [ "$IS_LOGIN" = true ]; then
@@ -122,7 +220,10 @@ else
     # 同じ終了コードは、ほかから止められたときにも返るので、かかった時間で、ここから止めたことを見分ける
     if { [ "$EXIT_CODE" -eq "$EXIT_CODE_TIMED_OUT" ] || [ "$EXIT_CODE" -eq "$EXIT_CODE_KILLED" ]; } \
         && [ $((SECONDS - STARTED_AT_SECONDS)) -ge "$KILL_AFTER_SECONDS" ]; then
-        MESSAGE="一覧の取得が、制限時間を過ぎても終わらず、自分でも終われなかったので、外から止めました。個人データの保存先（同期フォルダなど）を読み書きできるかを確かめてください。取得のブラウザが残っていると、次の取得がブラウザを起動できないので、そのときは残ったブラウザを止めてください"
+        MESSAGE="${FETCH_LABEL}が、制限時間を過ぎても終わらず、自分でも終われなかったので、外から止めました。個人データの保存先（同期フォルダなど）を読み書きできるかを確かめてください。取得のブラウザが残っていると、次の取得がブラウザを起動できないので、そのときは残ったブラウザを止めてください"
+        if [ "$IS_READING" = true ]; then
+            MESSAGE="$MESSAGE。位置の控えは、止める前に保存できていることがあります"
+        fi
         echo "❌ $MESSAGE（制限時間: $TIME_LIMIT_SECONDS 秒）" >&2
         record_failure "$MESSAGE"
         exit 1
@@ -131,6 +232,6 @@ fi
 
 # 引数の誤りは、node の側では記録の場所が分からないことがあるので、ここで記録する
 if [ "$EXIT_CODE" -eq "$EXIT_CODE_INVALID_ARGUMENTS" ]; then
-    record_failure "スクリプトの引数が正しくありません。login か fetch を指定しているかを確かめてください"
+    record_failure "スクリプトの引数が正しくありません。login・fetch・fetch-reading のどれかを指定しているかを確かめてください"
 fi
 exit "$EXIT_CODE"

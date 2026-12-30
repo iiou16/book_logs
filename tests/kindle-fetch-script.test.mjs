@@ -555,9 +555,9 @@ describe('readOptions', () => {
     });
 
     const invalidArguments = [
-        ['login も fetch もない', REQUIRED_ARGUMENTS, 'login か fetch'],
+        ['login も fetch もない', REQUIRED_ARGUMENTS, 'login・fetch・fetch-reading のどれか 1 つ'],
         ['知らない言葉を指定した', ['sync', ...REQUIRED_ARGUMENTS], 'sync'],
-        ['login と fetch を両方指定した', ['login', 'fetch', ...REQUIRED_ARGUMENTS], 'login か fetch'],
+        ['login と fetch を両方指定した', ['login', 'fetch', ...REQUIRED_ARGUMENTS], 'login・fetch・fetch-reading のどれか 1 つ'],
         ['ファイルと制限時間の指定が欠けている', ['fetch', '--profile-dir', '/profile'], '--books-file --status-file --time-limit-seconds'],
         ['制限時間が 0 だ', ['fetch', ...PATH_ARGUMENTS, '--time-limit-seconds', '0'], '--time-limit-seconds は 1 以上 2147483 以下の整数'],
         ['制限時間が整数でない', ['fetch', ...PATH_ARGUMENTS, '--time-limit-seconds', '1.5'], '--time-limit-seconds は 1 以上 2147483 以下の整数'],

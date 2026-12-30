@@ -21,7 +21,9 @@ from server.adapters.sqlite_library_store import SqliteLibraryStore
 from server.domain.errors import (
     DatabaseAccessError,
     InvalidStoredDataError,
+    KindleFetchInProgressError,
     KindleFetchLaunchError,
+    KindleFetchLockUnavailableError,
     StoreAlreadyInitializedError,
     StoreConflictError,
     StoreNotInitializedError,
@@ -152,6 +154,16 @@ class UnlaunchableKindleFetchCommand:
 
     def run(self) -> bool:
         raise KindleFetchLaunchError(KINDLE_FETCH_LAUNCH_FAILURE_MESSAGE)
+
+
+class RejectedKindleFetchCommand:
+    """ほかの取得の途中か、ロックの仕組みがなくて、断られる取得の処理。"""
+
+    def __init__(self, rejection: Exception) -> None:
+        self._rejection = rejection
+
+    def run(self) -> bool:
+        raise self._rejection
 
 
 class BlockingKindleFetchCommand:
@@ -849,6 +861,30 @@ class TestKindleFetch:
 
         _assert_failure(response, HTTPStatus.INTERNAL_SERVER_ERROR, "kindle_fetch_launch_error")
         assert response.json()["error"]["message"] == KINDLE_FETCH_LAUNCH_FAILURE_MESSAGE
+
+    def test_fetch_rejected_by_another_fetch_outside_the_server_is_a_conflict(
+        self, start_kindle_fetch_server: StartKindleFetchServer
+    ) -> None:
+        """ターミナルやタイマーからの取得の途中で、スクリプトが断られたら、409 の kindle_fetch_in_progress で、理由を返す。"""
+        api = start_kindle_fetch_server(RejectedKindleFetchCommand(KindleFetchInProgressError("ほかの取得の途中です")))
+
+        response = _send_json(api, "POST", KINDLE_FETCH_PATH, {})
+
+        _assert_failure(response, HTTPStatus.CONFLICT, "kindle_fetch_in_progress")
+        assert response.json()["error"]["message"] == "ほかの取得の途中です"
+
+    def test_missing_lock_command_is_returned_with_how_to_fix(
+        self, start_kindle_fetch_server: StartKindleFetchServer
+    ) -> None:
+        """flock コマンドがなくて取得を始められなければ、500 の kindle_fetch_lock_unavailable で、直し方を返す。"""
+        api = start_kindle_fetch_server(
+            RejectedKindleFetchCommand(KindleFetchLockUnavailableError("flock コマンドを入れてください"))
+        )
+
+        response = _send_json(api, "POST", KINDLE_FETCH_PATH, {})
+
+        _assert_failure(response, HTTPStatus.INTERNAL_SERVER_ERROR, "kindle_fetch_lock_unavailable")
+        assert response.json()["error"]["message"] == "flock コマンドを入れてください"
 
     def test_request_from_other_origin_is_forbidden_and_does_not_run(
         self, start_kindle_fetch_server: StartKindleFetchServer

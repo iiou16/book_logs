@@ -47,3 +47,7 @@ class KindleFetchTooSoonError(BookLogServerError, RuntimeError):
 
 class KindleFetchLaunchError(BookLogServerError, RuntimeError):
     """Kindle の本の一覧を取得するスクリプトを、起動できなかったことを表す。"""
+
+
+class KindleFetchLockUnavailableError(BookLogServerError, RuntimeError):
+    """取得とサインインを同時に 1 つだけにする仕組み（flock コマンド）がなく、取得を始められなかったことを表す。"""

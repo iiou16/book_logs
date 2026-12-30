@@ -4,7 +4,13 @@ import threading
 
 import pytest
 
-from server.domain.errors import KindleFetchInProgressError, KindleFetchLaunchError, KindleFetchTooSoonError
+from server.domain.errors import (
+    BookLogServerError,
+    KindleFetchInProgressError,
+    KindleFetchLaunchError,
+    KindleFetchLockUnavailableError,
+    KindleFetchTooSoonError,
+)
 from server.usecases.kindle_fetch import KindleFetchService
 
 MIN_INTERVAL_SECONDS = 60
@@ -181,6 +187,39 @@ def test_fetch_right_after_a_launch_failure_is_rejected_without_running(clock: F
         service.fetch_now()
 
     assert command.run_count == 1
+
+
+class RejectedOnceCommand:
+    """1 回目は断られ、2 回目からは成功する取得の処理。"""
+
+    def __init__(self, rejection: BookLogServerError) -> None:
+        self._rejection = rejection
+        self.run_count = 0
+
+    def run(self) -> bool:
+        self.run_count += 1
+        if self.run_count == 1:
+            raise self._rejection
+        return True
+
+
+@pytest.mark.parametrize(
+    "rejection",
+    [KindleFetchInProgressError("ほかの取得の途中です"), KindleFetchLockUnavailableError("flock がありません")],
+    ids=["ほかの取得の途中", "ロックの仕組みがない"],
+)
+def test_rejected_fetch_is_passed_on_and_does_not_start_the_interval(
+    clock: FakeClock, rejection: BookLogServerError
+) -> None:
+    """取得の処理が断られたら、その例外をそのまま伝える。Amazon に問い合わせていないので、間隔を空けずに、次の取得を始められる。"""
+    command = RejectedOnceCommand(rejection)
+    service = KindleFetchService(command, MIN_INTERVAL_SECONDS, clock.now)
+
+    with pytest.raises(type(rejection)):
+        service.fetch_now()
+
+    assert service.fetch_now() is True
+    assert command.run_count == 2
 
 
 def test_negative_interval_is_rejected(clock: FakeClock) -> None:
