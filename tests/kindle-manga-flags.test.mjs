@@ -159,6 +159,27 @@ describe('addMangaFields: 値のない本があるとき（R-決まり-8）', ()
     });
 });
 
+describe('addMangaFields: 前の一覧に、真偽値でも null でもない値があるとき（R-決まり-8）', () => {
+    test('その値を持ったままの本と、前の一覧から引き継ぐ本の、どちらも、値のない本として探し直す', async () => {
+        const previousEntries = [createEntry('KEPT', { mangaOrComic: 'true' }), createEntry('REFETCHED', { mangaOrComic: 1 })];
+        const reader = createReader([createPageText([['KEPT', true], ['REFETCHED', false]], null)]);
+
+        const result = await addMangaFields([previousEntries[0], createEntry('REFETCHED')], previousEntries, reader);
+
+        assert.deepEqual(result.entries.map(entry => entry.mangaOrComic), [true, false]);
+    });
+
+    test('探し直しに失敗しても、誤った値は書き出さない', async () => {
+        const entries = [createEntry('A', { mangaOrComic: 'true' })];
+        const reader = createReader([new KindleRequestTimeoutError('応答しませんでした')]);
+
+        const result = await addMangaFields(entries, entries, reader);
+
+        assert.equal(Object.hasOwn(result.entries[0], 'mangaOrComic'), false);
+        assert.equal(result.notices.length, 1);
+    });
+});
+
 describe('addMangaFields: 途中で失敗したとき（R-決まり-8）', () => {
     const failures = [
         ['応答がない', new KindleRequestTimeoutError('応答しませんでした')],
@@ -200,6 +221,25 @@ describe('addMangaFields: 途中で失敗したとき（R-決まり-8）', () =>
 
         assert.match(result.notices[0], /続きの印が、前と同じでした/);
         assert.deepEqual(reader.calls, ['open', null, 'wait', '32']);
+    });
+
+    test('1 冊も受け取らないまま一覧が終わったら、一覧になかったことにせず、値なしのままにして、知らせを返す', async () => {
+        const reader = createReader([createPageText([], null)]);
+
+        const result = await addMangaFields([createEntry('A'), createEntry('B')], [], reader);
+
+        assert.deepEqual(result.entries.map(entry => Object.hasOwn(entry, 'mangaOrComic')), [false, false]);
+        assert.match(result.notices[0], /2 冊について受け取れませんでした/);
+        assert.match(result.notices[0], /本が 1 冊もありませんでした/);
+    });
+
+    test('知らせを返した回の値なしの本は、次の取得で、値を受け取り直す', async () => {
+        const failed = await addMangaFields([createEntry('A')], [], createReader([createPageText([], null)]));
+
+        const retried = await addMangaFields(failed.entries, failed.entries, createReader([createPageText([['A', true]], null)]));
+
+        assert.equal(retried.entries[0].mangaOrComic, true);
+        assert.deepEqual(retried.notices, []);
     });
 
     test('知らない種類の例外は、そのまま投げる', async () => {

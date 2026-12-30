@@ -18,22 +18,37 @@ const TOLERATED_ERRORS = [KindleRequestTimeoutError, KindleResponseFormatError, 
 /**
  * 本が、値をもう持っているかを返す。一覧になかったことを表す null も、持っているものとする。
  * @param {Object} entry
- * @returns {boolean}
+ * @returns {boolean} 項目がないときと、項目の値が真偽値でも null でもないときは false
  */
 function hasMangaField(entry) {
-    return Object.hasOwn(entry, MANGA_FIELD);
+    return Object.hasOwn(entry, MANGA_FIELD) && (typeof entry[MANGA_FIELD] === 'boolean' || entry[MANGA_FIELD] === null);
+}
+
+/**
+ * 真偽値でも null でもない値を持つ本から、その項目を取り除く。
+ * そのまま書き出すと、アプリが、本の一覧の全体を読めなくなる。取り除けば、値のない本として、探し直せる。
+ * @param {import('./ownership-data.mjs').KindleFileEntry} entry
+ * @returns {import('./ownership-data.mjs').KindleFileEntry} 取り除くものがなければ、渡された本そのもの
+ */
+function dropInvalidMangaField(entry) {
+    if (!Object.hasOwn(entry, MANGA_FIELD) || hasMangaField(entry)) {
+        return entry;
+    }
+    const { [MANGA_FIELD]: invalidValue, ...rest } = entry;
+    return rest;
 }
 
 /**
  * 値のない本に、前の一覧の同じ本の値を写す。
  * 購入済みの本のすべてを問い合わせ直したときは、書き出す本が、前の一覧の値を持っていないためである。
+ * 真偽値でも null でもない値は、写さず、書き出す本からも取り除く。
  * @param {readonly import('./ownership-data.mjs').KindleFileEntry[]} entries
  * @param {readonly Object[]} previousEntries - 前の一覧の本
  * @returns {import('./ownership-data.mjs').KindleFileEntry[]}
  */
 function carryOverMangaFields(entries, previousEntries) {
     const previousValues = new Map(previousEntries.filter(hasMangaField).map(entry => [entry.asin, entry[MANGA_FIELD]]));
-    return entries.map(entry => (
+    return entries.map(dropInvalidMangaField).map(entry => (
         !hasMangaField(entry) && previousValues.has(entry.asin) ? { ...entry, [MANGA_FIELD]: previousValues.get(entry.asin) } : entry
     ));
 }
@@ -45,7 +60,7 @@ function carryOverMangaFields(entries, previousEntries) {
  * @param {Map<string, boolean>} foundValues - 受け取った値を、ここに足す。途中で失敗しても、それまでの値が残る
  * @returns {Promise<boolean>} 一覧の終わりまでたどったら true。値のない本がすべて見つかって、途中でやめたら false
  * @throws {KindleSignInRequiredError|KindleRequestTimeoutError|KindleResponseFormatError} 画面を開けないとき、応答を読めないとき、
- *     続きの印が前と同じで、たどり終えられないとき
+ *     続きの印が前と同じで、たどり終えられないとき、1 冊も受け取らないまま、一覧が終わったとき
  */
 async function walkRecencyPages(missingAsins, reader, foundValues) {
     await reader.openLibrary();
@@ -55,6 +70,11 @@ async function walkRecencyPages(missingAsins, reader, foundValues) {
         const page = parseRecencyPage(await reader.requestPage(paginationToken));
         page.items.forEach(item => foundValues.set(item.asin, item.mangaOrComic));
         if (page.nextPaginationToken === null) {
+            // 値のない本があるのに、一覧が空のまま終わるのは、Amazon の側の不調か、作りの変更である。
+            // 終わりまでたどったことにすると、値のない本のすべてを、一覧になかった本として、探し終えたことにしてしまう
+            if (foundValues.size === 0) {
+                throw new KindleResponseFormatError('「最近の順」に、本が 1 冊もありませんでした。Kindle for Web の側の不調か、作りが変わった可能性があります');
+            }
             return true;
         }
         if ([...missingAsins].every(asin => foundValues.has(asin))) {
@@ -77,7 +97,7 @@ async function walkRecencyPages(missingAsins, reader, foundValues) {
  * 終わりまでたどっても一覧になかった本には null を付けて、次の取得で探し直さないようにする。
  * たどる途中で受け取った値は、前に null を付けた本にも付ける。
  *
- * 画面を開けない、応答がない、応答を読めない、という失敗では、例外にせず、それまでに受け取った値を付けた本と、知らせを返す。
+ * サインインが要る、画面を開けない、応答がない、応答を読めない、という失敗では、例外にせず、それまでに受け取った値を付けた本と、知らせを返す。
  * 値は、本を本棚に振り分けるための手がかりで、これを受け取れないことで、本の一覧の取得までを失敗にしないためである。
  * 値のない本は、次の取得で探し直す。
  *
@@ -86,7 +106,7 @@ async function walkRecencyPages(missingAsins, reader, foundValues) {
  * @param {KindleLibraryReader} reader
  * @returns {Promise<{entries: import('./ownership-data.mjs').KindleFileEntry[], notices: string[]}>} entries は、
  *     値を付けた本（並びは渡されたまま）。notices は、途中で失敗したときの知らせ。なければ空
- * @throws {Error} 上の 3 つのほかの失敗（ブラウザの画面を使えなくなった、など）のとき。reader の例外をそのまま投げる
+ * @throws {Error} 上の 4 つのほかの失敗（一覧をたどる途中で、ブラウザの画面を使えなくなった、など）のとき。reader の例外をそのまま投げる
  */
 async function addMangaFields(entries, previousEntries, reader) {
     const carried = carryOverMangaFields(entries, previousEntries);
