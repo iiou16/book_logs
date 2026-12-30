@@ -221,6 +221,21 @@ test.describe('買った本のカレンダーと、読書の控え（R-購入-4�
         await expect(panel(page).locator('[data-purchased-book-id] .reading-book__title')).toHaveText(['星の物語']);
     });
 
+    test('読んだ本を出しているときも、本棚で絞り込むと、日の一覧に添える買った本と、月の見出しの買った冊数が、そろって変わる', async ({ page, appServer }) => {
+        writeReadingLog(appServer.readingLogDirectory);
+        await open(page, '/?view=calendar&month=2026-12');
+
+        await page.locator('#calendar-bookshelf').selectOption(MANGA_BOOKSHELF.id);
+
+        await expect(calendar(page).locator('[data-summary="bought-books"]')).toHaveText('2');
+        await cell(page, '2026-12-26').click();
+        await expect(panel(page).locator('[data-purchased-book-id] .reading-book__title')).toHaveText(['冒険譚 1', '冒険譚 2']);
+        // 単発の本は、どの本棚にも入っていない
+        await cell(page, '2026-12-27').click();
+        await expect(panel(page).locator('.daypanel__title')).toContainText('の読書');
+        await expect(panel(page).locator('[data-purchased-book-id]')).toHaveCount(0);
+    });
+
     test('買った本を出しているときは、読書の印、読書中の本、確かめるものを出さない', async ({ page, appServer }) => {
         writeReadingLog(appServer.readingLogDirectory);
         await open(page, '/?view=calendar&month=2026-12');
@@ -265,6 +280,10 @@ test.describe('買った本のカレンダーと、読書の控え（R-購入-4�
 
         await expect(page.locator('#calendar-status')).toContainText('読書の履歴を組み立てられません');
         await expect(calendar(page).locator('[data-summary="bought-books"]')).toHaveText('4');
+        // 読書の履歴を出せない日の一覧にも、買った本は添える
+        await cell(page, '2026-12-26').click();
+        await expect(panel(page).locator('.daypanel__title')).toContainText('の読書');
+        await expect(panel(page).locator('[data-purchased-book-id] .reading-book__title')).toHaveText(['冒険譚 1', '冒険譚 2']);
     });
 });
 
@@ -365,6 +384,27 @@ test.describe('買った本のサマリー（R-購入-1、R-購入-2、R-購入-
             await expect(page.locator('#summary-content')).toBeHidden();
             await expect(page.locator('#summary-empty')).toBeHidden();
         });
+    });
+
+    test('読んだ本から買った本に切り替えると、読書の記録をまだ取得していないことの知らせを消す', async ({ page }) => {
+        await open(page, '/?view=summary');
+        await expect(page.locator('#summary-status')).toContainText('まだ取得していません');
+
+        await subjectButton(page, 'summary', 'bought').click();
+
+        await expect(figure(page, 'total')).toHaveText('10');
+        await expect(page.locator('#summary-status')).toBeHidden();
+    });
+
+    test('読んだ本から買った本に切り替えると、読書の、確かめるものへの入口を消す', async ({ page, appServer }) => {
+        writeReadingLog(appServer.readingLogDirectory);
+        await open(page, '/?view=summary');
+        await expect(page.locator('#summary-review')).not.toBeEmpty();
+
+        await subjectButton(page, 'summary', 'bought').click();
+
+        await expect(figure(page, 'total')).toHaveText('10');
+        await expect(page.locator('#summary-review')).toBeEmpty();
     });
 
     test('読書の記録のある本は、Kindle の読書の状態が読了でなくても、積読から外れる', async ({ page, appServer }) => {

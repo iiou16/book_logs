@@ -200,6 +200,27 @@ describe('summarizePurchases（購入の集計。R-購入-2、R-購入-4、R-購
         assert.deepEqual(purchase.backlog.years, [{ year: 2025, boughtCount: 1, readCount: 1 }, { year: 2026, boughtCount: 3, readCount: 1 }]);
     });
 
+    test('年を選んでも、その年の外に読んだ記録のある本は、積読から外れる', () => {
+        const boughtLastYear = [book('B0X', '2025-06-01')];
+
+        // entry の履歴は、2026-12-10 に読んだもの
+        const purchase = summarizePurchases(
+            { books: boughtLastYear, history: history([entry('B0X')]) }, library, { year: 2025, toLocalDay: toJstDay }
+        );
+
+        assert.deepEqual(purchase.backlog, { boughtCount: 1, unreadCount: 0, years: [{ year: 2025, boughtCount: 1, readCount: 1 }] });
+    });
+
+    test('著者の数は、ランキングに出す件数を超えても、すべての著者を数える', () => {
+        const authorNames = Array.from({ length: 11 }, (_, index) => `著者${String(index).padStart(2, '0')}`);
+        const manyAuthors = authorNames.map((authors, index) => book(`B1${String(index).padStart(2, '0')}`, '2026-12-10', { authors }));
+
+        const purchase = summarizePurchases({ books: manyAuthors, history: history([]) }, library, ALL_TIME);
+
+        assert.equal(purchase.authorCount, 11);
+        assert.equal(purchase.authorRanking.length, 10);
+    });
+
     test('読書の履歴を読めていなければ、積読だけを数えず、ほかの集計は返す', () => {
         const purchase = summarizePurchases({ books, history: null }, library, ALL_TIME);
 
