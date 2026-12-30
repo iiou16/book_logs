@@ -1028,7 +1028,7 @@ WSL では、起動した直後に、同期フォルダ（Windows のドライ�
 | `js/domain/record-subject.js` | Entities | 出す記録の種類（`read`・`bought`）と、`?records=` の読み方 |
 | `js/domain/purchase-history.js` | Entities | 蔵書の本から、購入の記録と、購入日を持たない本を返す `listPurchases`。期間の中の記録（`selectPurchasesInPeriod`）、日ごとの本（`groupPurchasesByDay`）、月の見出しの数（`summarizePurchaseMonth`） |
 | `js/domain/purchase-summary.js` | Entities | 著者名の並びを分ける `splitAuthors`。読んだ本の ID（`listReadBookIds`）、積読の数（`countBacklog`） |
-| `js/usecases/purchase-summary.js` | Use Cases | 購入の記録・シリーズ・本棚・履歴から、集計の入力を作り、集計する（`summarizePurchases`） |
+| `js/usecases/purchase-summary.js` | Use Cases | 購入の記録・シリーズ・本棚・履歴から、集計の入力を作り、集計する（`summarizePurchases`）。純粋な関数だが、シリーズの引き方（`SeriesCatalog`）を受け取って、Entities の部品をつなぐので、読書の集計（`js/usecases/reading-summary.js`）と同じ層に置く |
 | `js/ui/record-subject-toggle.js` | UI | 切り替えのボタン。`?records=` を読み書きする。カレンダーとサマリーが、1 つずつ持つ |
 | `js/ui/reading-calendar-view.js`・`reading-calendar-html.js` | UI | 「買った本」のときの、マスの件数と濃さ、内訳のカード、月の見出しの、買った冊数 |
 | `js/ui/reading-panel-view.js`・`reading-panel-html.js` | UI | その日に買った本。「読んだ本」のときは、読書の一覧に添え、「買った本」のときは、それだけを出す |
@@ -1120,6 +1120,8 @@ WSL では、起動した直後に、同期フォルダ（Windows のドライ�
 - **サマリーの、URL の年が、選べる年の外のとき**: 前の年・次の年は、選べる年の端へ飛ばずに、1 年ずつ動く
 - **購入日**: この PC の時刻での日付で数える。時間帯の違う PC で開くと、日付の変わる前後に買った本が、別の日に入る
 - **手で足した本の購入日**: 蔵書に足した日時である。前から持っていた本を、まとめて足すと、足した日に、まとめて買ったことになる。本の詳細で、購入日を直せる
+- **本の詳細の、購入日の編集の欄**: 日付を、UTC で出し入れする（`js/ui/book-edit-form.js`）。日本時間の 0 時〜8 時 59 分に買った本は、欄に前の日が出る（カレンダーと一覧のカードは、正しい日を出す）。
+  欄で選んだ日付は、UTC の 0 時として保存されるので、UTC より進んだ時間帯（日本など）では、選んだ日に入り、UTC より遅れた時間帯では、前の日に入る
 - **著者名の並び**: 読点で分ける。名前の中に読点を持つ著者（「姓, 名」の形で入っている著者）は、2 人に分かれる。同じ著者でも、空白の有無など、表記が違えば、別の著者になる
 - **積読の、取得を始める前に読んだ本**: Kindle の `readStatus` だけで決まる。Kindle が読了にしていない本は、読んでいても、読んでいない本に入る。手で足した本と、Google Play Books の本は、`readStatus` が `UNKNOWN` なので、読書の履歴がなければ、読んでいない本に入る
 - **積読の、「開いた」だけの履歴しかない本**: 読んでいない本に入る。カレンダーで読了を付けると、読んだ本になる
