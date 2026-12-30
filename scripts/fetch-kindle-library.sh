@@ -7,7 +7,8 @@
 # 使い方:
 #   scripts/fetch-kindle-library.sh login            # 初回と、サインインの期限が切れたとき。ブラウザが開くのでサインインする
 #   scripts/fetch-kindle-library.sh fetch            # 一覧を取得する。
-#                                                    # 前に取得した kindle.json があれば、そこにない本だけを問い合わせる
+#                                                    # 前に取得した kindle.json があれば、そこにない本だけを問い合わせる。
+#                                                    # Amazon が漫画としているかの値のない本があれば、Kindle for Web の本の一覧にも問い合わせる
 #   scripts/fetch-kindle-library.sh fetch --headed   # ブラウザの画面を出して取得する（うまく取得できないときの確認用）
 #   scripts/fetch-kindle-library.sh fetch --sign-in-if-needed
 #                                                    # サインインが要るときは、ブラウザの画面を出してサインインを待ち、取得を続ける。
@@ -30,7 +31,8 @@
 #
 # 保存するもの:
 #   kindle.json                     本の一覧。BOOKSHELF_DATA_DIR があればその中、なければ data/ に書く
-#   data/kindle-fetch-status.json   取得の結果（成功か失敗か、失敗の理由）。アプリが読んで、失敗を画面に出す
+#   data/kindle-fetch-status.json   取得の結果（成功か失敗か、失敗の理由、成功した取得の中でできなかったことの知らせ）。
+#                                   アプリが読んで、失敗と知らせを画面に出す
 #   data/reading-log/               読んだ位置の控え。取得 1 回につき、ファイルを 2 つ足す。書いたファイルは、書き換えない。
 #                                   BOOKSHELF_DATA_DIR があれば、その中の reading-log/ にも、同じファイルを写す
 #   data/reading-fetch-status.json  読んだ位置の取得の結果
