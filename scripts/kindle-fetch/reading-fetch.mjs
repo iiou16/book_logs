@@ -1,0 +1,322 @@
+// 読んだ位置を取得して、控えと、取得の後の記録を書く流れ。ブラウザの操作は、受け取った部品（reader）に任せる
+import {
+    createDaysRead, createReadingFollowup, createReadingSnapshot, decideDaysReadSince, decideNextPositionFetch, summarizePositionBaseline
+} from '../../js/domain/reading-log.js';
+import {
+    KindleFetchTimeLimitError, KindleRequestTimeoutError, KindleResponseFormatError, KindleSignInRequiredError,
+    ReadingPositionsUnreadableError
+} from './errors.mjs';
+import { parseDaysRead, parseRecencyList, readPositionFromBookHtml } from './reading-data.mjs';
+import { syncReadingLogFolders } from './reading-log-mirror.mjs';
+import {
+    createCaptureId, describeError, readLocalReadingLog, recordReadingFailure, recordReadingSuccess, writeFollowup, writeSnapshot
+} from './reading-record.mjs';
+import { fetchAfterSignInIfNeeded } from './sign-in-on-demand.mjs';
+import { withTimeLimit } from './time-limit.mjs';
+
+/** 求めと求めの間に空ける時間（ミリ秒）。Amazon に続けて問い合わせないためである */
+const REQUEST_INTERVAL_MS = 1500;
+/** 1 回の求めで、Amazon の応答を待つ時間の上限（ミリ秒） */
+const REQUEST_TIMEOUT_MS = 60 * 1000;
+/** 取得した位置を書き出すのに、残しておく時間（ミリ秒） */
+const WRITE_MARGIN_MS = 10 * 1000;
+const MILLISECONDS_PER_SECOND = 1000;
+
+/** 位置を読めなかった理由の種類ごとの、知らせの文 */
+const UNREADABLE_REASON_TEXTS = Object.freeze({
+    missing: '読んだ位置の項目が見つかりません。本の種類に対応していないか、画面の作りが変わった可能性があります',
+    'http-status': 'Amazon が、成功以外の状態を返しました',
+    timeout: `Amazon が ${REQUEST_TIMEOUT_MS / MILLISECONDS_PER_SECOND} 秒たっても応答しませんでした`,
+    network: 'Amazon と通信できませんでした',
+    'no-time': '制限時間までの残りが足りず、問い合わせませんでした'
+});
+
+/**
+ * 画面を操作して、Kindle for Web と読書インサイトから値を受け取る部品。
+ * @typedef {Object} ReadingReader
+ * @property {function(): Promise<void>} openLibrary - 本の一覧を開く。サインインが要るときは KindleSignInRequiredError で拒否する
+ * @property {function(number): Promise<string>} requestRecencyList - 「最近の順」の応答の本文を返す。引数は、待つ時間の上限（ミリ秒）
+ * @property {function({asin: string, isManga: boolean, timeoutMs: number}): Promise<import('./reading-page.mjs').BookHtmlResult>} requestBookHtml
+ * @property {function(): Promise<*>} readDaysReadValue - 読書インサイトの画面が持つ、読んだ日の値を返す
+ */
+
+/**
+ * 取得の流れが使う、外の仕組み。
+ * @typedef {Object} ReadingFetchEnvironment
+ * @property {Date} attemptedAt - 取得を始めた日時
+ * @property {function(): Date} now - 今の時刻を返す
+ * @property {function(number): Promise<void>} wait - 指定したミリ秒だけ待つ
+ * @property {function(function(ReadingReader): Promise<void>): Promise<void>} withReader - ブラウザを起動し、部品を渡して処理を行い、終わったら閉じる
+ * @property {function(): Promise<void>} waitForUserSignIn - ブラウザの画面を出し、利用者がサインインを終えるまで待つ
+ */
+
+/**
+ * 1 冊の、位置を読めなかった理由。
+ * @typedef {{asin: string, reason: 'missing'|'http-status'|'timeout'|'network'|'no-time', status?: number}} PositionFailure
+ */
+
+/**
+ * 1 冊の本の位置を取得する。
+ * @param {ReadingReader} reader
+ * @param {import('./reading-data.mjs').RecencyItem} item
+ * @returns {Promise<{book: import('../../js/domain/reading-log.js').SnapshotBook, failure: PositionFailure|null}>}
+ */
+async function fetchBookPosition(reader, item) {
+    const unread = { asin: item.asin, isManga: item.isManga, position: null, endPosition: null };
+    const result = await reader.requestBookHtml({ ...item, timeoutMs: REQUEST_TIMEOUT_MS });
+    if (result.outcome !== 'ok') {
+        return { book: unread, failure: { asin: item.asin, reason: result.outcome, status: result.status } };
+    }
+    const { position, endPosition } = readPositionFromBookHtml(result.html, item.isManga);
+    if (position === null) {
+        return { book: unread, failure: { asin: item.asin, reason: 'missing' } };
+    }
+    return { book: { ...unread, position, endPosition }, failure: null };
+}
+
+/**
+ * 「最近の順」の上から、決まりがやめるまで、本の位置を取得する。
+ * @param {ReadingReader} reader
+ * @param {readonly import('./reading-data.mjs').RecencyItem[]} candidates - 「最近の順」の本
+ * @param {{baseline: import('../../js/domain/reading-log.js').PositionBaseline, bookLimit: number}} rule
+ * @param {{hasTimeForRequest: function(): boolean, wait: function(number): Promise<void>}} clock
+ * @returns {Promise<{books: import('../../js/domain/reading-log.js').SnapshotBook[], failures: PositionFailure[], reachedLimitWhileMoving: boolean}>}
+ *     books は、位置を取得しようとした本（読めなかった本も入る）。「最近の順」の順
+ */
+async function collectPositions(reader, candidates, rule, clock) {
+    const candidateAsins = candidates.map(item => item.asin);
+    const books = [];
+    const failures = [];
+    let decision = decideNextPositionFetch(candidateAsins, books, rule);
+    while (decision.nextIndex !== null) {
+        const item = candidates[decision.nextIndex];
+        if (!clock.hasTimeForRequest()) {
+            // 応答の遅い本が続いても、取得済みの位置を書かずに、外から止められることがないように、ここでやめる
+            books.push({ asin: item.asin, isManga: item.isManga, position: null, endPosition: null });
+            failures.push({ asin: item.asin, reason: 'no-time' });
+            break;
+        }
+        await clock.wait(REQUEST_INTERVAL_MS);
+        const { book, failure } = await fetchBookPosition(reader, item);
+        books.push(book);
+        if (failure !== null) {
+            failures.push(failure);
+        }
+        decision = decideNextPositionFetch(candidateAsins, books, rule);
+    }
+    return { books, failures, reachedLimitWhileMoving: decision.reachedLimitWhileMoving };
+}
+
+/**
+ * 位置を読めなかった本を、理由の種類ごとにまとめる。
+ * @param {readonly PositionFailure[]} failures
+ * @returns {Map<string, PositionFailure[]>} 理由の種類をキーにした、読めなかった本。多い順
+ */
+function groupFailuresByReason(failures) {
+    const groups = new Map();
+    for (const failure of failures) {
+        groups.set(failure.reason, [...(groups.get(failure.reason) ?? []), failure]);
+    }
+    return new Map([...groups].sort((left, right) => right[1].length - left[1].length));
+}
+
+/**
+ * 位置を取得した結果から、利用者に知らせることを作る。
+ * @param {{books: import('../../js/domain/reading-log.js').SnapshotBook[], failures: PositionFailure[], reachedLimitWhileMoving: boolean}} collected
+ * @param {number} bookLimit - 位置を取得する冊数の上限
+ * @returns {string[]}
+ */
+function describePositionNotices({ books, failures, reachedLimitWhileMoving }, bookLimit) {
+    const notices = [...groupFailuresByReason(failures)].map(([reason, group]) => {
+        const statuses = [...new Set(group.map(failure => failure.status).filter(status => status !== undefined))];
+        const detail = statuses.length > 0 ? `（HTTP ${statuses.join('、')}）` : '';
+        return `${group.length} 冊の読んだ位置を読めませんでした。${UNREADABLE_REASON_TEXTS[reason]}${detail}（asin: ${group.map(failure => failure.asin).join('、')}）`;
+    });
+    const withoutEnd = books.filter(book => !book.isManga && book.position !== null && book.endPosition === null);
+    if (withoutEnd.length > 0) {
+        notices.push(`${withoutEnd.length} 冊で、終わりの位置が見つかりませんでした（asin: ${withoutEnd.map(book => book.asin).join('、')}）。`
+            + 'この本は、読み終えたかを判定できません。画面の作りが変わった可能性があります');
+    }
+    if (reachedLimitWhileMoving) {
+        notices.push(`位置の取得が、上限の ${bookLimit} 冊まで進みました。その下にも、読み進めた本があるかもしれません。`
+            + '上限は、.env の KINDLE_READING_BOOK_COUNT で変えられます（50 まで）');
+    }
+    return notices;
+}
+
+/**
+ * 位置を取得しようとした本の、どれも読めなかったときの例外を作る。理由は、いちばん多かった種類に合わせる。
+ * @param {readonly PositionFailure[]} failures - 1 つ以上
+ * @param {number} timeLimitSeconds - 制限時間（秒）。時間切れのときのメッセージに出す
+ * @returns {Error}
+ */
+function createAllUnreadableError(failures, timeLimitSeconds) {
+    const [[reason, group]] = groupFailuresByReason(failures);
+    if (reason === 'no-time') {
+        return createTimeLimitError(timeLimitSeconds);
+    }
+    return new ReadingPositionsUnreadableError(
+        `位置を取得しようとした ${failures.length} 冊の、どれも読めませんでした。いちばん多かった理由（${group.length} 冊）: ${UNREADABLE_REASON_TEXTS[reason]}`
+    );
+}
+
+/**
+ * 取得が制限時間のうちに終わらなかったときの例外を作る。
+ * @param {number} timeLimitSeconds
+ * @returns {KindleFetchTimeLimitError}
+ */
+function createTimeLimitError(timeLimitSeconds) {
+    return new KindleFetchTimeLimitError(
+        `読んだ位置の取得が、制限時間（${timeLimitSeconds} 秒）のうちに、1 冊も位置を読めないまま終わらなかったので、打ち切りました。`
+        + 'もう一度試しても同じなら、通信の状態と、Amazon にサインインできているかを確かめてください。'
+        + '制限時間は、.env の KINDLE_FETCH_TIME_LIMIT_SECONDS で変えられます'
+    );
+}
+
+/**
+ * 控えを書いた後の問い合わせ（「最近の順」の取り直しと、読んだ日）を行い、結果を session に入れる。
+ * できなかったものは、session に「なし」のまま残して、知らせを足す。
+ * @param {ReadingReader} reader
+ * @param {Object} session - 取得の途中の状態。orderAfterFetch・daysRead・notices を書き換える
+ * @param {{listOrder: string[], followups: import('../../js/domain/reading-log.js').ReadingFollowup[]}} before - 取得の前の並びと、前の取得の後の記録
+ * @param {{hasTimeForRequest: function(): boolean, wait: function(number): Promise<void>, now: function(): Date}} clock
+ * @returns {Promise<void>}
+ */
+async function collectFollowup(reader, session, before, clock) {
+    if (!clock.hasTimeForRequest()) {
+        session.notices.push('制限時間までの残りが足りないので、取得の後の並びの確かめと、読んだ日の取得を行いませんでした');
+        return;
+    }
+    await clock.wait(REQUEST_INTERVAL_MS);
+    try {
+        const order = parseRecencyList(await reader.requestRecencyList(REQUEST_TIMEOUT_MS)).map(item => item.asin);
+        session.orderAfterFetch = order;
+        if (order.join('\n') !== before.listOrder.join('\n')) {
+            session.notices.push('位置を取得する前と後で、「最近の順」の並びが変わりました。取得の間に本を開いたか、位置の取得が並びを動かした可能性があります');
+        }
+    } catch (error) {
+        if (!(error instanceof KindleRequestTimeoutError) && !(error instanceof KindleResponseFormatError)) {
+            throw error;
+        }
+        session.notices.push(`取得の後の「最近の順」の並びを、確かめられませんでした（${describeError(error)}）`);
+    }
+    if (!clock.hasTimeForRequest()) {
+        session.notices.push('制限時間までの残りが足りないので、読んだ日の取得を行いませんでした');
+        return;
+    }
+    try {
+        const days = parseDaysRead(await reader.readDaysReadValue());
+        const fetchedAt = clock.now();
+        session.daysRead = createDaysRead(days, decideDaysReadSince(before.followups, fetchedAt), fetchedAt);
+    } catch (error) {
+        // 読んだ日のためだけに、サインインを待ってやり直すことはしない。位置の控えは、もう保存できている
+        if (!(error instanceof KindleSignInRequiredError) && !(error instanceof KindleResponseFormatError)) {
+            throw error;
+        }
+        session.notices.push(`読んだ日を取得できませんでした（${describeError(error)}）`);
+    }
+}
+
+/**
+ * ブラウザを 1 度起動している間に、位置を取得して控えを書き、後の問い合わせを行う。
+ * @param {ReadingReader} reader
+ * @param {import('./options.mjs').KindleFetchOptions} options
+ * @param {Object} session - 取得の途中の状態。saved・orderAfterFetch・daysRead・notices を書き換える
+ * @param {{local: ReturnType<typeof readLocalReadingLog>, clock: Object, attemptedAt: Date}} context
+ * @returns {Promise<void>}
+ * @throws {KindleSignInRequiredError} サインインが要るとき
+ * @throws {KindleFetchTimeLimitError} 1 冊も位置を読めないうちに、制限時間までの残りが足りなくなったとき
+ * @throws {ReadingPositionsUnreadableError} 位置を取得しようとした本の、どれも読めなかったとき
+ */
+async function captureWithReader(reader, options, session, { local, clock, attemptedAt }) {
+    if (!clock.hasTimeForRequest()) {
+        throw createTimeLimitError(options.timeLimitSeconds);
+    }
+    await reader.openLibrary();
+    const candidates = parseRecencyList(await reader.requestRecencyList(REQUEST_TIMEOUT_MS));
+    const rule = { baseline: summarizePositionBaseline(local.snapshots), bookLimit: options.readingBookCount };
+    const collected = await collectPositions(reader, candidates, rule, clock);
+    const bookCount = collected.books.filter(book => book.position !== null).length;
+    if (bookCount === 0) {
+        if (collected.failures.length === 0) {
+            throw new ReadingPositionsUnreadableError('「最近の順」に、本が 1 冊もありませんでした');
+        }
+        throw createAllUnreadableError(collected.failures, options.timeLimitSeconds);
+    }
+    const capture = { captureId: createCaptureId(), fetchedAt: attemptedAt, positionsReadAt: clock.now() };
+    const listOrder = candidates.map(item => item.asin);
+    writeSnapshot(options.readingLogDir, createReadingSnapshot(capture, listOrder, collected.books));
+    session.notices.push(...describePositionNotices(collected, options.readingBookCount));
+    // 後の問い合わせの途中で止まっても、控えを保存できたことが残るように、ここで 1 度記録する
+    const saved = { attemptedAt, captureId: capture.captureId, bookCount };
+    recordReadingSuccess(options.statusFile, saved, session.notices);
+    session.saved = saved;
+    await collectFollowup(reader, session, { listOrder, followups: local.followups }, clock);
+}
+
+/**
+ * 取得の後の記録を書き、保存先の写しとそろえ、結果の記録を書き直す。
+ * @param {import('./options.mjs').KindleFetchOptions} options
+ * @param {Object} session - 控えを保存できた後の状態
+ * @returns {void}
+ * @throws {Error} 結果の記録を書けなかったとき
+ */
+function finishCapture(options, session) {
+    const { attemptedAt, captureId } = session.saved;
+    try {
+        writeFollowup(options.readingLogDir, createReadingFollowup({ captureId, fetchedAt: attemptedAt }, session.orderAfterFetch, session.daysRead));
+    } catch (error) {
+        // 位置の控えは保存できているので、成功の記録のまま、書けなかったことを知らせる
+        if (typeof error?.code !== 'string') {
+            throw error;
+        }
+        session.notices.push(`取得の後の記録を書けませんでした（${describeError(error)}）。取得の後の並びと、読んだ日は、保存されていません`);
+    }
+    session.notices.push(...syncReadingLogFolders(options.readingLogDir, options.readingLogMirrorDir));
+    recordReadingSuccess(options.statusFile, session.saved, session.notices);
+}
+
+/**
+ * 読んだ位置を取得して、控えと、取得の後の記録を書き、結果を記録する。
+ *
+ * 位置を取り終えたら、後の問い合わせを待たずに、控えを書く。控えを書いた後は、後の問い合わせの失敗や時間切れがあっても、
+ * 失敗の記録にせず、成功の記録に知らせを足す。位置は、その日にしか取れないためである。
+ *
+ * @param {import('./options.mjs').KindleFetchOptions} options - fetch-reading の引数
+ * @param {ReadingFetchEnvironment} environment
+ * @returns {Promise<{captureId: string, bookCount: number, notices: string[]}>} 書いた控えの取得の ID、位置を読めた冊数、知らせ
+ * @throws {Error} 控えを保存できなかったとき。失敗を記録してから、元の例外をそのまま投げる
+ * @throws {import('./errors.mjs').KindleFetchRecordError} 控えを保存できず、その記録も書けなかったとき
+ * @throws {Error} 控えは保存できたが、結果の記録を書けなかったとき
+ */
+async function runReadingFetch(options, environment) {
+    const { attemptedAt, now, wait } = environment;
+    const deadlineMs = attemptedAt.getTime() + options.timeLimitSeconds * MILLISECONDS_PER_SECOND;
+    const clock = { now, wait, hasTimeForRequest: () => deadlineMs - now().getTime() >= REQUEST_TIMEOUT_MS + WRITE_MARGIN_MS };
+    const session = { saved: null, orderAfterFetch: null, daysRead: null, notices: [] };
+    let mirrorNotices = [];
+    try {
+        mirrorNotices = syncReadingLogFolders(options.readingLogDir, options.readingLogMirrorDir);
+        const local = readLocalReadingLog(options.readingLogDir);
+        session.notices.push(...mirrorNotices);
+        if (local.unreadableNames.length > 0) {
+            session.notices.push(`前の控えのファイルに、読めないものがあります（${local.unreadableNames.join('、')}）。ないものとして、取得を続けました`);
+        }
+        const fetchOnce = () => environment.withReader(reader => captureWithReader(reader, options, session, { local, clock, attemptedAt }));
+        const fetchReading = options.signInIfNeeded ? () => fetchAfterSignInIfNeeded(fetchOnce, environment.waitForUserSignIn) : fetchOnce;
+        await withTimeLimit(fetchReading, Math.max(1, deadlineMs - now().getTime()), () => createTimeLimitError(options.timeLimitSeconds));
+    } catch (error) {
+        if (session.saved === null) {
+            // ローカルサーバーやタイマーから呼ばれたときは、表示を利用者が見ていないので、どの失敗も記録してから最外層へ伝える
+            recordReadingFailure(options.statusFile, attemptedAt, error, mirrorNotices);
+            throw error;
+        }
+        // 位置の控えは保存できているので、失敗にはせず、後の処理が止まったことを、成功の記録の知らせに足す
+        console.error(`⚠️ 控えを保存した後の処理が止まりました: ${error instanceof Error ? error.stack : String(error)}`);
+        session.notices.push(`位置の控えを保存した後の処理が、途中で止まりました（${describeError(error)}）`);
+    }
+    finishCapture(options, session);
+    return { captureId: session.saved.captureId, bookCount: session.saved.bookCount, notices: session.notices };
+}
+
+export { REQUEST_INTERVAL_MS, REQUEST_TIMEOUT_MS, WRITE_MARGIN_MS, runReadingFetch };

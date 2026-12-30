@@ -108,6 +108,45 @@ class KindleBrowserLaunchError extends Error {
     }
 }
 
+/**
+ * 同じ名前の控えのファイルが、もうあることを表す。書いたファイルは書き換えない決まりなので、上書きしない。
+ */
+class ReadingLogFileExistsError extends Error {
+    /**
+     * @param {string} message - どのファイルが、もうあるかを含むメッセージ
+     */
+    constructor(message) {
+        super(message);
+        this.name = 'ReadingLogFileExistsError';
+    }
+}
+
+/**
+ * 位置を取得しようとした本の、どれも読めなかったことを表す。
+ */
+class ReadingPositionsUnreadableError extends Error {
+    /**
+     * @param {string} message - いちばん多かった理由と、対処を含むメッセージ
+     */
+    constructor(message) {
+        super(message);
+        this.name = 'ReadingPositionsUnreadableError';
+    }
+}
+
+/**
+ * Slack への知らせが届かなかったことを表す。
+ */
+class SlackNotificationError extends Error {
+    /**
+     * @param {string} message - 届かなかった理由。送り先の URL は、知っていれば誰でも投稿できる値なので、含めない
+     */
+    constructor(message) {
+        super(message);
+        this.name = 'SlackNotificationError';
+    }
+}
+
 /** 画面を出すブラウザが、画面を出す先につながらなかったときに、ブラウザを起動する部品のメッセージに入る文言 */
 const MISSING_DISPLAY_PATTERN = /XServer|X server|\$DISPLAY/;
 
@@ -137,5 +176,6 @@ function createBrowserLaunchError(error, headless) {
 
 export {
     KindleSignInRequiredError, KindleResponseFormatError, KindleFetchArgumentError, KindleRequestTimeoutError,
-    KindleFetchTimeLimitError, KindleListRejectedError, KindleFetchRecordError, KindleBrowserLaunchError, createBrowserLaunchError
+    KindleFetchTimeLimitError, KindleListRejectedError, KindleFetchRecordError, KindleBrowserLaunchError, createBrowserLaunchError,
+    ReadingLogFileExistsError, ReadingPositionsUnreadableError, SlackNotificationError
 };

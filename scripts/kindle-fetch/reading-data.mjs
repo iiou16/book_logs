@@ -1,0 +1,87 @@
+// Kindle for Web の応答と画面から、読んだ位置と読んだ日を読み取る。ブラウザは使わない
+import { KindleResponseFormatError } from './errors.mjs';
+
+/**
+ * 項目の名前の後ろの引用符。本の画面の HTML では、スクリプトの中の文字列として `\x22` と書かれ、
+ * 素の JSON では `"`、属性の中では `&quot;` と書かれる
+ */
+const QUOTE_PATTERN = String.raw`(?:\\x22|"|&quot;)`;
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * 「最近の順」の 1 冊。
+ * @typedef {Object} RecencyItem
+ * @property {string} asin
+ * @property {boolean} isManga - 漫画か。漫画は、本の画面の場所と、位置の項目が違う
+ */
+
+/**
+ * 「最近の順」の問い合わせの応答を読む。
+ * @param {string} responseText - 応答の本文
+ * @returns {RecencyItem[]} 応答の順（最近、開いたか買った順）の本
+ * @throws {KindleResponseFormatError} JSON として読めないとき、itemsList が配列でないとき、asin のない本があるとき。
+ *     応答の本文は、メッセージに入れない
+ */
+function parseRecencyList(responseText) {
+    let response;
+    try {
+        response = JSON.parse(responseText);
+    } catch (error) {
+        if (!(error instanceof SyntaxError)) {
+            throw error;
+        }
+        throw new KindleResponseFormatError(
+            '「最近の順」の応答を JSON として読めません。サインインの期限が切れたか、Kindle for Web の作りが変わった可能性があります',
+            { cause: error }
+        );
+    }
+    const items = response?.itemsList;
+    if (!Array.isArray(items) || !items.every(item => typeof item?.asin === 'string' && item.asin !== '')) {
+        throw new KindleResponseFormatError('「最近の順」の応答に、本の一覧（itemsList）がありません。Kindle for Web の作りが変わった可能性があります');
+    }
+    return items.map(item => ({ asin: item.asin, isManga: item.mangaOrComicAsin === true }));
+}
+
+/**
+ * HTML から、項目の名前の後ろの整数を拾う。まわりの JSON の全体は読まない
+ * （本の中身を受け取るためのトークンなど、要らない値が入っていて、形も変わりやすい）。
+ * @param {string} html
+ * @param {string} fieldName - 項目の名前
+ * @returns {number|null} 見つからなければ null
+ */
+function findIntegerFieldOrNull(html, fieldName) {
+    const matched = new RegExp(`${QUOTE_PATTERN}${fieldName}${QUOTE_PATTERN}\\s*:\\s*(\\d+)`).exec(html);
+    return matched === null ? null : Number(matched[1]);
+}
+
+/**
+ * 本の画面の HTML から、読んだ位置と、終わりの位置を読む。
+ * @param {string} html - 本の画面の HTML
+ * @param {boolean} isManga - 漫画か。漫画は、終わりの位置を持たない
+ * @returns {{position: number|null, endPosition: number|null}} position は、読んだ位置の項目が見つからなければ null。
+ *     endPosition は、漫画のときと、項目が見つからないときは null
+ */
+function readPositionFromBookHtml(html, isManga) {
+    if (isManga) {
+        return { position: findIntegerFieldOrNull(html, 'mrpr'), endPosition: null };
+    }
+    return {
+        position: findIntegerFieldOrNull(html, 'mostRecentPositionRead'),
+        endPosition: findIntegerFieldOrNull(html, 'endReadingPosition')
+    };
+}
+
+/**
+ * 読書インサイトの画面が持つ、読んだ日を読む。
+ * @param {*} value - 画面の `window.ReadingInsights.preloadedData.days_read` の値
+ * @returns {string[]} 読んだ日（YYYY-MM-DD）
+ * @throws {KindleResponseFormatError} 日付の文字列の配列でないとき
+ */
+function parseDaysRead(value) {
+    if (!Array.isArray(value) || !value.every(day => typeof day === 'string' && DAY_PATTERN.test(day))) {
+        throw new KindleResponseFormatError('読書インサイトの画面に、読んだ日（days_read）がありません。画面の作りが変わった可能性があります');
+    }
+    return [...value];
+}
+
+export { parseRecencyList, readPositionFromBookHtml, parseDaysRead };
