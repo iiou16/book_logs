@@ -11,7 +11,7 @@ import { createLibrary } from '../js/domain/library.js';
 import { getReadingCorrections } from '../js/domain/user-data.js';
 import { LibrarySession } from '../js/usecases/library-session.js';
 import { describeFetchedReadingOrNull, describeReadingFetchState } from '../js/usecases/reading-fetch-report.js';
-import { correctReadingEntry, loadReadingHistory } from '../js/usecases/reading-history.js';
+import { assembleReadingHistory, correctReadingEntry } from '../js/usecases/reading-history.js';
 
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const toJstDay = date => new Date(date.getTime() + JST_OFFSET_MS).toISOString().slice(0, 10);
@@ -145,52 +145,55 @@ describe('requestReadingFetch と fetchReadingFetchStatusOrNull', () => {
     });
 });
 
-describe('loadReadingHistory', () => {
-    const snapshots = [
-        snapshot('aaaaaaaa', jst('2026-12-26'), { B0V1: 10, B0V2: 1 }),
-        snapshot('bbbbbbbb', jst('2026-12-27'), { B0V1: 200, B0V2: 1 }),
-        snapshot('cccccccc', jst('2026-12-28'), { B0NEW: 90, B0V1: 200, B0V2: 180 })
-    ];
+describe('assembleReadingHistory と correctReadingEntry', () => {
+    const log = {
+        snapshots: [
+            snapshot('aaaaaaaa', jst('2026-12-26'), { B0V1: 10, B0V2: 1 }),
+            snapshot('bbbbbbbb', jst('2026-12-27'), { B0V1: 200, B0V2: 1 }),
+            snapshot('cccccccc', jst('2026-12-28'), { B0NEW: 90, B0V1: 200, B0V2: 180 })
+        ],
+        followups: [],
+        otherNames: []
+    };
     const books = [
         { bookId: 'B0V1', title: '冒険譚 1', authors: '著者A', source: 'kindle_import' },
         { bookId: 'B0V2', title: '冒険譚 2', authors: '著者A', source: 'kindle_import' }
     ];
     const sources = overrides => ({
-        fetchReadingLogOrNull: async () => ({ snapshots, followups: [], otherNames: ['memo.txt'] }),
         fetchKindleBooksOrNull: async () => [{ bookId: 'B0NEW', acquiredTime: Date.parse(jst('2026-12-27', '20:00')) }],
         toLocalDay: toJstDay,
         ...overrides
     });
-
-    test('控えのフォルダがなければ、null を返す', async () => {
-        const { session } = createSession(books);
-
-        assert.equal(await loadReadingHistory(sources({ fetchReadingLogOrNull: async () => null }), session), null);
-    });
+    const context = { updatedAt: new Date('2027-01-03T02:10:00.000Z'), toLocalDay: toJstDay };
 
     test('取得した本の一覧の買った日時と、蔵書のシリーズと巻数を合わせて、履歴を組み立てる', async () => {
         const { session } = createSession(books);
 
-        const loaded = await loadReadingHistory(sources(), session);
+        const history = await assembleReadingHistory(log, sources(), session);
 
-        const summary = loaded.history.entries.map(entry => [entry.asin, entry.fromPosition, entry.toPosition, entry.finished]);
+        const summary = history.entries.map(entry => [entry.asin, entry.fromPosition, entry.toPosition, entry.finished]);
         assert.deepEqual(summary, [['B0V1', 10, 200, 'estimated'], ['B0NEW', 1, 90, null], ['B0V2', 1, 180, null]]);
-        assert.deepEqual(loaded.otherNames, ['memo.txt']);
-        assert.equal(loaded.snapshots.length, 3);
     });
 
     test('取得した本の一覧がなければ、買った日時が分からないものとして組み立てる', async () => {
         const { session } = createSession(books);
 
-        const loaded = await loadReadingHistory(sources({ fetchKindleBooksOrNull: async () => null }), session);
+        const history = await assembleReadingHistory(log, sources({ fetchKindleBooksOrNull: async () => null }), session);
 
-        assert.deepEqual(loaded.history.entries.find(entry => entry.asin === 'B0NEW').fromPosition, null);
+        assert.deepEqual(history.entries.find(entry => entry.asin === 'B0NEW').fromPosition, null);
+    });
+
+    test('取得した本の一覧を読めなければ、空の一覧で組み立てずに、その例外で拒否する', async () => {
+        const { session } = createSession(books);
+        const failure = new DataFileReadError('data/kindle.json を読めません');
+
+        await assert.rejects(assembleReadingHistory(log, sources({ fetchKindleBooksOrNull: async () => { throw failure; } }), session),
+            error => error === failure);
     });
 
     test('手での直しを保存すると、次に組み立てた履歴に重なる。期間の外の日付は、保存せずに断る（R-直し-1、R-直し-2）', async () => {
         const { session, repository } = createSession(books);
-        const context = { updatedAt: new Date('2027-01-03T02:10:00.000Z'), toLocalDay: toJstDay };
-        const [entry] = (await loadReadingHistory(sources(), session)).history.entries;
+        const [entry] = (await assembleReadingHistory(log, sources(), session)).entries;
 
         await correctReadingEntry(session, entry, { finished: false }, context);
         await correctReadingEntry(session, entry, { dismissed: true }, context);
@@ -199,9 +202,41 @@ describe('loadReadingHistory', () => {
         assert.deepEqual(getReadingCorrections(session.userData)[entry.entryId],
             { day: null, finished: false, dismissed: true, updatedAt: '2027-01-03T02:10:00.000Z' });
         assert.equal(repository.saved.length, 2);
-        const { history } = await loadReadingHistory(sources(), session);
+        const history = await assembleReadingHistory(log, sources(), session);
         assert.deepEqual(history.dismissedEntries.map(dismissed => [dismissed.asin, dismissed.finished]), [['B0V1', null]]);
         assert.equal(history.entries.some(remaining => remaining.asin === 'B0V1'), false);
+    });
+
+    test('前の直しの保存を待たずに、続けて別の項目を直しても、どちらの直しも残る', async () => {
+        const { session } = createSession(books);
+        const [entry] = (await assembleReadingHistory(log, sources(), session)).entries;
+
+        await Promise.all([
+            correctReadingEntry(session, entry, { finished: true }, context),
+            correctReadingEntry(session, entry, { dismissed: true }, context)
+        ]);
+
+        const { finished, dismissed } = getReadingCorrections(session.userData)[entry.entryId];
+        assert.deepEqual({ finished, dismissed }, { finished: true, dismissed: true });
+    });
+
+    test('1 件を直しても、消しても、ほかの履歴への直しと、当てはまらない直しは残る（R-直し-3）', async () => {
+        const unmatched = { day: null, finished: true, dismissed: false, updatedAt: '2027-01-01T00:00:00.000Z' };
+        const { session, repository } = createSession(books, { readingCorrections: { 'B0GONE:aaaaaaaa:bbbbbbbb': unmatched } });
+        const [first, second] = (await assembleReadingHistory(log, sources(), session)).entries;
+
+        await correctReadingEntry(session, first, { dismissed: true }, context);
+        await correctReadingEntry(session, second, { finished: true }, context);
+        await session.removeReadingCorrection(first.entryId);
+
+        assert.deepEqual(Object.keys(getReadingCorrections(session.userData)).sort(), ['B0GONE:aaaaaaaa:bbbbbbbb', second.entryId].sort());
+        assert.equal(repository.saved.length, 3);
+        const history = await assembleReadingHistory(log, sources(), session);
+        assert.deepEqual(history.unmatchedCorrections.map(({ entryId }) => entryId), ['B0GONE:aaaaaaaa:bbbbbbbb']);
+        assert.deepEqual(history.dismissedEntries, []);
+        const restored = history.entries.find(candidate => candidate.entryId === first.entryId);
+        assert.deepEqual([restored.daySource, restored.finished], ['auto', 'estimated']);
+        assert.equal(history.entries.find(candidate => candidate.entryId === second.entryId).finished, 'manual');
     });
 });
 
@@ -209,15 +244,15 @@ describe('describeReadingFetchState', () => {
     const NOW = new Date(jst('2026-12-30', '10:00'));
     const formatDateTime = date => `<${toJstDay(date)}>`;
     const succeeded = { attemptedAt: jst('2026-12-30'), captureId: 'cccccccc', succeeded: true, bookCount: 3, errorMessage: null, notices: [] };
-    const loaded = (snapshots, otherNames = []) => ({ snapshots, otherNames, history: { entries: [], dismissedEntries: [], unmatchedCorrections: [] } });
+    const loaded = (snapshots, otherNames = []) => ({ snapshots, followups: [], otherNames });
     const latest = snapshot('cccccccc', jst('2026-12-30'), { B0A: 10 });
     const describe_ = overrides => describeReadingFetchState({
-        statusOrNull: succeeded, loadedOrNull: loaded([latest]), isLogUnreadable: false, now: NOW, formatDateTime, ...overrides
+        statusOrNull: succeeded, logOrNull: loaded([latest]), isLogUnreadable: false, now: NOW, formatDateTime, ...overrides
     });
 
     test('成功していて、知らせることがなければ、何も出さない。記録も控えもなければ、何も出さない', () => {
         assert.deepEqual(describe_({}), []);
-        assert.deepEqual(describe_({ statusOrNull: null, loadedOrNull: null }), []);
+        assert.deepEqual(describe_({ statusOrNull: null, logOrNull: null }), []);
     });
 
     test('最後の取得が失敗していれば、日時と理由を出し、知らせがあれば、成功でも失敗でも出す（R-失敗-4）', () => {
@@ -233,24 +268,24 @@ describe('describeReadingFetchState', () => {
     test('成功の記録があるのに、控えのフォルダがないか、その控えが受け取った中になければ、知らせる（R-失敗-7）', () => {
         const older = snapshot('aaaaaaaa', jst('2026-12-29'), { B0A: 10 });
 
-        assert.match(describe_({ loadedOrNull: null })[0], /その控えを、アプリから読めません/);
-        assert.match(describe_({ loadedOrNull: loaded([older]) })[0], /その控えを、アプリから読めません/);
+        assert.match(describe_({ logOrNull: null })[0], /その控えを、アプリから読めません/);
+        assert.match(describe_({ logOrNull: loaded([older]) })[0], /その控えを、アプリから読めません/);
     });
 
     test('いちばん新しい控えが、3 日より前なら、最後に控えた日を知らせる。記録がなくても知らせる（R-失敗-8）', () => {
         const old = snapshot('aaaaaaaa', jst('2026-12-27', '09:59'), { B0A: 10 });
         const recent = snapshot('aaaaaaaa', jst('2026-12-27', '10:01'), { B0A: 10 });
 
-        assert.match(describe_({ statusOrNull: null, loadedOrNull: loaded([old]) })[0], /最後に控えたのは <2026-12-27> です/);
-        assert.deepEqual(describe_({ statusOrNull: null, loadedOrNull: loaded([recent]) }), []);
+        assert.match(describe_({ statusOrNull: null, logOrNull: loaded([old]) })[0], /最後に控えたのは <2026-12-27> です/);
+        assert.deepEqual(describe_({ statusOrNull: null, logOrNull: loaded([recent]) }), []);
     });
 
     test('控えのフォルダに、控えでないファイルがあれば、読んでいないことを知らせる', () => {
-        assert.match(describe_({ loadedOrNull: loaded([latest], ['memo.txt', 'old']) })[0], /控えでないファイルがあります（読んでいません）: memo\.txt、old/);
+        assert.match(describe_({ logOrNull: loaded([latest], ['memo.txt', 'old']) })[0], /控えでないファイルがあります（読んでいません）: memo\.txt、old/);
     });
 
     test('控えを読めなかったときは、控えについての知らせ（合わない、抜けている）を出さない', () => {
-        assert.deepEqual(describe_({ loadedOrNull: null, isLogUnreadable: true }), []);
+        assert.deepEqual(describe_({ logOrNull: null, isLogUnreadable: true }), []);
     });
 });
 
@@ -262,12 +297,12 @@ describe('describeFetchedReadingOrNull', () => {
     test('控えた冊数と、いちばん新しい控えで読み進めていた本の冊数を伝える。開いただけの本と、前の控えの分は数えない（R-即時-2）', () => {
         const entries = [entry('B0A', latest.fetchedAt, 5), entry('B0B', latest.fetchedAt, null), entry('B0C', jst('2026-12-29'), 1)];
 
-        const message = describeFetchedReadingOrNull(status, { snapshots: [latest], otherNames: [], history: { entries } });
+        const message = describeFetchedReadingOrNull(status, { snapshots: [latest], followups: [], otherNames: [] }, entries);
 
         assert.match(message, /2 冊の位置を控え、前の控えから読み進めていた本は 1 冊でした/);
     });
 
     test('記録の控えが、受け取った中になければ、null を返す', () => {
-        assert.equal(describeFetchedReadingOrNull(status, { snapshots: [], otherNames: [], history: { entries: [] } }), null);
+        assert.equal(describeFetchedReadingOrNull(status, { snapshots: [], followups: [], otherNames: [] }, []), null);
     });
 });

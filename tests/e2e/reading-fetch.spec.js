@@ -125,6 +125,17 @@ test('控えのフォルダに、読めないファイルがあれば、どの�
     await expect(notice(page)).toContainText('20261229T153000Z-bbbbbbbb.snapshot.json');
 });
 
+test('取得した本の一覧を読めなくても、そのことを知らせたうえで、読めた控えから、取得の抜けを知らせる（R-失敗-8）', async ({ page, appServer }) => {
+    writeSnapshot(appServer.readingLogDirectory, { captureId: 'aaaaaaaa', fetchedAt: daysAgo(4), positions: { B0A: 10 } });
+    await page.route('**/data/kindle.json', route => route.fulfill({ body: '{', contentType: 'application/json' }));
+
+    await openAndWaitForButton(page);
+
+    await expect(notice(page)).toContainText('取得した本の一覧（data/kindle.json）を読めないので、読書の履歴を組み立てていません');
+    await expect(notice(page)).toContainText('読んだ位置を、最後に控えたのは');
+    await expect(notice(page)).not.toContainText('読んだ位置の控えを読めない');
+});
+
 test('ボタンを押すと、サーバーが取得を 1 度動かし、控えた冊数と、読み進めていた本の冊数を知らせる（R-即時-1、R-即時-2）', async ({ page, appServer }) => {
     writeSnapshot(appServer.readingLogDirectory, { captureId: 'aaaaaaaa', fetchedAt: daysAgo(1), positions: { B0A: 10, B0B: 20, B0C: 30 } });
     await openAndWaitForButton(page);

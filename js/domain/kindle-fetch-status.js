@@ -64,7 +64,7 @@ const MILLISECONDS_PER_SECOND = 1000;
  * 取得が失敗したと分かっているときに、その失敗が記録に書かれたか（記録にある理由を、今回の失敗の理由として見せてよいか）を見分けるのに使う。
  * 記録の日時は、秒より下を切り捨てて書かれることがあるので、秒の単位で比べる。
  *
- * @param {KindleFetchStatus|null} statusOrNull - 読んだ記録。記録がなければ null
+ * @param {{succeeded: boolean, attemptedAt: string}|null} statusOrNull - 読んだ記録（本の一覧の取得の記録か、読んだ位置の取得の記録）。記録がなければ null
  * @param {Date} startedAt - 取得を始めた時刻。記録の日時と同じ時計（記録を書く PC の時計）で測ったものであること
  * @returns {boolean} 記録が失敗の記録で、その日時が startedAt と同じ秒か、それより後なら true。
  *     記録がないとき、成功の記録のとき、startedAt より前の記録のときは false

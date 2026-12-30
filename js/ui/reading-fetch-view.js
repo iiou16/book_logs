@@ -26,8 +26,11 @@ const UNREADABLE_FILE_ERRORS = [DataFileReadError, KindleFileFormatError];
  *     サーバーに読書の記録を取得させ、終わるまで待って、結果を返す。結果を受け取れなかったら KindleFetchRequestError で拒否する
  * @property {function(): Promise<import('../domain/reading-fetch-status.js').ReadingFetchStatus|null>} fetchReadingFetchStatusOrNull -
  *     最後に取得を試みた結果を読む。一度も試みていなければ null
- * @property {function(): Promise<import('../usecases/reading-history.js').LoadedReadingHistory|null>} loadReadingHistory -
- *     控えを読んで、履歴を組み立てる。控えのフォルダがなければ null
+ * @property {function(): Promise<import('../usecases/reading-history.js').ReadingLog|null>} fetchReadingLogOrNull -
+ *     控えを読む。控えのフォルダがなければ null。読めないファイルがあれば、その名前を持つ DataFileReadError で拒否する
+ * @property {function(import('../usecases/reading-history.js').ReadingLog):
+ *     Promise<import('../domain/reading-corrections.js').CorrectedReadingHistory>} assembleReadingHistory -
+ *     読んだ控えから、履歴を組み立てる。本の一覧（data/kindle.json）を読めなければ、DataFileReadError か KindleFileFormatError で拒否する
  * @property {function(): Date} getNow - 今の時刻を返す。取得が抜けているかを見るのに使う
  */
 
@@ -46,6 +49,14 @@ async function readOrDescribeProblem(read) {
         }
         return { value: null, problem: error.message };
     }
+}
+
+/**
+ * @param {unknown} error
+ * @returns {string} 知らせに出す、失敗の理由
+ */
+function describeError(error) {
+    return error instanceof Error ? error.message : String(error);
 }
 
 class ReadingFetchView {
@@ -75,11 +86,16 @@ class ReadingFetchView {
     /**
      * 最後の取得の記録と、控えを読んで、知らせることを出す。知らせることがなければ、何も出さない。
      * 終わったら、成功でも失敗でも、知らせの欄の data-reading-fetch を done にする。
-     * @returns {Promise<void>} 記録や控えを読めないときは、読めなかったことを知らせに出して終わる。それ以外の失敗は、その例外で拒否する
+     * @returns {Promise<void>} 記録や控えを読めないときは、読めなかったことを知らせに出して終わる。
+     *     それ以外の失敗は、失敗したことを知らせに出したうえで、その例外で拒否する
      */
     async showStartupNotices() {
         try {
             this.showMessages((await this.collectState()).messages);
+        } catch (error) {
+            // ここで出さないと、例外の種類によっては、どこにも表示されず、取得の失敗にも気づけない
+            this.showMessages([`⚠️ 読書の記録の取得の状態を確かめられませんでした: ${describeError(error)}`]);
+            throw error;
         } finally {
             this.notice.dataset.readingFetch = 'done';
         }
@@ -112,19 +128,27 @@ class ReadingFetchView {
             outcome = await this.requestReadingFetch();
         } catch (error) {
             // どの失敗でも、取得の途中の知らせを残さないように、失敗したことを出す
-            this.showMessages([`⚠️ 読書の記録を取得できませんでした: ${error instanceof Error ? error.message : String(error)}`]);
+            this.showMessages([`⚠️ 読書の記録を取得できませんでした: ${describeError(error)}`]);
             if (!(error instanceof KindleFetchRequestError)) {
                 throw error;
             }
             return;
         }
-        const { statusOrNull, loadedOrNull, messages } = await this.collectState();
+        let state;
+        try {
+            state = await this.collectState();
+        } catch (error) {
+            // 取得の途中の知らせを残すと、取得が続いているように見える
+            this.showMessages([`⚠️ 読書の記録の取得は終わりましたが、結果を確かめられませんでした: ${describeError(error)}`]);
+            throw error;
+        }
+        const { statusOrNull, logOrNull, historyOrNull, messages } = state;
         if (!outcome.succeeded && !isFailureRecordedSince(statusOrNull, outcome.startedAt)) {
             // 記録が前の取得のままだと、記録からは今回の失敗が分からない
             messages.unshift(FAILED_WITHOUT_RECORD_MESSAGE);
         }
-        if (outcome.succeeded && statusOrNull !== null && statusOrNull.succeeded && loadedOrNull !== null) {
-            const summary = describeFetchedReadingOrNull(statusOrNull, loadedOrNull);
+        if (outcome.succeeded && statusOrNull !== null && statusOrNull.succeeded && logOrNull !== null && historyOrNull !== null) {
+            const summary = describeFetchedReadingOrNull(statusOrNull, logOrNull, historyOrNull.entries);
             messages.unshift(...(summary === null ? [] : [summary]));
         }
         // 取得の途中の知らせが残らないように、知らせることがなくても、終わったことを出す
@@ -132,30 +156,38 @@ class ReadingFetchView {
     }
 
     /**
-     * 最後の取得の記録と、控えを読んで、知らせる文を作る。
+     * 最後の取得の記録と、控えを読み、履歴を組み立てて、知らせる文を作る。
      * @returns {Promise<{statusOrNull: import('../domain/reading-fetch-status.js').ReadingFetchStatus|null,
-     *     loadedOrNull: import('../usecases/reading-history.js').LoadedReadingHistory|null, messages: string[]}>}
-     *     記録や控えを読めなかったときは、その値を null にして、読めなかったことを messages に入れる
+     *     logOrNull: import('../usecases/reading-history.js').ReadingLog|null,
+     *     historyOrNull: import('../domain/reading-corrections.js').CorrectedReadingHistory|null, messages: string[]}>}
+     *     記録、控え、本の一覧のどれかを読めなかったときは、その分の値を null にして、読めなかったことを messages に入れる
      */
     async collectState() {
         const status = await readOrDescribeProblem(() => this.fetchReadingFetchStatusOrNull());
-        const loaded = await readOrDescribeProblem(() => this.loadReadingHistory());
+        const log = await readOrDescribeProblem(() => this.fetchReadingLogOrNull());
+        const history = log.value === null
+            ? { value: null, problem: null }
+            : await readOrDescribeProblem(() => this.assembleReadingHistory(log.value));
         const messages = [];
         if (status.problem !== null) {
             // 記録を読めないと、取得が失敗していても気づけないので、読めなかったことを画面に出す
             messages.push(`⚠️ 読書の記録を取得した結果の記録を読めません: ${status.problem}`);
         }
-        if (loaded.problem !== null) {
-            messages.push(`⚠️ 読んだ位置の控えを読めないので、読書の履歴を組み立てていません: ${loaded.problem}`);
+        if (log.problem !== null) {
+            messages.push(`⚠️ 読んだ位置の控えを読めないので、読書の履歴を組み立てていません: ${log.problem}`);
         }
+        if (history.problem !== null) {
+            messages.push(`⚠️ 取得した本の一覧（data/kindle.json）を読めないので、読書の履歴を組み立てていません: ${history.problem}`);
+        }
+        // 本の一覧を読めなくても、読めた控えで、控えについての知らせ（記録と合わない、取得が抜けている）は確かめる
         messages.push(...describeReadingFetchState({
             statusOrNull: status.value,
-            loadedOrNull: loaded.value,
-            isLogUnreadable: loaded.problem !== null,
+            logOrNull: log.value,
+            isLogUnreadable: log.problem !== null,
             now: this.getNow(),
             formatDateTime: date => date.toLocaleString('ja-JP')
         }));
-        return { statusOrNull: status.value, loadedOrNull: loaded.value, messages };
+        return { statusOrNull: status.value, logOrNull: log.value, historyOrNull: history.value, messages };
     }
 
     /**

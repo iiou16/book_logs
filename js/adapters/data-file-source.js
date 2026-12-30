@@ -1,4 +1,4 @@
-// アプリと同じ場所に置かれたファイル（data/ 以下の蔵書ファイル・設定ファイル・ハイライトのファイル・Kindle の本の一覧とその取得の記録、
+// アプリと同じ場所に置かれたファイル（data/ 以下の蔵書ファイル・設定ファイル・ハイライトのファイル・Kindle の本の一覧とその取得の記録・読んだ位置の取得の記録、
 // 共有ページのテンプレート）を読み込む
 import { InvalidKindleFetchStatusError, InvalidReadingFetchStatusError } from '../domain/errors.js';
 import { parseKindleFetchStatus } from '../domain/kindle-fetch-status.js';

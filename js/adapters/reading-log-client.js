@@ -9,14 +9,6 @@ const READING_LOG_API_PATH = 'api/reading-log';
 const FOLDER_NOT_FOUND_CODE = 'reading_log_not_found';
 
 /**
- * 受け取った控え。
- * @typedef {Object} ReadingLog
- * @property {import('../domain/reading-log.js').ReadingSnapshot[]} snapshots - 位置の控え。ファイルの名前の順
- * @property {import('../domain/reading-log.js').ReadingFollowup[]} followups - 取得の後の記録。ファイルの名前の順
- * @property {string[]} otherNames - フォルダにあった、控えでも取得の後の記録でもない名前
- */
-
-/**
  * @param {*} payload - サーバーの応答の本文
  * @returns {boolean} 応答が、決められた形か
  */
@@ -33,7 +25,8 @@ function isReadingLogPayload(payload) {
  * 読めないファイルを飛ばして履歴を組み立てると、その前後の期間が、黙って変わるためである。
  *
  * @param {(url: string, init: RequestInit) => Promise<Response>} fetchFunction - 要求を送る関数。ブラウザでは fetch を包んで渡す
- * @returns {Promise<ReadingLog|null>} 控え。控えのフォルダがなければ（1 度も取得していなければ）null
+ * @returns {Promise<import('../usecases/reading-history.js').ReadingLog|null>} 控え（位置の控えと、取得の後の記録は、ファイルの名前の順）。
+ *     控えのフォルダがなければ（1 度も取得していなければ）null
  * @throws {DataFileReadError} サーバーに届かないとき、サーバーが失敗を返したとき、応答が決められた形でないとき、
  *     読めないファイルがあるとき（メッセージに、読めないファイルの名前をすべて持つ）
  */

@@ -16,7 +16,7 @@ import { SeriesManager } from './domain/series.js';
 import { HighlightsLoader } from './usecases/highlights-loader.js';
 import { importLegacyData } from './usecases/legacy-data.js';
 import { openLibrarySession } from './usecases/library-session.js';
-import { loadReadingHistory } from './usecases/reading-history.js';
+import { assembleReadingHistory } from './usecases/reading-history.js';
 import { SeriesCatalog } from './usecases/series-catalog.js';
 import { AddBookView } from './ui/add-book-view.js';
 import { showBookCount } from './ui/book-count-view.js';
@@ -250,9 +250,8 @@ function createTransferViews(parts) {
     parts.readingFetchView = new ReadingFetchView({
         requestReadingFetch: () => requestReadingFetch(fetchFromServer),
         fetchReadingFetchStatusOrNull,
-        loadReadingHistory: () => loadReadingHistory({
-            fetchReadingLogOrNull: () => fetchReadingLogOrNull(fetchFromServer), fetchKindleBooksOrNull, toLocalDay
-        }, session),
+        fetchReadingLogOrNull: () => fetchReadingLogOrNull(fetchFromServer),
+        assembleReadingHistory: log => assembleReadingHistory(log, { fetchKindleBooksOrNull, toLocalDay }, session),
         getNow
     });
     parts.legacyDataNoticeView = new LegacyDataNoticeView({

@@ -8,9 +8,9 @@ const STALE_CAPTURE_DAYS = 3;
  * @typedef {Object} ReadingFetchReportSource
  * @property {import('../domain/reading-fetch-status.js').ReadingFetchStatus|null} statusOrNull - 最後の取得の結果の記録。
  *     記録がないときと、読めなかったときは null
- * @property {import('./reading-history.js').LoadedReadingHistory|null} loadedOrNull - 読んだ控えと履歴。
+ * @property {import('./reading-history.js').ReadingLog|null} logOrNull - 読んだ控え。
  *     控えのフォルダがないときと、読めなかったときは null
- * @property {boolean} isLogUnreadable - 控えを読めなかったか。読めなかったときは、控えがあるかどうかが分からないので、控えについての知らせを出さない
+ * @property {boolean} isLogUnreadable - 控えのフォルダを読めなかったか。読めなかったときは、控えがあるかどうかが分からないので、控えについての知らせを出さない
  * @property {Date} now - 今の時刻
  * @property {function(Date): string} formatDateTime - 日時を、利用者に見せる形にする
  */
@@ -23,7 +23,7 @@ const STALE_CAPTURE_DAYS = 3;
  * @param {ReadingFetchReportSource} source
  * @returns {string[]} 知らせる文。知らせることがなければ空
  */
-function describeReadingFetchState({ statusOrNull, loadedOrNull, isLogUnreadable, now, formatDateTime }) {
+function describeReadingFetchState({ statusOrNull, logOrNull, isLogUnreadable, now, formatDateTime }) {
     const messages = [];
     const attemptedAt = statusOrNull === null ? null : formatDateTime(new Date(statusOrNull.attemptedAt));
     if (statusOrNull !== null && !statusOrNull.succeeded) {
@@ -35,7 +35,7 @@ function describeReadingFetchState({ statusOrNull, loadedOrNull, isLogUnreadable
     if (isLogUnreadable) {
         return messages;
     }
-    const snapshots = loadedOrNull === null ? [] : loadedOrNull.snapshots;
+    const snapshots = logOrNull === null ? [] : logOrNull.snapshots;
     if (statusOrNull !== null && statusOrNull.succeeded && !snapshots.some(snapshot => snapshot.captureId === statusOrNull.captureId)) {
         messages.push(
             `⚠️ 読書の記録は取得できていますが（${attemptedAt}）、その控えを、アプリから読めません。`
@@ -49,8 +49,8 @@ function describeReadingFetchState({ statusOrNull, loadedOrNull, isLogUnreadable
             + '毎日の取得（systemctl --user list-timers book-logs-reading.timer）が動いているかを確かめるか、「読書の記録を今すぐ取得」を押してください'
         );
     }
-    if (loadedOrNull !== null && loadedOrNull.otherNames.length > 0) {
-        messages.push(`ℹ️ 控えのフォルダ（data/reading-log/）に、控えでないファイルがあります（読んでいません）: ${loadedOrNull.otherNames.join('、')}`);
+    if (logOrNull !== null && logOrNull.otherNames.length > 0) {
+        messages.push(`ℹ️ 控えのフォルダ（data/reading-log/）に、控えでないファイルがあります（読んでいません）: ${logOrNull.otherNames.join('、')}`);
     }
     return messages;
 }
@@ -58,15 +58,16 @@ function describeReadingFetchState({ statusOrNull, loadedOrNull, isLogUnreadable
 /**
  * 取得が成功した直後に、控えた冊数と、読み進めていた本の冊数を知らせる文を作る。
  * @param {import('../domain/reading-fetch-status.js').ReadingFetchStatus} status - 成功の記録
- * @param {import('./reading-history.js').LoadedReadingHistory} loaded
+ * @param {import('./reading-history.js').ReadingLog} log - 読んだ控え
+ * @param {readonly import('../domain/reading-history.js').ReadingEntry[]} entries - その控えから組み立てた履歴
  * @returns {string|null} 知らせる文。記録の控えを、受け取った中に見つけられなければ null
  */
-function describeFetchedReadingOrNull(status, loaded) {
-    const snapshot = loaded.snapshots.find(candidate => candidate.captureId === status.captureId);
+function describeFetchedReadingOrNull(status, log, entries) {
+    const snapshot = log.snapshots.find(candidate => candidate.captureId === status.captureId);
     if (snapshot === undefined) {
         return null;
     }
-    const progressedCount = loaded.history.entries
+    const progressedCount = entries
         .filter(entry => entry.periodEndedAt === snapshot.fetchedAt && entry.fromPosition !== null).length;
     return `✅ 読書の記録を取得しました。${status.bookCount} 冊の位置を控え、前の控えから読み進めていた本は ${progressedCount} 冊でした`;
 }
