@@ -1,13 +1,17 @@
-"""Kindle の本の一覧を取得するスクリプトの起動。"""
+"""Kindle の本の一覧と、読書の記録を取得するスクリプトの起動。"""
 
 import subprocess
 import sys
 from pathlib import Path
 
 from server.domain.errors import KindleFetchInProgressError, KindleFetchLaunchError, KindleFetchLockUnavailableError
+from server.domain.kindle_fetch_kind import KindleFetchKind
 
-FETCH_ARGUMENTS = ("fetch", "--sign-in-if-needed")
-"""取得のスクリプトに渡す引数。一覧を取得し、サインインが要るときは、ブラウザの画面を出して利用者のサインインを待つ。
+SUBCOMMAND_BY_KIND = {KindleFetchKind.LIBRARY: "fetch", KindleFetchKind.READING: "fetch-reading"}
+"""取得の種類ごとの、取得のスクリプトに渡す最初の引数。"""
+
+SIGN_IN_IF_NEEDED_ARGUMENT = "--sign-in-if-needed"
+"""サインインが要るときに、ブラウザの画面を出して利用者のサインインを待たせる引数。
 
 画面からの求めで動かすので、画面の前に利用者がいる。"""
 
@@ -34,10 +38,13 @@ class KindleFetchProcess:
         """
         self._command_path = command_path
 
-    def run(self) -> bool:
-        """スクリプトを起動し、終わるまで待つ（利用者のサインインを待つ間も、待ち続ける）。
+    def run(self, kind: KindleFetchKind) -> bool:
+        """スクリプトを、取得の種類に合う引数で起動し、終わるまで待つ（利用者のサインインを待つ間も、待ち続ける）。
 
         待つ時間の上限は、ここでは持たない。スクリプトが、自分の制限時間で、起動したブラウザを止めて終わる。
+
+        Args:
+            kind: 取得するもの。
 
         Returns:
             スクリプトが終了コード 0 で終わったら True、それ以外なら False。
@@ -50,11 +57,13 @@ class KindleFetchProcess:
         try:
             # 入力を待って止まらないように、標準入力は渡さない
             completed = subprocess.run(
-                [str(self._command_path), *FETCH_ARGUMENTS], stdin=subprocess.DEVNULL, check=False
+                [str(self._command_path), SUBCOMMAND_BY_KIND[kind], SIGN_IN_IF_NEEDED_ARGUMENT],
+                stdin=subprocess.DEVNULL,
+                check=False,
             )
         except OSError as error:
             raise KindleFetchLaunchError(
-                f"Kindle の本の一覧を取得するスクリプト（{self._command_path}）を起動できません: {error}"
+                f"{kind.label}を取得するスクリプト（{self._command_path}）を起動できません: {error}"
             ) from error
         if completed.returncode == EXIT_CODE_SUCCESS:
             return True
@@ -70,7 +79,7 @@ class KindleFetchProcess:
             )
         # スクリプトが何も表示せずに終わっても（シグナルで止められたときなど）、失敗の手がかりが残るようにする
         print(
-            f"❌ Kindle の本の一覧を取得するスクリプトが、終了コード {completed.returncode} で終わりました",
+            f"❌ {kind.label}を取得するスクリプトが、終了コード {completed.returncode} で終わりました",
             file=sys.stderr,
             flush=True,
         )

@@ -49,6 +49,8 @@ FAKE_KINDLE_FETCH_COMMAND = Path(__file__).resolve().parents[1] / "fixtures" / "
 FAKE_KINDLE_FETCH_DIR_VARIABLE = "FAKE_KINDLE_FETCH_DIR"
 """代わりのスクリプトが、呼ばれた記録と終了コードのファイルを置くフォルダを読む環境変数。"""
 KINDLE_FETCH_MIN_INTERVAL_SECONDS = "60"
+READING_LOG_DIR_NAME = "reading-log"
+"""テストが渡す、控えのフォルダの名前。データベースのファイルと同じフォルダの中に置く。"""
 NEW_DATABASE_NOTICE = "新しく作ります"
 """データベースのファイルがない状態で起動したときに、標準出力へ出る知らせの一部。"""
 REACHABLE_FROM_OUTSIDE_WARNING = "この PC の外からも接続できる"
@@ -179,6 +181,8 @@ def _server_arguments(
         str(FAKE_KINDLE_FETCH_COMMAND),
         "--kindle-fetch-min-interval-seconds",
         KINDLE_FETCH_MIN_INTERVAL_SECONDS,
+        "--reading-log-dir",
+        str(database_path.parent / READING_LOG_DIR_NAME),
     ]
     if backup_dir is not None:
         arguments += ["--backup-dir", str(backup_dir), "--backup-keep", BACKUP_KEEP]
@@ -247,6 +251,7 @@ class TestParseOptions:
         assert options.kindle_fetch == KindleFetchOptions(
             command_path=FAKE_KINDLE_FETCH_COMMAND, min_interval_seconds=int(KINDLE_FETCH_MIN_INTERVAL_SECONDS)
         )
+        assert options.reading_log_dir == (tmp_path / READING_LOG_DIR_NAME).resolve()
 
     def test_backup_options_can_be_omitted_together(self, tmp_path: Path, static_root: Path) -> None:
         """バックアップの置き場所と残す数は、両方とも省ける（バックアップしない）。"""
@@ -264,12 +269,14 @@ class TestParseOptions:
         arguments = ["--port", PORT_CHOSEN_BY_OS, "--bind", LOOPBACK_HOST, "--database", "db.sqlite3"]
         arguments += ["--static-root", "static", "--kindle-fetch-command", "fetch.sh"]
         arguments += ["--kindle-fetch-min-interval-seconds", KINDLE_FETCH_MIN_INTERVAL_SECONDS]
+        arguments += ["--reading-log-dir", "data/reading-log"]
 
         options = parse_options(arguments)
 
         assert options.database_path == (tmp_path / "db.sqlite3").resolve()
         assert options.static_root == static_root.resolve()
         assert options.kindle_fetch.command_path == (tmp_path / "fetch.sh").resolve()
+        assert options.reading_log_dir == (tmp_path / "data" / "reading-log").resolve()
 
     @pytest.mark.parametrize(
         "missing_option",
@@ -280,8 +287,17 @@ class TestParseOptions:
             "--static-root",
             "--kindle-fetch-command",
             "--kindle-fetch-min-interval-seconds",
+            "--reading-log-dir",
         ],
-        ids=["port", "bind", "database", "static_root", "kindle_fetch_command", "kindle_fetch_min_interval_seconds"],
+        ids=[
+            "port",
+            "bind",
+            "database",
+            "static_root",
+            "kindle_fetch_command",
+            "kindle_fetch_min_interval_seconds",
+            "reading_log_dir",
+        ],
     )
     def test_missing_required_option_is_rejected(
         self, tmp_path: Path, static_root: Path, missing_option: str
@@ -531,6 +547,52 @@ class TestServerProcess:
         assert datetime.fromisoformat(result["startedAt"]).utcoffset() is not None
         assert second_request.value.code == HTTPStatus.TOO_MANY_REQUESTS
         assert (fake_command_dir / "calls").read_text(encoding="utf-8").splitlines() == ["fetch --sign-in-if-needed"]
+
+    def test_reading_fetch_request_runs_the_fetch_command_for_reading(
+        self,
+        launch_server: Callable[[list[str]], ServerProcess],
+        database_path: Path,
+        static_root: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """読書の記録の取得の求めを受けると、同じスクリプトを、読書の記録の取得の引数で 1 度起動する。続く本の一覧の取得は、間隔が空くまで断る（R-即時-1、R-即時-3）。"""
+        fake_command_dir = tmp_path / "fake-kindle-fetch"
+        fake_command_dir.mkdir()
+        (fake_command_dir / "exit-code").write_text("0", encoding="utf-8")
+        monkeypatch.setenv(FAKE_KINDLE_FETCH_DIR_VARIABLE, str(fake_command_dir))
+        server = launch_server(_server_arguments(database_path, static_root, None))
+        port = server.wait_for_started_port()
+
+        status, body = _request(port, "POST", "/api/reading-fetch", {})
+        with pytest.raises(urllib.error.HTTPError) as library_fetch_request:
+            _request(port, "POST", "/api/kindle-fetch", {})
+
+        assert (status, json.loads(body)["succeeded"]) == (HTTPStatus.OK, True)
+        assert library_fetch_request.value.code == HTTPStatus.TOO_MANY_REQUESTS
+        assert (fake_command_dir / "calls").read_text(encoding="utf-8").splitlines() == [
+            "fetch-reading --sign-in-if-needed"
+        ]
+
+    def test_reading_log_request_reads_the_folder_passed_by_argument(
+        self, launch_server: Callable[[list[str]], ServerProcess], database_path: Path, static_root: Path
+    ) -> None:
+        """控えの求めには、引数で渡したフォルダの中身を返す。フォルダがまだなければ 404 を返す（R-控え-6）。"""
+        reading_log_dir = database_path.parent / READING_LOG_DIR_NAME
+        server = launch_server(_server_arguments(database_path, static_root, None))
+        port = server.wait_for_started_port()
+
+        with pytest.raises(urllib.error.HTTPError) as request_before_first_fetch:
+            _request(port, "GET", "/api/reading-log")
+        reading_log_dir.mkdir()
+        (reading_log_dir / "20261230T153002Z-3f9a1c2e.snapshot.json").write_text("{}", encoding="utf-8")
+        status, body = _request(port, "GET", "/api/reading-log")
+
+        assert request_before_first_fetch.value.code == HTTPStatus.NOT_FOUND
+        assert (status, json.loads(body)) == (
+            HTTPStatus.OK,
+            {"files": [{"name": "20261230T153002Z-3f9a1c2e.snapshot.json", "text": "{}"}], "otherNames": []},
+        )
 
     def test_sigterm_exits_with_success_and_leaves_backup(
         self,

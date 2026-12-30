@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from server.domain.errors import InvalidStoredDataError
+from server.domain.reading_log import ReadingLogFiles
 from server.domain.stored_data import (
     LoadedSnapshot,
     SnapshotChanges,
@@ -297,7 +298,7 @@ def known_kindle_book_ids_to_json(book_ids: tuple[str, ...] | None) -> dict[str,
 
 
 def kindle_fetch_result_to_json(succeeded: bool, started_at: datetime) -> dict[str, Any]:
-    """Kindle の本の一覧の取得の結果を、応答の形にする。
+    """Kindle の本の一覧か、読書の記録の取得の結果を、応答の形にする。
 
     Args:
         succeeded: 取得に成功したか。
@@ -307,3 +308,18 @@ def kindle_fetch_result_to_json(succeeded: bool, started_at: datetime) -> dict[s
         `{"succeeded": 真偽, "startedAt": ISO 8601 の日時（ミリ秒まで）}`。
     """
     return {"succeeded": succeeded, "startedAt": started_at.isoformat(timespec="milliseconds")}
+
+
+def reading_log_files_to_json(reading_log_files: ReadingLogFiles) -> dict[str, Any]:
+    """読んだ位置の控えのフォルダの中身を、応答の形にする。
+
+    Args:
+        reading_log_files: 名前の形で分けた、フォルダの中身。
+
+    Returns:
+        `{"files": [{"name": 名前, "text": 中身}, …], "otherNames": [名前, …]}`。並びの順は、渡されたまま。
+    """
+    return {
+        "files": [{"name": file.name, "text": file.text} for file in reading_log_files.files],
+        "otherNames": list(reading_log_files.other_names),
+    }

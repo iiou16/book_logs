@@ -15,10 +15,12 @@ from pathlib import Path
 from types import FrameType
 
 from server.adapters.kindle_fetch_process import KindleFetchProcess
+from server.adapters.reading_log_folder import FileSystemReadingLogFolder
 from server.adapters.sqlite_backup import SqliteBackup
 from server.adapters.sqlite_library_store import SqliteLibraryStore
 from server.domain.errors import BookLogServerError, ServerStartError
 from server.usecases.kindle_fetch import KindleFetchService
+from server.usecases.reading_log import ReadingLogService
 from server.web.http_handler import ApiServices, create_request_handler_class
 
 EXIT_CODE_FAILURE = 1
@@ -47,11 +49,11 @@ class BackupOptions:
 
 @dataclass(frozen=True)
 class KindleFetchOptions:
-    """画面からの求めに応じた、Kindle の本の一覧の取得のしかた。
+    """画面からの求めに応じた、Kindle の本の一覧と、読書の記録の取得のしかた。
 
     Attributes:
-        command_path: 取得のスクリプト。
-        min_interval_seconds: 前の取得が終わってから、次の取得を始められるまでの秒数。0 以上。
+        command_path: 取得のスクリプト。2 つの取得で、同じものを使う。
+        min_interval_seconds: 前の取得（どちらの種類でも）が終わってから、次の取得を始められるまでの秒数。0 以上。
     """
 
     command_path: Path
@@ -68,7 +70,8 @@ class ServerOptions:
         database_path: データベースのファイル。
         static_root: 配るファイルの置き場所。
         backup: バックアップのしかた。バックアップしないなら None。
-        kindle_fetch: Kindle の本の一覧の取得のしかた。
+        kindle_fetch: Kindle の本の一覧と、読書の記録の取得のしかた。
+        reading_log_dir: 読んだ位置の控えのフォルダ。まだなくてもよい（1 度も取得していないとき）。
         allowed_host_names: この PC の中からの名前と待ち受けるアドレスのほかに、開くときに使ってよい名前。
     """
 
@@ -78,6 +81,7 @@ class ServerOptions:
     static_root: Path
     backup: BackupOptions | None
     kindle_fetch: KindleFetchOptions
+    reading_log_dir: Path
     allowed_host_names: frozenset[str]
 
 
@@ -98,14 +102,18 @@ def _create_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--backup-dir", type=Path, help="バックアップを置くフォルダ。--backup-keep と一緒に渡す")
     parser.add_argument("--backup-keep", type=int, help="残すバックアップの数")
     parser.add_argument(
-        "--kindle-fetch-command", type=Path, required=True, help="Kindle の本の一覧を取得するスクリプト"
+        "--kindle-fetch-command",
+        type=Path,
+        required=True,
+        help="Kindle の本の一覧と、読書の記録を取得するスクリプト",
     )
     parser.add_argument(
         "--kindle-fetch-min-interval-seconds",
         type=int,
         required=True,
-        help="前の Kindle の本の一覧の取得が終わってから、次の取得を始められるまでの秒数",
+        help="前の取得（Kindle の本の一覧か、読書の記録）が終わってから、次の取得を始められるまでの秒数",
     )
+    parser.add_argument("--reading-log-dir", type=Path, required=True, help="読んだ位置の控えのフォルダ")
     parser.add_argument(
         "--allow-host",
         action="append",
@@ -116,7 +124,7 @@ def _create_argument_parser() -> argparse.ArgumentParser:
 
 
 def _to_kindle_fetch_options(command_path: Path, min_interval_seconds: int) -> KindleFetchOptions:
-    """引数で受け取った、Kindle の本の一覧の取得のしかたを確かめる。
+    """引数で受け取った、Kindle の本の一覧と、読書の記録の取得のしかたを確かめる。
 
     Raises:
         ServerStartError: スクリプトのファイルがないとき、実行の権限がないとき、間隔が 0 未満のとき。
@@ -144,7 +152,7 @@ def parse_options(arguments: list[str]) -> ServerOptions:
         ServerStartError: 必要な引数がないとき、値が正しくないとき、
             バックアップの置き場所と残す数の片方だけがあるとき、残す数が 1 未満のとき、
             データベースかバックアップの置き場所が、配るファイルの置き場所の中にあるとき、
-            Kindle の本の一覧を取得するスクリプトのファイルがないか、実行の権限がないとき、取得の間隔が 0 未満のとき。
+            取得のスクリプトのファイルがないか、実行の権限がないとき、取得の間隔が 0 未満のとき。
     """
     parsed = _create_argument_parser().parse_args(arguments)
 
@@ -171,6 +179,7 @@ def parse_options(arguments: list[str]) -> ServerOptions:
         static_root=static_root,
         backup=None if backup_dir is None else BackupOptions(directory=backup_dir, keep_count=parsed.backup_keep),
         kindle_fetch=kindle_fetch,
+        reading_log_dir=parsed.reading_log_dir.expanduser().resolve(),
         allowed_host_names=frozenset(_normalize_host_name(name) for name in parsed.allow_host),
     )
 
@@ -244,12 +253,18 @@ def _get_now() -> datetime:
     return datetime.now(UTC)
 
 
-def _create_api_services(store: SqliteLibraryStore, kindle_fetch: KindleFetchOptions) -> ApiServices:
+def _create_api_services(store: SqliteLibraryStore, options: ServerOptions) -> ApiServices:
     """API が使う処理を作る。"""
+    kindle_fetch = options.kindle_fetch
     kindle_fetch_service = KindleFetchService(
         KindleFetchProcess(kindle_fetch.command_path), kindle_fetch.min_interval_seconds, time.monotonic
     )
-    return ApiServices(store=store, kindle_fetch=kindle_fetch_service, get_now=_get_now)
+    return ApiServices(
+        store=store,
+        kindle_fetch=kindle_fetch_service,
+        reading_log=ReadingLogService(FileSystemReadingLogFolder(options.reading_log_dir)),
+        get_now=_get_now,
+    )
 
 
 def run_server(options: ServerOptions) -> None:
@@ -280,7 +295,7 @@ def run_server(options: ServerOptions) -> None:
     _back_up(backup)
 
     handler_class = create_request_handler_class(
-        _create_api_services(store, options.kindle_fetch), options.static_root, _allowed_host_names(options)
+        _create_api_services(store, options), options.static_root, _allowed_host_names(options)
     )
     try:
         http_server = ThreadingHTTPServer((options.bind, options.port), handler_class)

@@ -38,16 +38,24 @@ class ServerStartError(BookLogServerError, RuntimeError):
 
 
 class KindleFetchInProgressError(BookLogServerError, RuntimeError):
-    """ほかの取得かサインインが動いている途中に、Kindle の本の一覧の取得を始めようとしたことを表す。"""
+    """ほかの取得かサインインが動いている途中に、Kindle の本の一覧か読書の記録の取得を始めようとしたことを表す。"""
 
 
 class KindleFetchTooSoonError(BookLogServerError, RuntimeError):
-    """前の Kindle の本の一覧の取得から、決めた間隔が空かないうちに、次の取得を始めようとしたことを表す。"""
+    """前の取得（Kindle の本の一覧か読書の記録）から、決めた間隔が空かないうちに、次の取得を始めようとしたことを表す。"""
 
 
 class KindleFetchLaunchError(BookLogServerError, RuntimeError):
-    """Kindle の本の一覧を取得するスクリプトを、起動できなかったことを表す。"""
+    """Kindle の本の一覧か読書の記録を取得するスクリプトを、起動できなかったことを表す。"""
 
 
 class KindleFetchLockUnavailableError(BookLogServerError, RuntimeError):
     """取得とサインインを同時に 1 つだけにする仕組み（flock コマンド）がないか、使えず、取得を始められなかったことを表す。"""
+
+
+class ReadingLogFolderNotFoundError(BookLogServerError, FileNotFoundError):
+    """読んだ位置の控えのフォルダが、まだないことを表す（1 度も取得していない）。"""
+
+
+class ReadingLogAccessError(BookLogServerError, RuntimeError):
+    """読んだ位置の控えのフォルダか、その中のファイルを、読めないことを表す。"""

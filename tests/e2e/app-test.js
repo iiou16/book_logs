@@ -22,6 +22,9 @@ const FAKE_KINDLE_FETCH_EXIT_CODE_FILE = 'exit-code';
 /** 取得と取得の間に空ける秒数。1 つのテストの間には過ぎない長さにして、続けて押した 2 回目が断られることを確かめられるようにする */
 const KINDLE_FETCH_MIN_INTERVAL_SECONDS = 3600;
 
+/** テストごとの一時フォルダの中の、読んだ位置の控えのフォルダの名前 */
+const READING_LOG_DIRECTORY_NAME = 'reading-log';
+
 /**
  * テスト用のサーバー。
  * @typedef {Object} AppServer
@@ -31,6 +34,7 @@ const KINDLE_FETCH_MIN_INTERVAL_SECONDS = 3600;
  * @property {(exitCode: number) => void} setKindleFetchExitCode - 画面からの求めでサーバーが起動する、
  *     取得のスクリプトの代わりの、終了コードを決める。決めなければ 0（成功）
  * @property {() => string[]} readKindleFetchCalls - 取得のスクリプトの代わりが呼ばれたときの引数を、呼ばれた順に返す
+ * @property {string} readingLogDirectory - サーバーが、読んだ位置の控えのフォルダとして読む場所。初めは、ない
  */
 
 /**
@@ -45,6 +49,7 @@ function startServer(databasePath, port, fakeKindleFetchDirectory) {
         '-m', 'server', '--port', String(port), '--bind', SERVER_BIND_ADDRESS,
         '--database', databasePath, '--static-root', REPOSITORY_ROOT,
         '--kindle-fetch-command', FAKE_KINDLE_FETCH_COMMAND,
+        '--reading-log-dir', path.join(fakeKindleFetchDirectory, READING_LOG_DIRECTORY_NAME),
         '--kindle-fetch-min-interval-seconds', String(KINDLE_FETCH_MIN_INTERVAL_SECONDS)
     ], {
         cwd: REPOSITORY_ROOT,
@@ -125,7 +130,8 @@ const test = baseTest.extend({
                 ({ serverProcess } = await startServer(nextDatabasePath(), port, directory));
             },
             setKindleFetchExitCode,
-            readKindleFetchCalls
+            readKindleFetchCalls,
+            readingLogDirectory: path.join(directory, READING_LOG_DIRECTORY_NAME)
         });
 
         await stopServer(serverProcess);

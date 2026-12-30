@@ -17,6 +17,7 @@ from typing import Any, Protocol
 
 import pytest
 
+from server.adapters.reading_log_folder import FileSystemReadingLogFolder
 from server.adapters.sqlite_library_store import SqliteLibraryStore
 from server.domain.errors import (
     DatabaseAccessError,
@@ -28,9 +29,12 @@ from server.domain.errors import (
     StoreConflictError,
     StoreNotInitializedError,
 )
+from server.domain.kindle_fetch_kind import KindleFetchKind
+from server.domain.reading_log import ReadingLogFolderEntry
 from server.domain.stored_data import LoadedSnapshot, SnapshotChanges, SnapshotImport, StoredSnapshot
 from server.usecases.kindle_fetch import KindleFetchService
-from server.usecases.ports import KindleFetchCommand, LibraryStore
+from server.usecases.ports import KindleFetchCommand, LibraryStore, ReadingLogFolder
+from server.usecases.reading_log import ReadingLogService
 from server.web.http_handler import (
     MAX_REQUEST_BODY_BYTES,
     ApiServices,
@@ -73,6 +77,11 @@ EMOJI = "\U0001f600"
 TOO_MANY_DIGITS = 5000
 """Python が、文字列から整数に読むのを断る桁数（既定の上限は 4300 桁）。"""
 KINDLE_FETCH_PATH = "/api/kindle-fetch"
+READING_FETCH_PATH = "/api/reading-fetch"
+READING_LOG_PATH = "/api/reading-log"
+FIRST_SNAPSHOT_NAME = "20261229T153002Z-0a1b2c3d.snapshot.json"
+FIRST_FOLLOWUP_NAME = "20261229T153002Z-0a1b2c3d.followup.json"
+SECOND_SNAPSHOT_NAME = "20261230T153002Z-3f9a1c2e.snapshot.json"
 KINDLE_FETCH_LAUNCH_FAILURE_MESSAGE = "取得のスクリプトを起動できません（テスト用の失敗）"
 KINDLE_FETCH_MIN_INTERVAL_SECONDS = 3600
 """テストの間には過ぎない、取得と取得の間隔。"""
@@ -144,16 +153,18 @@ class FakeKindleFetchCommand:
     def __init__(self, succeeded: bool) -> None:
         self._succeeded = succeeded
         self.run_count = 0
+        self.kinds: list[KindleFetchKind] = []
 
-    def run(self) -> bool:
+    def run(self, kind: KindleFetchKind) -> bool:
         self.run_count += 1
+        self.kinds.append(kind)
         return self._succeeded
 
 
 class UnlaunchableKindleFetchCommand:
     """起動できない取得の処理。"""
 
-    def run(self) -> bool:
+    def run(self, kind: KindleFetchKind) -> bool:
         raise KindleFetchLaunchError(KINDLE_FETCH_LAUNCH_FAILURE_MESSAGE)
 
 
@@ -163,7 +174,7 @@ class RejectedKindleFetchCommand:
     def __init__(self, rejection: Exception) -> None:
         self._rejection = rejection
 
-    def run(self) -> bool:
+    def run(self, kind: KindleFetchKind) -> bool:
         raise self._rejection
 
 
@@ -174,17 +185,33 @@ class BlockingKindleFetchCommand:
         self.started = threading.Event()
         self.release = threading.Event()
 
-    def run(self) -> bool:
+    def run(self, kind: KindleFetchKind) -> bool:
         self.started.set()
         assert self.release.wait(timeout=WAIT_TIMEOUT_SECONDS)
         return True
 
 
-def _api_services(library_store: LibraryStore, command: KindleFetchCommand, min_interval_seconds: int) -> ApiServices:
-    """API が使う部品を、決まった日時を返す時計で組み立てる。"""
+class EmptyReadingLogFolder:
+    """何も入っていない、控えのフォルダ。"""
+
+    def list_entries(self) -> tuple[ReadingLogFolderEntry, ...]:
+        return ()
+
+    def read_text(self, name: str) -> str:
+        raise AssertionError(f"空のフォルダのファイルは読めません: {name}")
+
+
+def _api_services(
+    library_store: LibraryStore,
+    command: KindleFetchCommand,
+    min_interval_seconds: int,
+    reading_log_folder: ReadingLogFolder | None = None,
+) -> ApiServices:
+    """API が使う部品を、決まった日時を返す時計で組み立てる。控えのフォルダを渡さなければ、空のフォルダにする。"""
     return ApiServices(
         store=library_store,
         kindle_fetch=KindleFetchService(command, min_interval_seconds, time.monotonic),
+        reading_log=ReadingLogService(EmptyReadingLogFolder() if reading_log_folder is None else reading_log_folder),
         get_now=lambda: KINDLE_FETCH_STARTED_AT,
     )
 
@@ -401,6 +428,36 @@ def start_kindle_fetch_server(
         command: KindleFetchCommand, min_interval_seconds: int = KINDLE_FETCH_MIN_INTERVAL_SECONDS
     ) -> ServerAddress:
         services = _api_services(store, command, min_interval_seconds)
+        return serve_handler_class(create_request_handler_class(services, static_root, ONLY_LOOPBACK_ADDRESS))
+
+    return start
+
+
+class StartReadingLogServer(Protocol):
+    """控えのフォルダを決めて、サーバーを立てる関数の形。"""
+
+    def __call__(self, reading_log_folder: ReadingLogFolder) -> ServerAddress:
+        """別スレッドでサーバーを立てる。
+
+        Args:
+            reading_log_folder: 控えの求めを受けたときに読むフォルダ。
+
+        Returns:
+            待ち受け先。
+        """
+        ...
+
+
+@pytest.fixture
+def start_reading_log_server(
+    serve_handler_class: Callable[[type[BookLogRequestHandler]], ServerAddress],
+    static_root: Path,
+    store: SqliteLibraryStore,
+) -> StartReadingLogServer:
+    """控えのフォルダを渡すと、別スレッドでサーバーを立てて待ち受け先を返す関数。"""
+
+    def start(reading_log_folder: ReadingLogFolder) -> ServerAddress:
+        services = _api_services(store, FakeKindleFetchCommand(succeeded=True), NO_INTERVAL, reading_log_folder)
         return serve_handler_class(create_request_handler_class(services, static_root, ONLY_LOOPBACK_ADDRESS))
 
     return start
@@ -817,7 +874,7 @@ class TestKindleFetch:
         assert response.status == HTTPStatus.OK
         assert response.json() == {"succeeded": succeeded, "startedAt": KINDLE_FETCH_STARTED_AT_TEXT}
         assert response.headers["Cache-Control"] == "no-store"
-        assert command.run_count == 1
+        assert command.kinds == [KindleFetchKind.LIBRARY]
 
     def test_second_fetch_within_the_interval_is_rejected_without_running(
         self, start_kindle_fetch_server: StartKindleFetchServer
@@ -953,6 +1010,310 @@ class TestKindleFetch:
 
         _assert_failure(response, HTTPStatus.METHOD_NOT_ALLOWED, "method_not_allowed")
         assert command.run_count == 0
+
+
+class TestReadingFetch:
+    """POST /api/reading-fetch。読書の記録を、画面からの求めで取得する。"""
+
+    @pytest.mark.parametrize("succeeded", [True, False], ids=["succeeded", "failed"])
+    def test_runs_the_reading_fetch_and_returns_whether_it_succeeded(
+        self, start_kindle_fetch_server: StartKindleFetchServer, succeeded: bool
+    ) -> None:
+        """読書の記録の取得を 1 度動かし、終わってから、本の一覧の取得と同じ形の答えを 200 で返す（R-即時-1）。"""
+        command = FakeKindleFetchCommand(succeeded)
+        api = start_kindle_fetch_server(command)
+
+        response = _send_json(api, "POST", READING_FETCH_PATH, {})
+
+        assert response.status == HTTPStatus.OK
+        assert response.json() == {"succeeded": succeeded, "startedAt": KINDLE_FETCH_STARTED_AT_TEXT}
+        assert response.headers["Cache-Control"] == "no-store"
+        assert command.kinds == [KindleFetchKind.READING]
+
+    @pytest.mark.parametrize(
+        ("first_path", "second_path"),
+        [
+            (KINDLE_FETCH_PATH, READING_FETCH_PATH),
+            (READING_FETCH_PATH, KINDLE_FETCH_PATH),
+            (READING_FETCH_PATH, READING_FETCH_PATH),
+        ],
+        ids=["本の一覧の後に読書の記録", "読書の記録の後に本の一覧", "読書の記録を続けて"],
+    )
+    def test_fetch_within_the_interval_of_either_fetch_is_rejected_without_running(
+        self, start_kindle_fetch_server: StartKindleFetchServer, first_path: str, second_path: str
+    ) -> None:
+        """間隔は 2 つの取得で合わせて数える。どちらかの取得から間隔が空いていない求めは、429 の kindle_fetch_too_soon で断る（R-即時-3）。"""
+        command = FakeKindleFetchCommand(succeeded=True)
+        api = start_kindle_fetch_server(command)
+        _send_json(api, "POST", first_path, {})
+
+        response = _send_json(api, "POST", second_path, {})
+
+        _assert_failure(response, HTTPStatus.TOO_MANY_REQUESTS, "kindle_fetch_too_soon")
+        assert command.run_count == 1
+
+    @pytest.mark.parametrize(
+        ("running_path", "rejected_path", "running_label"),
+        [
+            (KINDLE_FETCH_PATH, READING_FETCH_PATH, "Kindle の本の一覧"),
+            (READING_FETCH_PATH, KINDLE_FETCH_PATH, "読書の記録"),
+            (READING_FETCH_PATH, READING_FETCH_PATH, "読書の記録"),
+        ],
+        ids=["本の一覧の途中に読書の記録", "読書の記録の途中に本の一覧", "読書の記録の途中に読書の記録"],
+    )
+    def test_fetch_during_either_fetch_is_rejected_naming_the_running_one(
+        self,
+        start_kindle_fetch_server: StartKindleFetchServer,
+        running_path: str,
+        rejected_path: str,
+        running_label: str,
+    ) -> None:
+        """2 つの取得は、合わせて 1 度に 1 つだけ動かす。途中の求めは、409 の kindle_fetch_in_progress で、どちらの取得の途中かを返す（R-即時-3）。"""
+        command = BlockingKindleFetchCommand()
+        api = start_kindle_fetch_server(command, NO_INTERVAL)
+        first_responses: list[HttpResponse] = []
+        first_request = threading.Thread(
+            target=lambda: first_responses.append(_send_json(api, "POST", running_path, {}))
+        )
+        first_request.start()
+        try:
+            assert command.started.wait(timeout=WAIT_TIMEOUT_SECONDS)
+
+            response = _send_json(api, "POST", rejected_path, {})
+        finally:
+            command.release.set()
+            first_request.join(timeout=WAIT_TIMEOUT_SECONDS)
+
+        _assert_failure(response, HTTPStatus.CONFLICT, "kindle_fetch_in_progress")
+        assert response.json()["error"]["message"].startswith(f"{running_label}を取得している途中です")
+        assert [first_response.status for first_response in first_responses] == [HTTPStatus.OK]
+
+    @pytest.mark.parametrize(
+        ("error", "status", "code"),
+        [
+            (KindleFetchLaunchError("起動できません"), HTTPStatus.INTERNAL_SERVER_ERROR, "kindle_fetch_launch_error"),
+            (KindleFetchInProgressError("ほかの取得の途中です"), HTTPStatus.CONFLICT, "kindle_fetch_in_progress"),
+            (
+                KindleFetchLockUnavailableError("flock コマンドを入れてください"),
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                "kindle_fetch_lock_unavailable",
+            ),
+        ],
+        ids=["起動できない", "サーバーを通さない取得の途中", "flock がない"],
+    )
+    def test_failure_to_start_is_returned_with_the_same_status_and_code_as_the_library_fetch(
+        self, start_kindle_fetch_server: StartKindleFetchServer, error: Exception, status: HTTPStatus, code: str
+    ) -> None:
+        """取得を始められなかった理由は、本の一覧の取得と同じ状態の番号と code で、理由の文と一緒に返す（R-即時-1、R-即時-3）。"""
+        api = start_kindle_fetch_server(RejectedKindleFetchCommand(error))
+
+        response = _send_json(api, "POST", READING_FETCH_PATH, {})
+
+        _assert_failure(response, status, code)
+        assert response.json()["error"]["message"] == str(error)
+
+    def test_request_from_other_origin_is_forbidden_and_does_not_run(
+        self, start_kindle_fetch_server: StartKindleFetchServer
+    ) -> None:
+        """ほかのサイトのページからの求めは、403 で断り、取得を動かさない（R-即時-4）。"""
+        command = FakeKindleFetchCommand(succeeded=True)
+        api = start_kindle_fetch_server(command)
+
+        response = _send_json(api, "POST", READING_FETCH_PATH, {}, {"Origin": "http://evil.example"})
+
+        _assert_failure(response, HTTPStatus.FORBIDDEN, "forbidden_origin")
+        assert command.run_count == 0
+
+    def test_request_without_json_content_type_is_rejected_and_does_not_run(
+        self, start_kindle_fetch_server: StartKindleFetchServer
+    ) -> None:
+        """ほかのサイトのページが確かめの要求なしに送れる種類の本文は、415 で断り、取得を動かさない（R-即時-4）。"""
+        command = FakeKindleFetchCommand(succeeded=True)
+        api = start_kindle_fetch_server(command)
+
+        response = _send(api, "POST", READING_FETCH_PATH, b"{}", {"Content-Type": "text/plain"})
+
+        _assert_failure(response, HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "invalid_request")
+        assert command.run_count == 0
+
+    @pytest.mark.parametrize(
+        ("path", "label"),
+        [(KINDLE_FETCH_PATH, "Kindle の本の一覧"), (READING_FETCH_PATH, "読書の記録")],
+        ids=["本の一覧", "読書の記録"],
+    )
+    def test_request_from_another_device_is_forbidden_naming_the_rejected_fetch(
+        self,
+        serve_handler_class: Callable[[type[BookLogRequestHandler]], ServerAddress],
+        static_root: Path,
+        store: SqliteLibraryStore,
+        path: str,
+        label: str,
+    ) -> None:
+        """この PC の外の端末からの求めは、403 の forbidden_remote_client で、どちらの取得を断ったかを返し、取得を動かさない（R-即時-4）。"""
+        command = FakeKindleFetchCommand(succeeded=True)
+        services = _api_services(store, command, NO_INTERVAL)
+
+        class RequestFromAnotherDevice(create_request_handler_class(services, static_root, ONLY_LOOPBACK_ADDRESS)):  # type: ignore[misc]
+            """どの要求も、この PC の外の端末から届いたものとして扱う。"""
+
+            def setup(self) -> None:
+                super().setup()
+                self.client_address = (ADDRESS_OUTSIDE_THIS_PC, self.client_address[1])
+
+        api = serve_handler_class(RequestFromAnotherDevice)
+
+        response = _send_json(api, "POST", path, {})
+
+        _assert_failure(response, HTTPStatus.FORBIDDEN, "forbidden_remote_client")
+        assert response.json()["error"]["message"].startswith(f"{label}の取得は、")
+        assert command.run_count == 0
+
+    @pytest.mark.parametrize("method", ["GET", "PUT"])
+    def test_other_methods_are_not_allowed(
+        self, start_kindle_fetch_server: StartKindleFetchServer, method: str
+    ) -> None:
+        """POST のほかの方法は、405 で断り、取得を動かさない。"""
+        command = FakeKindleFetchCommand(succeeded=True)
+        api = start_kindle_fetch_server(command)
+        body = b"{}" if method != "GET" else None
+
+        response = _send(api, method, READING_FETCH_PATH, body, JSON_HEADERS if body is not None else None)
+
+        _assert_failure(response, HTTPStatus.METHOD_NOT_ALLOWED, "method_not_allowed")
+        assert command.run_count == 0
+
+
+class TestGetReadingLog:
+    """GET /api/reading-log。この PC の中の控えのフォルダのファイルを、まとめて返す。"""
+
+    def test_returns_log_files_in_name_order_with_their_text_as_is(
+        self, start_reading_log_server: StartReadingLogServer, tmp_path: Path
+    ) -> None:
+        """名前が控えか取得の後の記録の形に合うファイルを、名前の順に、中身を読み解かずにそのまま返す（R-控え-6）。"""
+        folder = tmp_path / "reading-log"
+        folder.mkdir()
+        (folder / SECOND_SNAPSHOT_NAME).write_bytes(b"JSON \xe3\x81\xa7\xe3\x81\xaa\xe3\x81\x84\r\n")
+        (folder / FIRST_SNAPSHOT_NAME).write_bytes(b'{ "books": [],\n  "x": 1 }\n')
+        (folder / FIRST_FOLLOWUP_NAME).write_bytes(b"")
+        api = start_reading_log_server(FileSystemReadingLogFolder(folder))
+
+        response = _send(api, "GET", READING_LOG_PATH)
+
+        assert response.status == HTTPStatus.OK
+        assert response.json() == {
+            "files": [
+                {"name": FIRST_FOLLOWUP_NAME, "text": ""},
+                {"name": FIRST_SNAPSHOT_NAME, "text": '{ "books": [],\n  "x": 1 }\n'},
+                {"name": SECOND_SNAPSHOT_NAME, "text": "JSON でない\r\n"},
+            ],
+            "otherNames": [],
+        }
+        assert response.headers["Cache-Control"] == "no-store"
+
+    def test_other_names_are_listed_without_text_and_hidden_names_are_left_out(
+        self, start_reading_log_server: StartReadingLogServer, tmp_path: Path
+    ) -> None:
+        """形に合わない名前のファイルと、フォルダの名前は、otherNames に入れる。`.` で始まる名前は、どちらにも入れない。"""
+        folder = tmp_path / "reading-log"
+        folder.mkdir()
+        (folder / FIRST_SNAPSHOT_NAME).write_text("{}", encoding="utf-8")
+        (folder / "notes.txt").write_text("控えではない", encoding="utf-8")
+        (folder / "20261230T153002Z-3f9a1c2e.snapshot (conflict).json").write_text("{}", encoding="utf-8")
+        (folder / "archive").mkdir()
+        (folder / SECOND_SNAPSHOT_NAME).mkdir()
+        (folder / f".{FIRST_FOLLOWUP_NAME}.tmp").write_text("{", encoding="utf-8")
+        (folder / ".hidden-folder").mkdir()
+        api = start_reading_log_server(FileSystemReadingLogFolder(folder))
+
+        response = _send(api, "GET", READING_LOG_PATH)
+
+        assert response.json() == {
+            "files": [{"name": FIRST_SNAPSHOT_NAME, "text": "{}"}],
+            "otherNames": [
+                "20261230T153002Z-3f9a1c2e.snapshot (conflict).json",
+                SECOND_SNAPSHOT_NAME,
+                "archive",
+                "notes.txt",
+            ],
+        }
+
+    def test_empty_folder_returns_empty_lists(
+        self, start_reading_log_server: StartReadingLogServer, tmp_path: Path
+    ) -> None:
+        """フォルダがあって空なら、空の配列を 200 で返す。"""
+        folder = tmp_path / "reading-log"
+        folder.mkdir()
+        api = start_reading_log_server(FileSystemReadingLogFolder(folder))
+
+        response = _send(api, "GET", READING_LOG_PATH)
+
+        assert (response.status, response.json()) == (HTTPStatus.OK, {"files": [], "otherNames": []})
+
+    def test_missing_folder_is_not_found(
+        self, start_reading_log_server: StartReadingLogServer, tmp_path: Path
+    ) -> None:
+        """フォルダがなければ（1 度も取得していない）、404 の reading_log_not_found を返す。"""
+        api = start_reading_log_server(FileSystemReadingLogFolder(tmp_path / "reading-log"))
+
+        response = _send(api, "GET", READING_LOG_PATH)
+
+        _assert_failure(response, HTTPStatus.NOT_FOUND, "reading_log_not_found")
+
+    def test_log_file_that_is_not_utf8_fails_the_whole_request_naming_the_file(
+        self, start_reading_log_server: StartReadingLogServer, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """UTF-8 として読めない控えがあれば、読めたものだけを返さずに、500 の reading_log_error で、ファイルの名前を返す。"""
+        folder = tmp_path / "reading-log"
+        folder.mkdir()
+        (folder / FIRST_SNAPSHOT_NAME).write_text("{}", encoding="utf-8")
+        (folder / SECOND_SNAPSHOT_NAME).write_bytes(b"\xff\xfe")
+        api = start_reading_log_server(FileSystemReadingLogFolder(folder))
+
+        response = _send(api, "GET", READING_LOG_PATH)
+
+        _assert_failure(response, HTTPStatus.INTERNAL_SERVER_ERROR, "reading_log_error")
+        assert SECOND_SNAPSHOT_NAME in response.json()["error"]["message"]
+        assert TRACEBACK_HEADER in capsys.readouterr().err
+
+    def test_folder_that_cannot_be_read_is_a_server_error(
+        self, start_reading_log_server: StartReadingLogServer, tmp_path: Path
+    ) -> None:
+        """フォルダの場所にあるものがフォルダでなければ、500 の reading_log_error で、場所を返す。"""
+        not_a_folder = tmp_path / "reading-log"
+        not_a_folder.write_text("フォルダではない", encoding="utf-8")
+        api = start_reading_log_server(FileSystemReadingLogFolder(not_a_folder))
+
+        response = _send(api, "GET", READING_LOG_PATH)
+
+        _assert_failure(response, HTTPStatus.INTERNAL_SERVER_ERROR, "reading_log_error")
+        assert str(not_a_folder) in response.json()["error"]["message"]
+
+    def test_request_from_other_origin_is_forbidden(self, start_reading_log_server: StartReadingLogServer) -> None:
+        """ほかのサイトのページからの求めは、ほかの読み込みの API と同じく、403 で断る。"""
+        api = start_reading_log_server(EmptyReadingLogFolder())
+
+        response = _send(api, "GET", READING_LOG_PATH, headers={"Origin": "http://evil.example"})
+
+        _assert_failure(response, HTTPStatus.FORBIDDEN, "forbidden_origin")
+
+    def test_request_with_forbidden_host_is_rejected(self, start_reading_log_server: StartReadingLogServer) -> None:
+        """許していない名前で開かれた求めは、ほかの読み込みの API と同じく、403 の forbidden_host で断る。"""
+        api = start_reading_log_server(EmptyReadingLogFolder())
+
+        response = _send_raw(api, "GET", READING_LOG_PATH, host=FORBIDDEN_HOST_NAME)
+
+        _assert_failure(response, HTTPStatus.FORBIDDEN, "forbidden_host")
+
+    @pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
+    def test_other_methods_are_not_allowed(
+        self, start_reading_log_server: StartReadingLogServer, method: str
+    ) -> None:
+        """GET のほかの方法は、405 で断る。"""
+        api = start_reading_log_server(EmptyReadingLogFolder())
+
+        response = _send(api, method, READING_LOG_PATH, b"{}", JSON_HEADERS)
+
+        _assert_failure(response, HTTPStatus.METHOD_NOT_ALLOWED, "method_not_allowed")
 
 
 class TestIsLocalClient:
@@ -1698,10 +2059,21 @@ class TestRouting:
             ("GET", "/api/import"),
             ("PUT", "/api/import"),
             ("POST", "/api/known-kindle-book-ids"),
+            ("GET", "/api/reading-fetch"),
+            ("POST", "/api/reading-log"),
             ("DELETE", "/api/library"),
             ("PATCH", "/api/library"),
         ],
-        ids=["post_library", "get_import", "put_import", "post_known_ids", "delete_library", "patch_library"],
+        ids=[
+            "post_library",
+            "get_import",
+            "put_import",
+            "post_known_ids",
+            "get_reading_fetch",
+            "post_reading_log",
+            "delete_library",
+            "patch_library",
+        ],
     )
     def test_unsupported_method_is_method_not_allowed(
         self, empty_api: ServerAddress, method: str, path: str
