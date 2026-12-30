@@ -76,12 +76,47 @@ test('項目を選ぶと、どの本棚にも入っていない本だけを出�
     await openUnshelvedList(page, { bookshelves: [SIX_BOOK_SHELF] }, { enableSeriesGrouping: false });
 
     expect(await readListedBookIds(page)).toEqual(UNSHELVED_BOOK_IDS);
-    await expect(page.locator('#view-static-page')).toBeHidden();
     await page.locator('#search-input').fill('星座');
     expect(await readListedBookIds(page)).toEqual(['B000000011', 'B000000012', 'B000000013']);
     await page.locator('#search-input').fill('');
     await page.locator('#sort-order').selectOption('title');
     expect(await readListedBookIds(page)).toEqual(['B000000008', 'B000000013', 'B000000012', 'B000000011', 'B000000007']);
+});
+
+test('公開する本棚から切り替えると、共有ページを開くボタンを隠す', async ({ page }) => {
+    await openUnshelvedList(page, { bookshelves: [{ ...SIX_BOOK_SHELF, isPublic: true }] }, {});
+    await page.locator('#bookshelf-selector').selectOption(SIX_BOOK_SHELF.id);
+    await expect(page.locator('#view-static-page')).toBeVisible();
+
+    await page.locator('#bookshelf-selector').selectOption(UNSHELVED_VALUE);
+
+    await expect(page.locator('#view-static-page')).toBeHidden();
+});
+
+test('表示している間に本を足すと、足した本が一覧に出て、項目の冊数が増える', async ({ page }) => {
+    await page.route('https://www.googleapis.com/**', route => route.abort());
+    await openUnshelvedList(page, { bookshelves: [SIX_BOOK_SHELF] }, { enableSeriesGrouping: false });
+
+    await page.locator('#add-book-manually').click();
+    await page.locator('#manual-asin').fill('B0NEWBOOK1');
+    await page.locator('#manual-title').fill('足した本');
+    await page.locator('#manual-authors').fill('著者Z');
+    await page.locator('#add-manually').click();
+
+    await expect(page.locator('#bookshelf-selector option:checked')).toHaveText('📭 どの本棚にも入っていない本（6冊）');
+    await expect(page.locator('#bookshelf .book-item[data-book-id="B0NEWBOOK1"]')).toHaveCount(1);
+    await expect(page.locator('#bookshelf-selector')).toHaveValue(UNSHELVED_VALUE);
+});
+
+test('蔵書ファイルに、ID が「全ての本」の値と同じ本棚があっても、全ての本の一覧は、すべての本を出す', async ({ page }) => {
+    const library = JSON.parse(fs.readFileSync(FIXTURE_LIBRARY_PATH, 'utf8'));
+    await serveLibraryJson(page, { ...library, bookshelves: [{ id: 'all', name: '棚', books: ['B000000006'] }] });
+    await page.goto('/');
+    await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
+
+    await reloadWithConfig(page, { enableSeriesGrouping: false }, FIXTURE_BOOK_COUNT);
+
+    await expect(page.locator('#bookshelf .book-item')).toHaveCount(FIXTURE_BOOK_COUNT);
 });
 
 test('一覧の本を本棚に入れると、一覧から消え、項目の冊数が減り、ページは変わらない', async ({ page }) => {
@@ -176,12 +211,12 @@ test('ほかの一覧に切り替えると、ないことの知らせを消す',
 });
 
 test('シリーズをまとめる表示では、本棚に入っていない巻だけをまとめ、1 巻だけ残ったシリーズは本として出す', async ({ page }) => {
-    const partlyShelved = { id: 'shelf1', name: '棚', books: ['B000000001', 'B000000002', 'B000000011'] };
+    const partlyShelved = { id: 'shelf1', name: '棚', books: ['B000000001', 'B000000011'] };
     await openUnshelvedList(page, { bookshelves: [partlyShelved] }, { enableSeriesGrouping: true });
 
     const seriesCard = page.locator('#bookshelf .series-item', { hasText: '星座の本' });
     await expect(seriesCard.locator('.series-badge')).toHaveText('全2巻');
-    await expect(page.locator('#bookshelf .book-item[data-book-id="B000000003"]')).toHaveCount(1);
+    await expect(page.locator('#bookshelf .book-item[data-book-id="B000000002"]')).toHaveCount(1);
     await expect(page.locator('#bookshelf .series-item', { hasText: '冒険譚' })).toHaveCount(0);
 });
 

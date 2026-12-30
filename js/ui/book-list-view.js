@@ -146,10 +146,13 @@ class BookListView {
 
     /**
      * 表示している本棚で、一覧に出せる本の ID を返す。
-     * @returns {readonly string[]|null} 全ての本を出すときは、本で絞り込まないことを表す null
+     * @returns {readonly string[]|null} 全ての本を出すときと、表示していた本棚がなくなっているときは、本で絞り込まないことを表す null
      */
     findListableBookIdsOrNull() {
         const { bookshelves } = this.session.userData;
+        if (this.currentBookshelfId === ALL_BOOKS_BOOKSHELF_ID) {
+            return null;
+        }
         if (this.currentBookshelfId === UNSHELVED_BOOKS_BOOKSHELF_ID) {
             return selectUnshelvedBooks(this.getLibraryView().books, bookshelves).map(book => book.bookId);
         }
@@ -175,7 +178,7 @@ class BookListView {
 
     /**
      * 一覧に出す本を選び直し、今のページのまま表示する。本が減って今のページがなくなったら、最後のページを表示する。
-     * 一覧の本を続けて操作している途中で、本が一覧から抜けるときに使う。
+     * 本棚の中身が変わって一覧の本が増減しても、見ていたページの続きから操作できるようにするときに使う。
      */
     refreshKeepingPage() {
         this.selectBooks();
