@@ -286,6 +286,23 @@ describe('scripts/fetch-kindle-library.sh: 取得とサインインのロック'
         assert.equal(fs.existsSync(path.join(root, READING_STATUS_FILE)), false);
     });
 
+    test('ほかの取得の途中ではないのにロックできなければ、「途中」とは答えず、何も記録せずに、終了コード 69 で終わる', t => {
+        const root = createScriptCopy(t);
+        const binDir = path.join(root, 'bin-with-failing-flock');
+        fs.mkdirSync(binDir);
+        // ロックを使えない場所のときと同じく、競合の終了コードではない失敗で終わる flock
+        fs.writeFileSync(path.join(binDir, 'flock'), '#!/bin/bash\nexit 1\n', { mode: 0o755 });
+
+        const result = spawnSync('bash', [path.join(root, 'scripts', 'fetch-kindle-library.sh'), 'fetch-reading'], {
+            env: { PATH: `${binDir}:${process.env.PATH}`, HOME: path.join(root, 'home') }, encoding: 'utf8'
+        });
+
+        assert.equal(result.status, EXIT_CODE_LOCK_UNAVAILABLE);
+        assert.match(result.stderr, /ロックできません（flock の終了コード 1）/);
+        assert.doesNotMatch(result.stderr, /ほかの取得かサインインの途中/);
+        assert.equal(fs.existsSync(path.join(root, READING_STATUS_FILE)), false);
+    });
+
     test('取得のスクリプトは、ロックを引き継いで動く（入口だけが止められても、ロックが外れない）', t => {
         const root = createScriptCopy(t);
         const nodeBin = path.join(root, 'lock-checking-node');

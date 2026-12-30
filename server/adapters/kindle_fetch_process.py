@@ -15,7 +15,7 @@ EXIT_CODE_SUCCESS = 0
 EXIT_CODE_BUSY = 75
 """スクリプトが、ほかの取得かサインインの途中で、断られたときに返す終了コード。"""
 EXIT_CODE_LOCK_UNAVAILABLE = 69
-"""スクリプトが、取得とサインインを同時に 1 つだけにする仕組み（flock コマンド）がないときに返す終了コード。"""
+"""スクリプトが、取得とサインインを同時に 1 つだけにする仕組み（flock コマンド）がないか、使えないときに返す終了コード。"""
 
 
 class KindleFetchProcess:
@@ -44,7 +44,7 @@ class KindleFetchProcess:
         Raises:
             KindleFetchLaunchError: スクリプトを起動できなかったとき（ファイルがない、実行できない、など）。
             KindleFetchInProgressError: スクリプトが、ほかの取得かサインインの途中で、断られたとき。
-            KindleFetchLockUnavailableError: flock コマンドがなく、スクリプトが取得を始められなかったとき。
+            KindleFetchLockUnavailableError: flock コマンドがないか、ロックを使えず、スクリプトが取得を始められなかったとき。
         """
         try:
             # 入力を待って止まらないように、標準入力は渡さない
@@ -64,7 +64,8 @@ class KindleFetchProcess:
             )
         if completed.returncode == EXIT_CODE_LOCK_UNAVAILABLE:
             raise KindleFetchLockUnavailableError(
-                "flock コマンドが見つからないので、取得を始められません。util-linux を入れてから、サーバーを起動し直してください"
+                "取得とサインインを同時に 1 つだけにする仕組み（flock コマンド）を使えないので、取得を始められません。"
+                "flock コマンド（util-linux）が入っているかと、サーバーの表示に出た理由を確かめてください"
             )
         # スクリプトが何も表示せずに終わっても（シグナルで止められたときなど）、失敗の手がかりが残るようにする
         print(

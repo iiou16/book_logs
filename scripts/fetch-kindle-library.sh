@@ -17,7 +17,7 @@
 #                                                    # サインインが要るときは、サインインを待ってから、取得を続ける
 #
 # login・fetch・fetch-reading は、同時に 1 つだけ動く（同じプロファイルを、2 つのブラウザで同時には使えない）。
-# ほかが動いている間に始めると、何も記録せずに、終了コード 75 で終わる。flock コマンドがなければ、終了コード 69 で終わる
+# ほかが動いている間に始めると、何も記録せずに、終了コード 75 で終わる。flock コマンドがないか、ロックを使えなければ、終了コード 69 で終わる
 #
 # fetch は、全体（ブラウザの起動から終了まで。サインインを待つ時間も含む）が KINDLE_FETCH_TIME_LIMIT_SECONDS 秒のうちに
 # 終わらなければ、失敗を記録し、起動したブラウザを止めて、終了コード 1 で終わる。fetch-reading にも、同じ制限時間がかかる
@@ -82,7 +82,7 @@ REQUIRED_NODE_MAJOR=22
 EXIT_CODE_INVALID_ARGUMENTS=2
 # ほかの取得かサインインの途中で、断られたときの終了コード（sysexits.h の EX_TEMPFAIL）。間をあければ、やり直せる
 EXIT_CODE_BUSY=75
-# ロックを取る仕組み（flock コマンド）がないときの終了コード（sysexits.h の EX_UNAVAILABLE）
+# ロックを取る仕組み（flock コマンド）がないか、使えないときの終了コード（sysexits.h の EX_UNAVAILABLE）
 EXIT_CODE_LOCK_UNAVAILABLE=69
 
 # login のほかは、失敗を記録する対象にする。引数を書き間違えた呼び出しも、取得のつもりかもしれないので、対象に入る
@@ -114,9 +114,15 @@ mkdir -p data
 # ロックのファイルは、開いたまま、この後に起動する node に引き継ぐ。このシェルだけが止められて、node が残ったときに、
 # 次の取得が始まって、残ったほうと記録を書き合わないようにするためである。node が起動するブラウザには、引き継がれない
 exec 9>"$LOCK_FILE"
-if ! flock --nonblock 9; then
+LOCK_STATUS=0
+flock --nonblock --conflict-exit-code "$EXIT_CODE_BUSY" 9 || LOCK_STATUS=$?
+if [ "$LOCK_STATUS" -eq "$EXIT_CODE_BUSY" ]; then
     echo "❌ ほかの取得かサインインの途中です。終わってから、もう一度実行してください" >&2
     exit "$EXIT_CODE_BUSY"
+elif [ "$LOCK_STATUS" -ne 0 ]; then
+    # ほかの取得の途中ではないのに「途中」と答えると、いつまでも取得できない理由が分からなくなるので、分けて知らせる
+    echo "❌ $LOCK_FILE をロックできません（flock の終了コード $LOCK_STATUS）。data フォルダが、ロックを使えない場所にないかを確かめてください" >&2
+    exit "$EXIT_CODE_LOCK_UNAVAILABLE"
 fi
 
 # 読んだ位置の取得の結果を、知らせの控えに足す。--deliver を付けると、Slack へ送る。
@@ -138,7 +144,7 @@ if [ "$IS_READING" = true ] && [[ "$SLACK_WEBHOOK_URL" =~ $SLACK_WEBHOOK_URL_PAT
 fi
 
 # ローカルサーバーから呼ばれたときは、ここの表示を利用者が見ていないので、node に任せられない失敗も、アプリの画面で気づけるように記録する。
-# 記録の形は js/domain/kindle-fetch-status.js に合わせる。
+# 記録の形は、一覧の取得は js/domain/kindle-fetch-status.js に、読んだ位置の取得は js/domain/reading-fetch-status.js に合わせる。
 # 理由の文には、引用符や環境ごとの値を入れない。記録が JSON として読めなくなるためである
 record_failure() {
     if [ "$IS_READING" = true ]; then

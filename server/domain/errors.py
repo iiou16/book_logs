@@ -50,4 +50,4 @@ class KindleFetchLaunchError(BookLogServerError, RuntimeError):
 
 
 class KindleFetchLockUnavailableError(BookLogServerError, RuntimeError):
-    """取得とサインインを同時に 1 つだけにする仕組み（flock コマンド）がなく、取得を始められなかったことを表す。"""
+    """取得とサインインを同時に 1 つだけにする仕組み（flock コマンド）がないか、使えず、取得を始められなかったことを表す。"""
