@@ -49,6 +49,7 @@ SHUTDOWN_POLL_INTERVAL_SECONDS = 0.01
 JSON_HEADERS = {"Content-Type": "application/json"}
 STATIC_FILE_CONTENT = "<!doctype html><title>本棚</title>"
 FILE_ABOVE_STATIC_ROOT_CONTENT = "配ってはいけない中身"
+HIDDEN_FILE_CONTENT = "SECRET_VALUE=do-not-serve"
 INTERNAL_FAILURE_DETAIL = "internal-detail-that-must-not-leak"
 ONLY_LOOPBACK_ADDRESS = frozenset({LOOPBACK_HOST})
 LOOPBACK_HOST_NAMES = frozenset({LOOPBACK_HOST, "localhost", "::1"})
@@ -1953,6 +1954,27 @@ class TestStaticFiles:
 
         assert response.status == HTTPStatus.NOT_FOUND
         assert FILE_ABOVE_STATIC_ROOT_CONTENT not in response.body.decode("utf-8")
+
+    @pytest.mark.parametrize("method", ["GET", "HEAD"])
+    @pytest.mark.parametrize(
+        "path",
+        ["/.env", "/%2Eenv", "/.git/config", "/js/.hidden.js"],
+        ids=["dot_file", "encoded_dot", "file_in_dot_folder", "dot_file_in_subfolder"],
+    )
+    def test_file_with_name_starting_with_dot_is_not_served(
+        self, empty_api: ServerAddress, static_root: Path, method: str, path: str
+    ) -> None:
+        """`.` で始まる名前のファイル（秘密の値が入る `.env` など）は、あっても配らず、ないファイルと同じ 404 を返す。"""
+        (static_root / ".env").write_text(HIDDEN_FILE_CONTENT, encoding="utf-8")
+        (static_root / ".git").mkdir()
+        (static_root / ".git" / "config").write_text(HIDDEN_FILE_CONTENT, encoding="utf-8")
+        (static_root / "js" / ".hidden.js").write_text(HIDDEN_FILE_CONTENT, encoding="utf-8")
+
+        response = _send_raw(empty_api, method, path)
+
+        assert response.status == HTTPStatus.NOT_FOUND
+        assert HIDDEN_FILE_CONTENT not in response.body.decode("utf-8")
+        assert response.headers.get_all("Cache-Control") == ["no-cache"]
 
     def test_write_to_static_path_is_rejected_as_unknown_endpoint(
         self, empty_api: ServerAddress, static_root: Path

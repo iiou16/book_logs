@@ -10,7 +10,7 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from server.adapters.json_payload import (
     kindle_fetch_result_to_json,
@@ -44,6 +44,8 @@ from server.web.host_check import (
 )
 
 API_PATH_PREFIX = "/api/"
+HIDDEN_NAME_PREFIX = "."
+"""配らないファイルとフォルダの、名前の始まり（`.env`、`.git` など）。"""
 LIBRARY_PATH = "/api/library"
 IMPORT_PATH = "/api/import"
 KNOWN_KINDLE_BOOK_IDS_PATH = "/api/known-kindle-book-ids"
@@ -194,7 +196,7 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
             return
         host_check = self._check_host_and_log_rejection()
         if host_check.is_allowed:
-            self._serve_static_file(super().do_GET)
+            self._serve_static_file(self._hidden_file_not_found if self._is_hidden_file_request() else super().do_GET)
         else:
             self._send_forbidden_host_page(host_check, include_body=True)
 
@@ -202,7 +204,7 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
         """HEAD の要求を受ける。ファイルの配信だけが受け付ける。"""
         host_check = self._check_host_and_log_rejection()
         if host_check.is_allowed:
-            self._serve_static_file(super().do_HEAD)
+            self._serve_static_file(self._hidden_file_not_found if self._is_hidden_file_request() else super().do_HEAD)
         else:
             self._send_forbidden_host_page(host_check, include_body=False)
 
@@ -236,6 +238,17 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
 
     def _request_path(self) -> str:
         return urlsplit(self.path).path
+
+    def _is_hidden_file_request(self) -> bool:
+        """求められた場所に、`.` で始まる名前（`.env`、`.git` など）が含まれるかを返す。
+
+        配る元のフォルダには、設定のファイル（秘密の値が入る）や、Git の管理の情報がある。アプリは、それらを読まないので、配らない。
+        """
+        return any(part.startswith(HIDDEN_NAME_PREFIX) for part in unquote(self._request_path()).split("/"))
+
+    def _hidden_file_not_found(self) -> None:
+        """`.` で始まる名前のファイルは、あるかどうかも教えずに、ないファイルと同じ 404 を返す。"""
+        self.send_error(HTTPStatus.NOT_FOUND, "File not found")
 
     def _is_api_request(self) -> bool:
         return self._request_path().startswith(API_PATH_PREFIX)
