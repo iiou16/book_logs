@@ -386,13 +386,25 @@ describe('saveFetchedBooks', () => {
         const files = createFiles(t);
         const { entries } = parseOwnershipBatch(createResponseText(2, [createItem(1), createItem(2)]));
 
-        const bookCount = await saveFetchedBooks(files, async () => entries, ATTEMPTED_AT);
+        const saved = await saveFetchedBooks(files, async () => ({ entries, notices: [] }), ATTEMPTED_AT);
 
-        assert.equal(bookCount, 2);
+        assert.deepEqual(saved, { bookCount: 2, notices: [] });
         assert.deepEqual(JSON.parse(fs.readFileSync(files.booksFile, 'utf8')), entries);
         assert.deepEqual(JSON.parse(fs.readFileSync(files.statusFile, 'utf8')), {
-            attemptedAt: '2026-12-24T04:00:00.000Z', succeeded: true, bookCount: 2, errorMessage: null
+            attemptedAt: '2026-12-24T04:00:00.000Z', succeeded: true, bookCount: 2, errorMessage: null, notices: []
         });
+    });
+
+    test('取得の中でできなかったことの知らせを、成功の記録に書いて、返す', async t => {
+        const files = createFiles(t);
+        const { entries } = parseOwnershipBatch(createResponseText(1, [createItem(1)]));
+
+        const saved = await saveFetchedBooks(files, async () => ({ entries, notices: ['値を受け取れませんでした'] }), ATTEMPTED_AT);
+
+        assert.deepEqual(saved.notices, ['値を受け取れませんでした']);
+        const status = JSON.parse(fs.readFileSync(files.statusFile, 'utf8'));
+        assert.equal(status.succeeded, true);
+        assert.deepEqual(status.notices, ['値を受け取れませんでした']);
     });
 
     test('取得に失敗したら、理由の 1 行目を記録し、前の一覧を残して、元の例外を投げる', async t => {
@@ -407,7 +419,7 @@ describe('saveFetchedBooks', () => {
         assert.equal(fs.readFileSync(files.booksFile, 'utf8'), '["前の一覧"]');
         assert.deepEqual(JSON.parse(fs.readFileSync(files.statusFile, 'utf8')), {
             attemptedAt: '2026-12-24T04:00:00.000Z', succeeded: false, bookCount: null,
-            errorMessage: 'サインインの期限が切れています'
+            errorMessage: 'サインインの期限が切れています', notices: []
         });
     });
 
@@ -419,7 +431,7 @@ describe('saveFetchedBooks', () => {
 
         await saveFetchedBooks(files, async previousEntries => {
             received.push(previousEntries);
-            return previousEntries;
+            return { entries: previousEntries, notices: [] };
         }, ATTEMPTED_AT);
 
         assert.deepEqual(received, [entries]);
@@ -438,7 +450,7 @@ describe('saveFetchedBooks', () => {
 
             await saveFetchedBooks(files, async previousEntries => {
                 received.push(previousEntries);
-                return parseOwnershipBatch(createResponseText(1, [createItem(1)])).entries;
+                return { entries: parseOwnershipBatch(createResponseText(1, [createItem(1)])).entries, notices: [] };
             }, ATTEMPTED_AT);
 
             assert.deepEqual(received, [[]]);
@@ -450,7 +462,7 @@ describe('saveFetchedBooks', () => {
         fs.mkdirSync(files.booksFile);
         const { entries } = parseOwnershipBatch(createResponseText(1, [createItem(1)]));
 
-        await assert.rejects(saveFetchedBooks(files, async () => entries, ATTEMPTED_AT));
+        await assert.rejects(saveFetchedBooks(files, async () => ({ entries, notices: [] }), ATTEMPTED_AT));
 
         assert.equal(JSON.parse(fs.readFileSync(files.statusFile, 'utf8')).succeeded, false);
     });
@@ -459,7 +471,7 @@ describe('saveFetchedBooks', () => {
         const files = createFiles(t);
         fs.writeFileSync(files.booksFile, '[{"asin":"B000000001"},{"asin":"B000000002"}]');
 
-        await assert.rejects(saveFetchedBooks(files, async () => [], ATTEMPTED_AT), error =>
+        await assert.rejects(saveFetchedBooks(files, async () => ({ entries: [], notices: [] }), ATTEMPTED_AT), error =>
             error instanceof KindleListRejectedError && error.message.includes('2 冊'));
 
         assert.equal(fs.readFileSync(files.booksFile, 'utf8'), '[{"asin":"B000000001"},{"asin":"B000000002"}]');
@@ -471,7 +483,7 @@ describe('saveFetchedBooks', () => {
             const files = createFiles(t);
             fs.writeFileSync(files.booksFile, previousText);
 
-            await saveFetchedBooks(files, async () => [], ATTEMPTED_AT);
+            await saveFetchedBooks(files, async () => ({ entries: [], notices: [] }), ATTEMPTED_AT);
 
             assert.deepEqual(JSON.parse(fs.readFileSync(files.booksFile, 'utf8')), []);
         });
@@ -492,7 +504,7 @@ describe('saveFetchedBooks', () => {
 
     test('前の取得が成功していても、失敗したら失敗の記録に置き換える', async t => {
         const files = createFiles(t);
-        await saveFetchedBooks(files, async () => [], ATTEMPTED_AT);
+        await saveFetchedBooks(files, async () => ({ entries: [], notices: [] }), ATTEMPTED_AT);
 
         await assert.rejects(saveFetchedBooks(files, async () => {
             throw new Error('失敗');

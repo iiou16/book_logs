@@ -4,7 +4,9 @@ import { KindleRequestTimeoutError, KindleResponseFormatError, KindleSignInRequi
 /** Kindle for Web。読んだ位置を取得する先 */
 const KINDLE_READER_ORIGIN = 'https://read.amazon.co.jp';
 const LIBRARY_PATH = '/kindle-library';
-const RECENCY_LIST_PATH = '/kindle-library/search?query=&libraryType=BOOKS&cursor=0&sortType=recency&querySize=50';
+const RECENCY_LIST_PATH = '/kindle-library/search';
+/** 「最近の順」の先頭から受け取るときに付ける指定。続きは、応答の続きの印を paginationToken で渡す */
+const FIRST_PAGE_QUERY = 'cursor=0';
 const INSIGHTS_PATH = '/kindle/reading/insights';
 const HTTP_STATUS_OK = 200;
 const MILLISECONDS_PER_SECOND = 1000;
@@ -76,16 +78,19 @@ async function openKindleLibrary(page, readerOrigin) {
 }
 
 /**
- * 「最近の順」（最近、開いたか買った順）の本の一覧を、1 回だけ問い合わせる。
+ * 「最近の順」（最近、開いたか買った順）の本の一覧を、1 回分だけ問い合わせる。1 回分は、50 冊まで。
  * @param {import('@playwright/test').Page} page - Kindle for Web の本の一覧を開いているページ
  * @param {string} readerOrigin - openKindleLibrary に渡したサイト
- * @param {number} timeoutMs - 応答を待つ時間の上限（ミリ秒）
+ * @param {{paginationToken: string|null, timeoutMs: number}} request - paginationToken は、前の回の応答にあった続きの印。
+ *     先頭から受け取るなら null。timeoutMs は、応答を待つ時間の上限（ミリ秒）
  * @returns {Promise<string>} 応答の本文
  * @throws {KindleRequestTimeoutError} 上限の時間までに、応答を受け取り終えなかったとき
  * @throws {KindleResponseFormatError} Amazon が成功以外の状態を返したとき、通信できなかったとき
  */
-async function requestRecencyList(page, readerOrigin, timeoutMs) {
-    const response = await fetchTextInPage(page, `${readerOrigin}${RECENCY_LIST_PATH}`, timeoutMs);
+async function requestRecencyPage(page, readerOrigin, { paginationToken, timeoutMs }) {
+    const position = paginationToken === null ? FIRST_PAGE_QUERY : `paginationToken=${encodeURIComponent(paginationToken)}`;
+    const query = `query=&libraryType=BOOKS&${position}&sortType=recency&querySize=50`;
+    const response = await fetchTextInPage(page, `${readerOrigin}${RECENCY_LIST_PATH}?${query}`, timeoutMs);
     if (response.outcome === 'timeout') {
         throw new KindleRequestTimeoutError(
             `「最近の順」の問い合わせに、Amazon が ${timeoutMs / MILLISECONDS_PER_SECOND} 秒たっても応答しませんでした`
@@ -98,6 +103,19 @@ async function requestRecencyList(page, readerOrigin, timeoutMs) {
         throw new KindleResponseFormatError(`「最近の順」の問い合わせに、Amazon が HTTP ${response.status} を返しました`);
     }
     return response.text;
+}
+
+/**
+ * 「最近の順」の本の一覧の、先頭の 1 回分だけを問い合わせる。
+ * @param {import('@playwright/test').Page} page - Kindle for Web の本の一覧を開いているページ
+ * @param {string} readerOrigin - openKindleLibrary に渡したサイト
+ * @param {number} timeoutMs - 応答を待つ時間の上限（ミリ秒）
+ * @returns {Promise<string>} 応答の本文
+ * @throws {KindleRequestTimeoutError} 上限の時間までに、応答を受け取り終えなかったとき
+ * @throws {KindleResponseFormatError} Amazon が成功以外の状態を返したとき、通信できなかったとき
+ */
+function requestRecencyList(page, readerOrigin, timeoutMs) {
+    return requestRecencyPage(page, readerOrigin, { paginationToken: null, timeoutMs });
 }
 
 /**
@@ -143,4 +161,4 @@ async function readDaysReadValue(page, amazonOrigin) {
     return page.evaluate(() => window.ReadingInsights?.preloadedData?.days_read);
 }
 
-export { KINDLE_READER_ORIGIN, openKindleLibrary, requestRecencyList, requestBookHtml, readDaysReadValue };
+export { KINDLE_READER_ORIGIN, openKindleLibrary, requestRecencyList, requestRecencyPage, requestBookHtml, readDaysReadValue };

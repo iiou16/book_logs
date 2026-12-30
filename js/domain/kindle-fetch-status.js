@@ -7,16 +7,19 @@ import { InvalidKindleFetchStatusError } from './errors.js';
  * @property {boolean} succeeded - その取得が成功したか
  * @property {number|null} bookCount - 取得できた本の冊数。失敗したときは null
  * @property {string|null} errorMessage - 失敗した理由。成功したときは null
+ * @property {string[]} notices - 成功した取得の中で、できなかったことの知らせ。利用者にそのまま見せる。
+ *     なければ空。失敗したときも空
  */
 
 /**
  * 取得に成功したことの記録を作る。
  * @param {Date} attemptedAt - 取得を試みた日時
  * @param {number} bookCount - 取得できた本の冊数
+ * @param {readonly string[]} notices - 取得の中で、できなかったことの知らせ。なければ空
  * @returns {KindleFetchStatus}
  */
-function createSucceededFetchStatus(attemptedAt, bookCount) {
-    return { attemptedAt: attemptedAt.toISOString(), succeeded: true, bookCount, errorMessage: null };
+function createSucceededFetchStatus(attemptedAt, bookCount, notices) {
+    return { attemptedAt: attemptedAt.toISOString(), succeeded: true, bookCount, errorMessage: null, notices: [...notices] };
 }
 
 /**
@@ -26,26 +29,31 @@ function createSucceededFetchStatus(attemptedAt, bookCount) {
  * @returns {KindleFetchStatus}
  */
 function createFailedFetchStatus(attemptedAt, errorMessage) {
-    return { attemptedAt: attemptedAt.toISOString(), succeeded: false, bookCount: null, errorMessage };
+    return { attemptedAt: attemptedAt.toISOString(), succeeded: false, bookCount: null, errorMessage, notices: [] };
 }
 
 /**
  * JSON として読んだ記録を、形を確かめて返す。
+ * 知らせ（notices）のない記録は、知らせを持たない前の形の記録なので、知らせなしとして読む。
  * @param {*} value - JSON として読んだ、記録のファイルの中身
  * @returns {KindleFetchStatus}
  * @throws {InvalidKindleFetchStatusError} オブジェクトでないとき、日時として読めないとき、succeeded が真偽値でないとき、
- *     成功したのに冊数が整数でないとき、失敗したのに理由が文字列でないとき
+ *     成功したのに冊数が整数でないとき、失敗したのに理由が文字列でないとき、知らせが文字列の配列でないとき
  */
 function parseKindleFetchStatus(value) {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) {
         throw new InvalidKindleFetchStatusError('取得の記録がオブジェクトではありません');
     }
     const { attemptedAt, succeeded, bookCount, errorMessage } = value;
+    const notices = value.notices ?? [];
+    if (!Array.isArray(notices) || !notices.every(notice => typeof notice === 'string')) {
+        throw new InvalidKindleFetchStatusError(`取得の記録の notices が、文字列の配列ではありません: ${JSON.stringify(value.notices)}`);
+    }
     if (typeof attemptedAt !== 'string' || Number.isNaN(Date.parse(attemptedAt))) {
         throw new InvalidKindleFetchStatusError(`取得の記録の attemptedAt が日時ではありません: ${JSON.stringify(attemptedAt)}`);
     }
     if (succeeded === true && Number.isInteger(bookCount)) {
-        return createSucceededFetchStatus(new Date(attemptedAt), bookCount);
+        return createSucceededFetchStatus(new Date(attemptedAt), bookCount, notices);
     }
     if (succeeded === false && typeof errorMessage === 'string') {
         return createFailedFetchStatus(new Date(attemptedAt), errorMessage);

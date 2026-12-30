@@ -158,7 +158,7 @@ record_failure() {
         printf '{"attemptedAt":"%s","captureId":null,"succeeded":false,"bookCount":null,"errorMessage":"%s","notices":[]}' \
             "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$1" > "$STATUS_FILE"
     elif [ "$IS_LOGIN" = false ]; then
-        printf '{"attemptedAt":"%s","succeeded":false,"bookCount":null,"errorMessage":"%s"}' \
+        printf '{"attemptedAt":"%s","succeeded":false,"bookCount":null,"errorMessage":"%s","notices":[]}' \
             "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$1" > "$STATUS_FILE"
     fi
 }

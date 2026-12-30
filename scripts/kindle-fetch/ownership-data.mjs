@@ -14,6 +14,8 @@ const BATCH_SIZE = 100;
  * @property {*} readStatus - Amazon が返した読書の状態。そのまま写す
  * @property {string} asin
  * @property {*} productImage - Amazon が返した表紙画像の URL。そのまま写す
+ * @property {boolean|null} [mangaOrComic] - Amazon が、漫画としている本か。Kindle for Web の本の一覧から受け取って、後から付ける
+ *     （manga-flags.mjs）。その一覧になかった本は null。まだ探していない本は、項目を持たない
  */
 
 /**

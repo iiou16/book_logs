@@ -191,7 +191,7 @@ describe('fetchKindleBooksOrNull: 通信が切れたとき', () => {
 
 describe('fetchKindleFetchStatusOrNull', () => {
     test('取得の記録を、キャッシュを使わずに取得して返す', async t => {
-        const status = { attemptedAt: '2026-12-24T04:00:00.000Z', succeeded: false, bookCount: null, errorMessage: '理由' };
+        const status = { attemptedAt: '2026-12-24T04:00:00.000Z', succeeded: false, bookCount: null, errorMessage: '理由', notices: [] };
         const calls = stubFetch(t, { status: 200, body: JSON.stringify(status) });
 
         assert.deepEqual(await fetchKindleFetchStatusOrNull(), status);

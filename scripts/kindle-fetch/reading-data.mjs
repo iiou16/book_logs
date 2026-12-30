@@ -1,4 +1,4 @@
-// Kindle for Web の応答と画面から、読んだ位置と読んだ日を読み取る。ブラウザは使わない
+// Kindle for Web の応答と画面から、本の一覧、読んだ位置、読んだ日を読み取る。ブラウザは使わない
 import { KindleResponseFormatError } from './errors.mjs';
 
 /**
@@ -16,13 +16,21 @@ const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
  */
 
 /**
- * 「最近の順」の問い合わせの応答を読む。
+ * 「最近の順」の問い合わせの、1 回分の応答。
+ * @typedef {Object} RecencyPage
+ * @property {{asin: string, mangaOrComic: boolean|null}[]} items - 応答の順の本。mangaOrComic は、Amazon が漫画としているか。
+ *     応答の値が真偽値でなければ null
+ * @property {string|null} nextPaginationToken - 続きを問い合わせるときに渡す印。続きがなければ null
+ */
+
+/**
+ * 「最近の順」の問い合わせの応答を、JSON として読み、本の並びを確かめる。
  * @param {string} responseText - 応答の本文
- * @returns {RecencyItem[]} 応答の順（最近、開いたか買った順）の本
+ * @returns {{itemsList: {asin: string}[], paginationToken?: *}} 応答のオブジェクト
  * @throws {KindleResponseFormatError} JSON として読めないとき、itemsList が配列でないとき、asin のない本があるとき。
  *     応答の本文は、メッセージに入れない
  */
-function parseRecencyList(responseText) {
+function parseRecencyResponse(responseText) {
     let response;
     try {
         response = JSON.parse(responseText);
@@ -39,7 +47,40 @@ function parseRecencyList(responseText) {
     if (!Array.isArray(items) || !items.every(item => typeof item?.asin === 'string' && item.asin !== '')) {
         throw new KindleResponseFormatError('「最近の順」の応答に、本の一覧（itemsList）がありません。Kindle for Web の作りが変わった可能性があります');
     }
-    return items.map(item => ({ asin: item.asin, isManga: item.mangaOrComicAsin === true }));
+    return response;
+}
+
+/**
+ * 「最近の順」の問い合わせの応答を読む。
+ * @param {string} responseText - 応答の本文
+ * @returns {RecencyItem[]} 応答の順（最近、開いたか買った順）の本
+ * @throws {KindleResponseFormatError} JSON として読めないとき、itemsList が配列でないとき、asin のない本があるとき。
+ *     応答の本文は、メッセージに入れない
+ */
+function parseRecencyList(responseText) {
+    return parseRecencyResponse(responseText).itemsList.map(item => ({ asin: item.asin, isManga: item.mangaOrComicAsin === true }));
+}
+
+/**
+ * 「最近の順」の問い合わせの 1 回分の応答を、続きの印と合わせて読む。蔵書のすべての本をたどるのに使う。
+ * @param {string} responseText - 応答の本文
+ * @returns {RecencyPage}
+ * @throws {KindleResponseFormatError} JSON として読めないとき、itemsList が配列でないとき、asin のない本があるとき、
+ *     続きの印（paginationToken）が、空でない文字列でも、ないことを表す値（undefined、null）でもないとき
+ */
+function parseRecencyPage(responseText) {
+    const response = parseRecencyResponse(responseText);
+    const token = response.paginationToken;
+    const hasNoToken = token === undefined || token === null;
+    if (!hasNoToken && (typeof token !== 'string' || token === '')) {
+        throw new KindleResponseFormatError('「最近の順」の応答の、続きの印（paginationToken）を読めません。Kindle for Web の作りが変わった可能性があります');
+    }
+    return {
+        items: response.itemsList.map(item => ({
+            asin: item.asin, mangaOrComic: typeof item.mangaOrComicAsin === 'boolean' ? item.mangaOrComicAsin : null
+        })),
+        nextPaginationToken: hasNoToken ? null : token
+    };
 }
 
 /**
@@ -91,4 +132,4 @@ function parseDaysRead(value) {
     return [...value];
 }
 
-export { parseRecencyList, readPositionFromBookHtml, parseDaysRead };
+export { parseRecencyList, parseRecencyPage, readPositionFromBookHtml, parseDaysRead };

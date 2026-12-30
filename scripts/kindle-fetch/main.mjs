@@ -7,11 +7,14 @@ import {
     ReadingLogFileExistsError, ReadingPositionsUnreadableError
 } from './errors.mjs';
 import { saveFetchedBooks } from './fetch-record.mjs';
+import { addMangaFields } from './manga-flags.mjs';
 import { readOptions } from './options.mjs';
 import { collectOwnedBooks } from './ownership-data.mjs';
 import { runReadingFetch } from './reading-fetch.mjs';
 import { syncReadingLogFoldersWithin } from './reading-log-mirror.mjs';
-import { KINDLE_READER_ORIGIN, openKindleLibrary, readDaysReadValue, requestBookHtml, requestRecencyList } from './reading-page.mjs';
+import {
+    KINDLE_READER_ORIGIN, openKindleLibrary, readDaysReadValue, requestBookHtml, requestRecencyList, requestRecencyPage
+} from './reading-page.mjs';
 import { fetchAfterSignInIfNeeded } from './sign-in-on-demand.mjs';
 import { withTimeLimit } from './time-limit.mjs';
 
@@ -69,6 +72,8 @@ async function runLogin(options, timeoutMs) {
 
 /**
  * 購入済みの本の一覧を取得して書き出し、結果を記録する。前に取得した一覧があれば、そこにない本だけを問い合わせる。
+ * Amazon が漫画としているかの値のない本があれば、同じブラウザで Kindle for Web の本の一覧を開いて、値を受け取る。
+ * 値を受け取れなくても、本の一覧の取得は成功とし、成功の記録に知らせを残す。
  * options.signInIfNeeded なら、サインインが要ると分かったときに、ブラウザの画面を出してサインインを待ち、取得を続ける。
  *
  * 取得が options.timeLimitSeconds 秒のうちに終わらなければ、失敗として記録して、待つのをやめる。
@@ -82,11 +87,12 @@ async function runLogin(options, timeoutMs) {
  */
 async function runFetch(options, attemptedAt) {
     let requestCount = 0;
+    let mangaRequestCount = 0;
     const fetchOnce = previousEntries => useBrowserPage(
         { profileDir: options.profileDir, headless: !options.headed },
         async page => {
             const session = await openContentList(page, AMAZON_ORIGIN);
-            return collectOwnedBooks(
+            const ownedEntries = await collectOwnedBooks(
                 startIndex => {
                     requestCount += 1;
                     return requestOwnershipBatch(page, session, { startIndex, timeoutMs: REQUEST_TIMEOUT_MS });
@@ -94,6 +100,14 @@ async function runFetch(options, attemptedAt) {
                 () => wait(BATCH_INTERVAL_MS),
                 previousEntries
             );
+            return addMangaFields(ownedEntries, previousEntries, {
+                openLibrary: () => openKindleLibrary(page, KINDLE_READER_ORIGIN),
+                requestPage: paginationToken => {
+                    mangaRequestCount += 1;
+                    return requestRecencyPage(page, KINDLE_READER_ORIGIN, { paginationToken, timeoutMs: REQUEST_TIMEOUT_MS });
+                },
+                waitBeforeNextPage: () => wait(BATCH_INTERVAL_MS)
+            });
         }
     );
     const fetchEntries = options.signInIfNeeded
@@ -104,13 +118,20 @@ async function runFetch(options, attemptedAt) {
         () => fetchEntries(previousEntries),
         options.timeLimitSeconds * MILLISECONDS_PER_SECOND,
         () => new KindleFetchTimeLimitError(
-            `一覧の取得が、制限時間（${options.timeLimitSeconds} 秒）のうちに終わらなかったので、打ち切りました（一覧の問い合わせは ${requestCount} 回まで送りました）。`
+            `一覧の取得が、制限時間（${options.timeLimitSeconds} 秒）のうちに終わらなかったので、打ち切りました`
+            + `（一覧の問い合わせは ${requestCount} 回、漫画かどうかの問い合わせは ${mangaRequestCount} 回まで送りました）。`
             + 'もう一度試しても同じなら、「./scripts/fetch-kindle-library.sh fetch --headed」でブラウザの画面を出して、どこで止まるかを確かめてください。'
             + '制限時間は、.env の KINDLE_FETCH_TIME_LIMIT_SECONDS で変えられます'
         )
     );
-    const bookCount = await saveFetchedBooks(options, fetchEntriesWithinTimeLimit, attemptedAt);
-    console.log(`✅ ${bookCount} 冊の一覧を ${options.booksFile} に書き出しました（一覧の問い合わせ ${requestCount} 回）`);
+    const { bookCount, notices } = await saveFetchedBooks(options, fetchEntriesWithinTimeLimit, attemptedAt);
+    console.log(
+        `✅ ${bookCount} 冊の一覧を ${options.booksFile} に書き出しました`
+        + `（一覧の問い合わせ ${requestCount} 回、漫画かどうかの問い合わせ ${mangaRequestCount} 回）`
+    );
+    for (const notice of notices) {
+        console.log(`⚠️ ${notice}`);
+    }
 }
 
 /**

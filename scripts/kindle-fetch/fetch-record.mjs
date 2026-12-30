@@ -88,10 +88,11 @@ function recordFailure(statusFile, attemptedAt, fetchError) {
  * 取得か書き出しに失敗したときと、前の一覧に本があるのに 0 冊が返ったときは、本の一覧のファイルを前のまま残す。
  *
  * @param {{booksFile: string, statusFile: string}} files - 本の一覧を書き出すファイルと、結果を記録するファイル
- * @param {function(Object[]): Promise<import('./ownership-data.mjs').KindleFileEntry[]>} fetchEntries -
- *     前の一覧の本（なければ空の配列）を受け取り、購入済みの本のすべての一覧を返す関数
+ * @param {function(Object[]): Promise<{entries: import('./ownership-data.mjs').KindleFileEntry[], notices: string[]}>} fetchEntries -
+ *     前の一覧の本（なければ空の配列）を受け取り、購入済みの本のすべての一覧（entries）と、
+ *     取得の中でできなかったことの知らせ（notices。なければ空）を返す関数。知らせは、成功の記録に書く
  * @param {Date} attemptedAt - 取得を試みた日時として記録する時刻
- * @returns {Promise<number>} 書き出した本の冊数
+ * @returns {Promise<{bookCount: number, notices: string[]}>} 書き出した本の冊数と、成功の記録に書いた知らせ
  * @throws {Error} 取得か書き出しに失敗したとき。失敗を記録してから、元の例外をそのまま投げる
  * @throws {KindleListRejectedError} 前の一覧に本があるのに、0 冊が返ったとき。失敗として記録してから投げる
  * @throws {KindleFetchRecordError} 取得か書き出しに失敗し、その記録も書けなかったとき
@@ -99,9 +100,10 @@ function recordFailure(statusFile, attemptedAt, fetchError) {
  */
 async function saveFetchedBooks({ booksFile, statusFile }, fetchEntries, attemptedAt) {
     let entries;
+    let notices;
     try {
         const previousEntries = readPreviousEntries(booksFile);
-        entries = await fetchEntries(previousEntries);
+        ({ entries, notices } = await fetchEntries(previousEntries));
         rejectUnexpectedEmptyList(booksFile, entries, previousEntries);
         writeJsonFile(booksFile, entries);
     } catch (error) {
@@ -109,8 +111,8 @@ async function saveFetchedBooks({ booksFile, statusFile }, fetchEntries, attempt
         recordFailure(statusFile, attemptedAt, error);
         throw error;
     }
-    writeJsonFile(statusFile, createSucceededFetchStatus(attemptedAt, entries.length));
-    return entries.length;
+    writeJsonFile(statusFile, createSucceededFetchStatus(attemptedAt, entries.length, notices));
+    return { bookCount: entries.length, notices };
 }
 
 export { saveFetchedBooks };
