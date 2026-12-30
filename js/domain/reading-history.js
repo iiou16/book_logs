@@ -253,7 +253,7 @@ function buildReadDayIndex(followups, toLocalDay) {
     const allDaysRead = followups.filter(followup => followup.daysRead !== null).map(followup => followup.daysRead);
     return {
         coverages: allDaysRead.map(daysRead => ({ countedDay: toCountedDay(daysRead.fetchedAt, toLocalDay), since: daysRead.since })),
-        readDays: new Set(allDaysRead.flatMap(daysRead => daysRead.days))
+        readDays: new Set(listInsightReadDays(followups))
     };
 }
 
@@ -387,4 +387,16 @@ function buildReadingHistory({ snapshots, followups, acquiredTimes, seriesVolume
     });
 }
 
-export { buildReadingHistory, listPeriodDays, STOPPED_DAYS_TO_ESTIMATE_FINISH, FINISHED_POSITION_RATIO };
+/**
+ * 取得の後の記録にある、読書インサイトの読んだ日を、まとめて返す。
+ * @param {readonly import('./reading-log.js').ReadingFollowup[]} followups
+ * @returns {string[]} どれかの記録にあった、読んだ日（YYYY-MM-DD）。重なりはなく、古い順
+ */
+function listInsightReadDays(followups) {
+    const days = followups.filter(followup => followup.daysRead !== null).flatMap(followup => followup.daysRead.days);
+    return [...new Set(days)].sort();
+}
+
+export {
+    buildReadingHistory, listPeriodDays, listInsightReadDays, addDays, STOPPED_DAYS_TO_ESTIMATE_FINISH, FINISHED_POSITION_RATIO
+};

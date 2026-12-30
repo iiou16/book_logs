@@ -13,6 +13,7 @@
     
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📖</text></svg>">
     <link rel="stylesheet" href="css/bookshelf.css">
+    <link rel="stylesheet" href="css/reading-calendar.css">
 
 </head>
 <body>
@@ -20,8 +21,8 @@
         <div class="container">
             <h1 class="header-title">📖 book_logs</h1>
             <p class="header-subtitle">読書ログ</p>
-            
-            <div class="header-controls">
+
+            <div class="header-controls" data-view-panel="library">
                 <div class="bookshelf-controls">
                     <select id="bookshelf-selector" class="bookshelf-selector">
                         <option value="all">📚 全ての本</option>
@@ -40,9 +41,14 @@
                 </div>
             </div>
         </div>
+        <nav class="view-tabs" id="view-tabs" role="tablist" aria-label="画面の切り替え">
+            <button type="button" class="view-tab active" role="tab" data-view="library" aria-selected="true">📚 蔵書</button>
+            <button type="button" class="view-tab" role="tab" data-view="calendar" aria-selected="false">📅 カレンダー</button>
+            <button type="button" class="view-tab" role="tab" data-view="summary" aria-selected="false">📊 サマリー</button>
+        </nav>
     </header>
 
-    <main class="main">
+    <main class="main" data-view-panel="library">
         <div class="container">
             <aside class="sidebar">
                 <div class="filter-section">
@@ -165,6 +171,43 @@
                     <!-- Pagination controls will be added here -->
                 </div>
             </section>
+        </div>
+    </main>
+
+    <main class="reading-calendar" id="calendar-view" data-view-panel="calendar" hidden>
+        <div class="container">
+            <section class="reading-now" id="reading-now" hidden>
+                <h2 class="reading-now__title">📖 読書中の本</h2>
+                <ul class="reading-now__list" id="reading-now-list"></ul>
+            </section>
+
+            <p class="cal-status" id="calendar-status" hidden></p>
+
+            <div class="cal-layout">
+                <div class="cal" id="calendar">
+                    <div class="cal__nav">
+                        <button type="button" id="calendar-prev" class="btn btn-small" aria-label="前の月">←</button>
+                        <span class="cal__month" id="calendar-month"></span>
+                        <button type="button" id="calendar-next" class="btn btn-small" aria-label="次の月">→</button>
+                        <button type="button" id="calendar-today" class="btn btn-small">今月</button>
+                        <label class="cal__filter">本棚
+                            <select id="calendar-bookshelf"></select>
+                        </label>
+                    </div>
+                    <p class="cal__summary" id="calendar-summary"></p>
+                    <div class="cal__review" id="calendar-review"></div>
+                    <div id="calendar-grid"></div>
+                    <p class="cal__empty" id="calendar-empty" hidden>この月の記録はありません</p>
+                    <div class="cal__hovercard" id="calendar-hovercard" role="presentation" hidden></div>
+                </div>
+                <aside class="daypanel" id="calendar-panel" hidden></aside>
+            </div>
+        </div>
+    </main>
+
+    <main class="summary-view" id="summary-view" data-view-panel="summary" hidden>
+        <div class="container">
+            <p class="cal-status">📊 サマリーの画面は、まだありません</p>
         </div>
     </main>
 

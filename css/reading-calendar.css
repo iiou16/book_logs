@@ -1,0 +1,525 @@
+/* 画面を切り替えるタブと、読書のカレンダー */
+
+/* display を決めているクラスの要素も、hidden で隠せるようにする */
+[hidden] {
+    display: none !important;
+}
+
+/* 画面を切り替えるタブ。ヘッダーの、題名と操作の段の下に、1 段で並べる */
+.view-tabs {
+    display: flex;
+    gap: 0.5rem;
+    max-width: 1400px;
+    margin: 1.25rem auto 0;
+    padding: 0 20px;
+}
+
+.view-tab {
+    padding: 0.5rem 1.25rem;
+    border: 1px solid rgba(255, 255, 255, 0.5);
+    border-radius: 999px;
+    background: transparent;
+    color: white;
+    font: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.view-tab:hover {
+    background: rgba(255, 255, 255, 0.15);
+}
+
+.view-tab.active {
+    background: white;
+    color: var(--primary-color);
+    font-weight: 600;
+}
+
+/* カレンダーの画面 */
+.reading-calendar,
+.summary-view {
+    padding: 2rem 0;
+    min-height: calc(100vh - 200px);
+}
+
+.reading-calendar .container,
+.summary-view .container {
+    display: block;
+}
+
+.cal-status {
+    margin-bottom: 1rem;
+    padding: 0.75rem 1rem;
+    background: white;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+}
+
+/* 本 1 冊（表紙・タイトル・シリーズ） */
+.reading-book {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    text-align: left;
+}
+
+.reading-book--link {
+    width: 100%;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.reading-book--link:hover .reading-book__title {
+    text-decoration: underline;
+}
+
+.reading-book__cover {
+    flex: 0 0 auto;
+    width: 32px;
+    height: 48px;
+    object-fit: cover;
+    border-radius: 2px;
+    background: var(--border-color);
+}
+
+.reading-book__cover--none {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1rem;
+}
+
+.reading-book__text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.reading-book__title {
+    font-size: 0.875rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.reading-book__series {
+    font-size: 0.75rem;
+    color: #6c757d;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 履歴の種類、読了、手で直した値の印 */
+.reading-badge {
+    display: inline-block;
+    padding: 0 0.5rem;
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+
+.reading-badge--read {
+    border-color: var(--secondary-color);
+    color: var(--secondary-color);
+}
+
+.reading-badge--opened,
+.reading-badge--pending {
+    border-style: dashed;
+    color: #6c757d;
+}
+
+.reading-badge--finished {
+    border-color: #27ae60;
+    color: #1e8449;
+}
+
+.reading-badge--finished[data-finished='estimated'] {
+    border-style: dashed;
+}
+
+.reading-badge--finished[data-finished='manual'],
+.reading-badge--manual {
+    border-color: #d68910;
+    color: #b9770e;
+}
+
+.reading-badge--dismissed {
+    border-color: var(--accent-color);
+    color: var(--accent-color);
+}
+
+/* 読書中の本 */
+.reading-now {
+    margin-bottom: 1.5rem;
+    padding: 1rem;
+    background: white;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+}
+
+.reading-now__title {
+    margin-bottom: 0.75rem;
+    font-size: 1rem;
+}
+
+.reading-now__list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 0.75rem;
+    list-style: none;
+}
+
+/* カレンダーと、横のパネル */
+.cal-layout {
+    display: flex;
+    gap: 1.5rem;
+    align-items: flex-start;
+}
+
+.cal {
+    flex: 1 1 auto;
+    min-width: 0;
+    /* 内訳のカードの位置の基準 */
+    position: relative;
+}
+
+.cal__nav {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+}
+
+.cal__month {
+    min-width: 7.5em;
+    font-size: 1.1rem;
+    font-weight: 600;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.cal__filter {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-left: auto;
+    font-size: 0.875rem;
+}
+
+.cal__filter select {
+    padding: 0.25rem 0.5rem;
+}
+
+.cal__summary {
+    margin-bottom: 0.75rem;
+    font-size: 0.9rem;
+}
+
+.cal__review {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+}
+
+.cal__review:empty {
+    display: none;
+}
+
+.cal__grid {
+    border: 2px solid var(--primary-color);
+    border-radius: 8px;
+    background: white;
+    overflow: hidden;
+}
+
+.cal__weekdays,
+.cal__week {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+}
+
+.cal__weekday {
+    padding: 0.25rem 0;
+    border-bottom: 1px solid var(--border-color);
+    background: var(--bg-color);
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-align: center;
+    color: #6c757d;
+}
+
+.cal__weekday:nth-child(6) {
+    color: var(--secondary-color);
+}
+
+.cal__weekday:nth-child(7) {
+    color: var(--accent-color);
+}
+
+.cal__cell {
+    appearance: none;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.25rem;
+    min-height: 76px;
+    padding: 0.4rem;
+    border: none;
+    border-right: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-color);
+    background-color: transparent;
+    color: var(--text-color);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.cal__cell:nth-child(7n) {
+    border-right: none;
+}
+
+.cal__cell--out {
+    background-color: var(--bg-color);
+    cursor: default;
+}
+
+.cal__cell:not(.cal__cell--out):hover {
+    box-shadow: inset 0 0 0 1px var(--secondary-color);
+}
+
+.cal__cell:focus-visible {
+    outline: 2px solid var(--secondary-color);
+    outline-offset: -2px;
+    z-index: 1;
+}
+
+/* 件数の、その月の最大に対する割合で決めた、5 段階の濃さ */
+.cal__cell[data-level='1'] {
+    background-color: color-mix(in srgb, var(--secondary-color) 8%, transparent);
+}
+
+.cal__cell[data-level='2'] {
+    background-color: color-mix(in srgb, var(--secondary-color) 18%, transparent);
+}
+
+.cal__cell[data-level='3'] {
+    background-color: color-mix(in srgb, var(--secondary-color) 30%, transparent);
+}
+
+.cal__cell[data-level='4'] {
+    background-color: color-mix(in srgb, var(--secondary-color) 44%, transparent);
+}
+
+.cal__day {
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.cal__cell--today .cal__day {
+    padding: 0 0.4rem;
+    border-radius: 999px;
+    background: var(--accent-color);
+    color: white;
+    font-weight: 700;
+}
+
+.cal__cell--selected {
+    box-shadow: inset 0 0 0 2px var(--primary-color);
+}
+
+.cal__count {
+    min-width: 1.6rem;
+    padding: 0 0.4rem;
+    border-radius: 999px;
+    background: var(--secondary-color);
+    color: white;
+    font-size: 0.8rem;
+    font-weight: 700;
+    text-align: center;
+}
+
+.cal__marks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem;
+    font-size: 0.7rem;
+}
+
+.cal__mark {
+    padding: 0 0.25rem;
+    border-radius: 3px;
+    white-space: nowrap;
+}
+
+.cal__mark--finished {
+    color: #1e8449;
+    font-weight: 700;
+}
+
+.cal__mark--opened {
+    border: 1px dashed #6c757d;
+    color: #6c757d;
+}
+
+.cal__mark--read-day {
+    border: 1px solid var(--border-color);
+    color: #6c757d;
+}
+
+.cal__mark--pending {
+    border: 1px dashed #b9770e;
+    color: #b9770e;
+}
+
+/* 日付が決まっていない履歴は、候補の日のマスの下の辺に、破線の帯を出す。日が続けば、期間にまたがる帯に見える */
+.cal__cell:has(.cal__mark--pending)::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: 2px;
+    left: 0;
+    border-bottom: 3px dashed #d68910;
+}
+
+.cal__empty {
+    margin-top: 0.75rem;
+    color: #6c757d;
+}
+
+/* その日の内訳のカード。読むだけで、操作はできない */
+.cal__hovercard {
+    position: absolute;
+    z-index: 5;
+    margin-top: 6px;
+    padding: 0.75rem;
+    border: 2px solid var(--primary-color);
+    border-radius: 8px;
+    background: white;
+    box-shadow: 0 4px 12px var(--shadow-color);
+    pointer-events: none;
+}
+
+.cal__hovercard-title {
+    margin-bottom: 0.5rem;
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+.cal__hovercard-note {
+    margin: 0.5rem 0 0.25rem;
+    font-size: 0.75rem;
+    color: #6c757d;
+}
+
+.cal__hovercard-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    list-style: none;
+}
+
+/* 横のパネル */
+.daypanel {
+    flex: 0 0 360px;
+    padding: 1rem;
+    border: 2px solid var(--primary-color);
+    border-radius: 8px;
+    background: white;
+    box-shadow: 0 4px 12px var(--shadow-color);
+}
+
+.daypanel__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px dashed var(--border-color);
+}
+
+.daypanel__title {
+    font-size: 1rem;
+}
+
+.daypanel__heading {
+    margin: 1rem 0 0.5rem;
+    font-size: 0.8rem;
+    color: #6c757d;
+}
+
+.daypanel__error {
+    margin-bottom: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--accent-color);
+    border-radius: 6px;
+    color: var(--accent-color);
+    font-size: 0.85rem;
+}
+
+.daypanel__empty,
+.daypanel__note {
+    font-size: 0.85rem;
+    color: #6c757d;
+}
+
+.daypanel__list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    list-style: none;
+}
+
+.daypanel__item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.daypanel__item:last-child {
+    padding-bottom: 0;
+    border-bottom: none;
+}
+
+.daypanel__badges,
+.daypanel__controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.daypanel__day {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+}
+
+.daypanel__day select {
+    padding: 0.15rem 0.4rem;
+}
+
+@media (max-width: 900px) {
+    .cal-layout {
+        flex-direction: column;
+    }
+
+    .daypanel {
+        flex: 1 1 auto;
+        align-self: stretch;
+    }
+}
