@@ -401,7 +401,7 @@ function listInsightReadDays(followups) {
 }
 
 /**
- * 履歴の ID から、本の ID を取り出す。履歴がなくなって、ID だけが残った直しの、本を知るのに使う。
+ * 履歴の ID から、本の ID を取り出す。当てはまらなくなって、ID と直しだけが残ったものの、本を知るのに使う。
  * @param {string} entryId - buildReadingHistory が作った、履歴の ID
  * @returns {string} 本の asin
  */

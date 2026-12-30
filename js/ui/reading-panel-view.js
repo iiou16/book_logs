@@ -8,6 +8,7 @@ import { InvalidReadingCorrectionError, ReadingDayOutOfPeriodError } from '../do
 import { listPeriodDays, readBookIdOfEntryId } from '../domain/reading-history.js';
 import { getReadingCorrections } from '../domain/user-data.js';
 import { correctReadingEntry } from '../usecases/reading-history.js';
+import { showMessage } from './dialogs.js';
 import { setHtml } from './html.js';
 import { OPENED_LABEL } from './reading-calendar-html.js';
 import { renderEntryItem, renderPanel, renderUnmatchedItem } from './reading-panel-html.js';
@@ -35,6 +36,7 @@ const CHANGES_BY_ACTION = Object.freeze({
  * @property {import('../domain/reading-history.js').ReadingEntry[]} pending - 表示している月の、日付が決まっていない履歴
  * @property {import('../domain/reading-history.js').ReadingEntry[]} dismissed - 表示している月の、取り消した履歴
  * @property {{entryId: string, correction: import('../domain/reading-corrections.js').ReadingCorrection}[]} unmatched - 当てはまらなくなった直し
+ * @property {string|null} unavailableReason - 履歴を読めていない理由（読み込みの途中か、読めなかった）。読めていれば null
  */
 
 /**
@@ -118,13 +120,33 @@ class ReadingPanelView {
         if (this.mode === null) {
             return;
         }
+        const focused = this.panel.contains(document.activeElement) ? document.activeElement : null;
+        const focusedEntryId = focused?.closest('[data-entry-id]')?.dataset.entryId ?? null;
         this.shownEntries = new Map();
-        const content = this.describeContent(source);
+        const described = this.describeContent(source);
+        // 履歴を読めていないときに、「記録はありません」と言い切らない
+        const content = source.unavailableReason === null
+            ? described : { title: described.title, emptyText: source.unavailableReason, sections: [] };
         this.panel.setAttribute('aria-label', content.title);
         setHtml(this.panel, renderPanel({ ...content, errorMessage: this.errorMessage }));
+        if (focused !== null) {
+            this.restoreFocus(focusedEntryId);
+        }
         this.panel.querySelectorAll('select[data-action="set-day"]').forEach(select => {
             select.value = select.dataset.value;
         });
+    }
+
+    /**
+     * 描き直す前に操作していた履歴の項目へ、キーボードの操作の起点を戻す。項目がなくなっていれば、閉じるボタンへ移す。
+     * 描き直すと、操作していた要素がなくなり、起点がパネルの外へ出て、Esc キーで閉じられなくなるためである。
+     * @param {string|null} entryId - 操作していた履歴の ID。履歴の項目の中にいなかったときは null
+     */
+    restoreFocus(entryId) {
+        const item = entryId === null ? undefined
+            : [...this.panel.querySelectorAll('[data-entry-id]')].find(element => element.dataset.entryId === entryId);
+        const target = item?.querySelector('button, select') ?? this.panel.querySelector('[data-action="close-panel"]');
+        target.focus();
     }
 
     /**
@@ -193,7 +215,8 @@ class ReadingPanelView {
     /**
      * @param {string} action - 押されたボタンの data-action
      * @param {HTMLElement} button
-     * @throws {Error} action が、パネルの置いている操作のどれでもないとき
+     * @throws {Error} action が、パネルの置いている操作のどれでもないとき。直す操作で、操作された履歴を、今出している履歴の中に見つけられないとき
+     * @throws {import('../domain/errors.js').BookNotFoundError} 本を開く操作で、その本が蔵書にないとき
      */
     handleAction(action, button) {
         if (action === 'close-panel') {
@@ -230,9 +253,11 @@ class ReadingPanelView {
     /**
      * 直しを保存する。保存できたら、セッションの知らせを通じて、カレンダーが描き直される。
      * @param {function(): Promise<void>} saveChange
-     * @returns {Promise<void>} 直しが受け付けられないか、保存を断られたときは、理由をパネルに出して終わる。それ以外の失敗は、その例外で拒否する
+     * @returns {Promise<void>} 直しが受け付けられないか、保存を断られたときは、理由をパネルに出して終わる。保存の結果を待つ間に、
+     *     パネルを閉じるか、別の一覧に変えていたときは、理由を、ダイアログで知らせる。それ以外の失敗は、その例外で拒否する
      */
     async save(saveChange) {
+        const modeAtSave = this.mode;
         this.errorMessage = null;
         try {
             await saveChange();
@@ -240,7 +265,13 @@ class ReadingPanelView {
             if (!CORRECTION_ERRORS.some(errorClass => error instanceof errorClass)) {
                 throw error;
             }
-            this.errorMessage = `直しを保存できませんでした: ${error.message}`;
+            const message = `直しを保存できませんでした: ${error.message}`;
+            if (this.mode !== modeAtSave) {
+                // 直したときのパネルは、もう出ていない。パネルに出すと、見えないか、別の日の履歴の失敗に見える
+                showMessage(message);
+                return;
+            }
+            this.errorMessage = message;
             // 選択欄を、保存されている値に戻すためにも、描き直す
             this.onChanged();
         }

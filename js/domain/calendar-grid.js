@@ -17,7 +17,7 @@ const DATE_PART_LENGTH = 2;
 const MONTH_PARAM_PATTERN = /^(\d{4})-(\d{2})$/;
 const DAY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-// 桁数だけ合った、ありえない年（0000 など）を通すと、空の格子や、読めない日付を黙って作る
+// 桁数だけ合った、ありえない年を通さない。Date.UTC は、0〜99 年を 1900 年代として扱うので、0000 などは、見出しと違う年の格子を黙って作る
 const MIN_YEAR = 1970;
 const MAX_YEAR = 2999;
 

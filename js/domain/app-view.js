@@ -5,9 +5,9 @@
 
 /** 主な画面の名前。URL の `?view=` と、タブと画面の要素に持たせる値 */
 const APP_VIEW = Object.freeze({ library: 'library', calendar: 'calendar', summary: 'summary' });
-/** 主な画面。タブに並べる順 */
+/** 主な画面のすべて */
 const APP_VIEWS = Object.freeze(Object.values(APP_VIEW));
-/** URL に画面の指定がないときと、起動したときに開く画面 */
+/** URL に画面の指定がないときに開く画面 */
 const DEFAULT_APP_VIEW = APP_VIEW.library;
 
 /**

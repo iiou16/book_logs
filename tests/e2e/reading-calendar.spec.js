@@ -502,6 +502,54 @@ test.describe('履歴を直す操作', () => {
         await expect(page.locator('[data-summary="finished-books"]')).toHaveText('2');
     });
 
+    test('保存の結果を待つ間にパネルを閉じていたら、断られた理由を、ダイアログで知らせる（R-直し画面-8）', async ({ page }) => {
+        let releaseSave;
+        const saveHeld = new Promise(resolve => { releaseSave = resolve; });
+        await page.route('**/api/library', async route => {
+            if (route.request().method() !== 'PUT') {
+                return route.fallback();
+            }
+            await saveHeld;
+            return route.fulfill({ status: 500, json: { error: { code: 'database_error', message: SAVE_FAILURE_MESSAGE } } });
+        });
+        await cell(page, '2026-12-30').click();
+        await panelItem(page, '冒険譚 2').getByRole('button', { name: '読了を付ける' }).click();
+        await panel(page).locator('[data-action="close-panel"]').click();
+        await expect(panel(page)).toBeHidden();
+        const dialogShown = page.waitForEvent('dialog');
+
+        releaseSave();
+
+        const dialog = await dialogShown;
+        expect(dialog.message()).toContain('直しを保存できませんでした');
+        expect(dialog.message()).toContain(SAVE_FAILURE_MESSAGE);
+        await dialog.accept();
+    });
+
+    test('直した後も、キーボードの操作の起点がパネルに残り、Esc キーで閉じられる（R-暦-9）', async ({ page }) => {
+        await cell(page, '2026-12-30').click();
+        await panelItem(page, '冒険譚 2').getByRole('button', { name: '読了を付ける' }).click();
+        await expect(panelItem(page, '冒険譚 2').locator('.reading-badge--finished')).toHaveCount(1);
+
+        await page.keyboard.press('Escape');
+
+        await expect(panel(page)).toBeHidden();
+    });
+
+    test('ブラウザの「戻る」で月が変わったら、前の月の日のパネルを閉じる（R-暦-9）', async ({ page }) => {
+        await page.locator('#view-tabs [data-view="library"]').click();
+        await page.locator('#view-tabs [data-view="calendar"]').click();
+        await page.locator('#calendar-prev').click();
+        await cell(page, '2026-11-10').click();
+        await expect(panel(page)).toBeVisible();
+
+        await page.goBack();
+        await page.goBack();
+
+        await expect(page.locator('#calendar-month')).toHaveText('2026年12月');
+        await expect(panel(page)).toBeHidden();
+    });
+
     test('履歴を一から足す操作は、ない。記録のない日のパネルには、閉じるボタンだけがある（R-直し画面-9）', async ({ page }) => {
         await cell(page, '2026-12-01').click();
 
@@ -548,6 +596,20 @@ test.describe('控えがないとき、読めないとき', () => {
         await expect(page.locator('#reading-now')).toBeHidden();
     });
 
+    test('控えがなくても、保存してある直しを、当てはまらなくなった直しとして見て、消せる（R-直し画面-7）', async ({ page }) => {
+        await open(page, '/?view=calendar');
+        await writeStoredUserData(page, { readingCorrections: {
+            [`${SINGLE}:aaaaaaaa:bbbbbbbb`]: { day: null, finished: true, dismissed: false, updatedAt: '2026-12-06T00:00:00.000Z' }
+        } });
+        await open(page, '/?view=calendar');
+        await expect(page.locator('#calendar-status')).toContainText('読書の記録を、まだ取得していません');
+
+        await reviewButton(page, '当てはまらなくなった直し').click();
+        await panelItem(page, '単発の本').getByRole('button', { name: 'この直しを消す' }).click();
+
+        await expect(reviewButton(page, '当てはまらなくなった直し')).toHaveCount(0);
+    });
+
     test('読めない控えがあれば、履歴を出さずに、読めないファイルの名前を知らせる', async ({ page, appServer }) => {
         writeReadingLog(appServer.readingLogDirectory);
         fs.writeFileSync(path.join(appServer.readingLogDirectory, '20261229T153000Z-bbbbbbbb.snapshot.json'), '{');
@@ -558,5 +620,48 @@ test.describe('控えがないとき、読めないとき', () => {
         await expect(page.locator('#calendar-status')).toContainText('20261229T153000Z-bbbbbbbb.snapshot.json');
         await expect(page.locator('.cal__count')).toHaveCount(0);
         await expect(page.locator('#calendar-empty')).toBeHidden();
+        await expect(page.locator('#calendar-summary')).toBeHidden();
+        await cell(page, '2026-12-27').click();
+        await expect(panel(page).locator('.daypanel__empty')).toContainText('読書の履歴を組み立てられません');
+    });
+
+    test('蔵書のタブにいる間に控えが増えたら、カレンダーに戻ったときに、読み直して出す', async ({ page, appServer }) => {
+        await open(page, '/?view=calendar');
+        await expect(page.locator('#calendar-status')).toContainText('読書の記録を、まだ取得していません');
+        await page.locator('#view-tabs [data-view="library"]').click();
+        writeReadingLog(appServer.readingLogDirectory);
+
+        await page.locator('#view-tabs [data-view="calendar"]').click();
+
+        await expect(cell(page, '2026-12-27')).toHaveAttribute('data-count', '3');
+        await expect(page.locator('#calendar-status')).toBeHidden();
+    });
+
+    test('蔵書にない本の履歴も、件数に入れ、本の ID で出す。詳細は開けない', async ({ page, appServer }) => {
+        const unknownAsin = 'B099999999';
+        const directory = appServer.readingLogDirectory;
+        writeSnapshot(directory, { captureId: '11111111', fetchedAt: '2026-12-20T15:30:00.000Z', books: { [unknownAsin]: 10 } });
+        writeSnapshot(directory, { captureId: '22222222', fetchedAt: '2026-12-21T15:30:00.000Z', books: { [unknownAsin]: 50 } });
+        writeFollowup(directory, { captureId: '22222222', fetchedAt: '2026-12-21T15:30:00.000Z', days: ['2026-12-21'] });
+
+        await open(page, '/?view=calendar');
+        await expect(cell(page, '2026-12-21')).toHaveAttribute('data-count', '1');
+        await cell(page, '2026-12-21').click();
+
+        const item = panelItem(page, `蔵書にない本（${unknownAsin}）`);
+        await expect(item).toBeVisible();
+        await expect(item.locator('[data-action="open-book"]')).toHaveCount(0);
+    });
+});
+
+test.describe('「今日」の決め方（R-暦-4）', () => {
+    test('「今日」と今月は、世界標準時ではなく、この PC の時刻での日付で決まる', async ({ page }) => {
+        // 日本時間では 2027-01-01 の 1 時。世界標準時では、まだ 2026-12-31
+        await page.clock.setFixedTime(new Date('2026-12-31T16:00:00.000Z'));
+
+        await open(page, '/?view=calendar');
+
+        await expect(page.locator('#calendar-month')).toHaveText('2027年1月');
+        await expect(cell(page, '2027-01-01')).toHaveClass(/cal__cell--today/);
     });
 });

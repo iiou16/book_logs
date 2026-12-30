@@ -13,7 +13,7 @@ import { OPENED_LABEL, renderBookSummary, renderFinishedBadgeOrNull } from './re
  * @property {import('../domain/reading-history.js').ReadingEntry} entry
  * @property {import('./reading-calendar-html.js').BookDescription} book
  * @property {string[]} periodDays - 読んだ日付に選べる日（履歴の期間にかかる日付。古い順）
- * @property {boolean} isCorrected - 手での直しが重なっているか
+ * @property {boolean} isCorrected - 手での直しが、保存されているか（日付が期間にかからなくなって、履歴に重なっていない直しも含む）
  * @property {boolean} isDismissed - 取り消した履歴か
  */
 

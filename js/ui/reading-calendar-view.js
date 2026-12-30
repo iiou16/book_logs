@@ -1,6 +1,6 @@
 /**
  * 読書の履歴を、月のカレンダーで見せる画面。表示している月は、URL の `?month=YYYY-MM` に持つ。
- * 本棚の絞り込みは、マスの件数、内訳のカード、横のパネル、月の見出し、読書中の本に、同じように効かせる。
+ * 本棚の絞り込みは、マスの件数、内訳のカード、横のパネル、月の見出し、読書中の本に、同じように効かせる。当てはまらなくなった直しだけは、絞り込まない。
  */
 import { DataFileReadError, KindleFileFormatError } from '../adapters/errors.js';
 import {
@@ -11,7 +11,9 @@ import {
     listUnknownReadDays, selectEntriesInMonth, summarizeReadingMonth
 } from '../domain/reading-calendar.js';
 import { BookNotFoundError } from '../domain/errors.js';
+import { applyReadingCorrections } from '../domain/reading-corrections.js';
 import { listInsightReadDays } from '../domain/reading-history.js';
+import { getReadingCorrections } from '../domain/user-data.js';
 import { formatBookshelfLabel } from './bookshelf-label.js';
 import { renderCalendarGrid } from './calendar-grid-html.js';
 import { html, setHtml } from './html.js';
@@ -49,8 +51,9 @@ const UNREADABLE_FILE_ERRORS = [DataFileReadError, KindleFileFormatError];
  * @typedef {Object} LoadedRecords
  * @property {boolean} isLoaded - 1 度でも読み終えたか
  * @property {import('../usecases/reading-history.js').ReadingLog|null} log - 読んだ控え。控えのフォルダがないときと、読めなかったときは null
- * @property {import('../domain/reading-corrections.js').CorrectedReadingHistory|null} history - 組み立てた履歴。組み立てられなかったときは null
- * @property {string|null} problem - 読めなかった理由。読めたら null
+ * @property {import('../domain/reading-corrections.js').CorrectedReadingHistory|null} history - 組み立てた履歴。控えのフォルダがないときは、
+ *     履歴が空で、保存してある直しが、すべて当てはまらなくなった直しになったもの。読み終える前と、組み立てられなかったときは null
+ * @property {string|null} problem - 控えの読み込みか、履歴の組み立てに失敗した理由。失敗していなければ null
  */
 
 class ReadingCalendarView {
@@ -151,7 +154,7 @@ class ReadingCalendarView {
         let unexpectedError = null;
         try {
             const log = await this.logReading;
-            records = { isLoaded: true, log, history: log === null ? null : await this.assembleReadingHistory(log), problem: null };
+            records = { isLoaded: true, log, history: log === null ? this.describeHistoryWithoutLog() : await this.assembleReadingHistory(log), problem: null };
         } catch (error) {
             // どの失敗でも、読み込みの途中の表示や、前の履歴を残さないように、失敗したことを出す
             records = { isLoaded: true, log: null, history: null, problem: error instanceof Error ? error.message : String(error) };
@@ -177,7 +180,7 @@ class ReadingCalendarView {
     }
 
     /**
-     * 表示する月を変える。選んでいた日は、外す。
+     * 表示する月を変える。横のパネルは、開いていれば閉じる（選んでいた日も外れる）。
      * @param {import('../domain/calendar-grid.js').YearMonth} month
      */
     showMonth(month) {
@@ -205,6 +208,26 @@ class ReadingCalendarView {
             coverImageUrl: this.findCoverImageUrlOrNull(book),
             isInLibrary: true
         };
+    }
+
+    /**
+     * @returns {string|null} 履歴を出せない理由（読み込みの途中か、読み込みや組み立てに失敗した）。出せるときは null。
+     *     控えがまだないときは、空の履歴を出せるので、null
+     */
+    describeUnavailableReasonOrNull() {
+        if (!this.records.isLoaded) {
+            return LOADING_MESSAGE;
+        }
+        return this.records.problem === null ? null : `⚠️ 読書の履歴を組み立てられません: ${this.records.problem}`;
+    }
+
+    /**
+     * 控えが 1 つもないときの履歴。履歴は空で、保存してある直しは、すべて、当てはまらなくなった直しになる。
+     * 控えをなくした後でも、残っている直しを見て、消せるようにする。
+     * @returns {import('../domain/reading-corrections.js').CorrectedReadingHistory}
+     */
+    describeHistoryWithoutLog() {
+        return applyReadingCorrections([], getReadingCorrections(this.session.userData), this.toLocalDay);
     }
 
     /**
@@ -259,6 +282,7 @@ class ReadingCalendarView {
             pending: selectEntriesInMonth(entries.filter(entry => entry.day === null), range),
             dismissed: selectEntriesInMonth(history.dismissedEntries.filter(entry => matchesBookshelf(entry.asin)), range),
             unmatched: history.unmatchedCorrections,
+            unavailableReason: this.describeUnavailableReasonOrNull(),
             inProgress: listBooksInProgress(entries, today)
         };
     }
@@ -267,6 +291,13 @@ class ReadingCalendarView {
     render() {
         const today = this.today();
         const month = this.currentMonth();
+        const { selectedDay } = this.panelView;
+        const range = monthRange(month);
+        if (selectedDay !== null && (selectedDay < range.from || selectedDay > range.to)) {
+            // ブラウザの「戻る」で月が変わったときに、格子にない日のパネルを残さない。閉じると、パネルの知らせで、描き直される
+            this.panelView.close();
+            return;
+        }
         this.renderBookshelfOptions();
         const model = this.buildModel({ month, today, selection: this.bookshelfSelect.value });
         this.model = model;
@@ -274,13 +305,14 @@ class ReadingCalendarView {
         // 控えを読み終えたかを、要素に残す。読み終える前の、空の格子と見分けられるようにする
         this.calendar.dataset.loaded = String(this.records.isLoaded);
         document.getElementById('calendar-month').textContent = formatMonthLabel(month);
+        // 履歴を読めていないときに、「0 冊」と言い切らない
+        document.getElementById('calendar-summary').hidden = model.unavailableReason !== null;
         setHtml(document.getElementById('calendar-summary'), renderMonthSummary(model.summary));
         setHtml(this.grid, renderCalendarGrid({
             month, today, selectedDay: this.panelView.selectedDay, describeDay: date => this.describeDay(date, model)
         }));
         this.renderStatus();
-        document.getElementById('calendar-empty').hidden =
-            !this.records.isLoaded || this.records.problem !== null || model.summary.hasAnyRecord;
+        document.getElementById('calendar-empty').hidden = model.unavailableReason !== null || model.summary.hasAnyRecord;
         this.renderReview(model);
         this.readingNow.hidden = model.inProgress.length === 0;
         setHtml(document.getElementById('reading-now-list'), renderReadingNow(model.inProgress, bookId => this.describeBook(bookId)));
@@ -306,14 +338,7 @@ class ReadingCalendarView {
     /** 読み込みの途中であること、控えがないこと、読めなかった理由を出す。知らせることがなければ、隠す。 */
     renderStatus() {
         const status = document.getElementById('calendar-status');
-        let message = null;
-        if (!this.records.isLoaded) {
-            message = LOADING_MESSAGE;
-        } else if (this.records.problem !== null) {
-            message = `⚠️ 読書の履歴を組み立てられません: ${this.records.problem}`;
-        } else if (this.records.log === null) {
-            message = NO_LOG_MESSAGE;
-        }
+        const message = this.describeUnavailableReasonOrNull() ?? (this.records.log === null ? NO_LOG_MESSAGE : null);
         status.hidden = message === null;
         status.textContent = message ?? '';
     }
