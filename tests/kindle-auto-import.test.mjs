@@ -333,6 +333,25 @@ describe('Amazon が漫画としているかの値を、蔵書の本に写す（
         assert.equal(stores.session.userData, userDataBefore);
     });
 
+    test('autoImportKindleBooks は、Amazon が漫画とした本の決まりがあっても、値を写しただけの本を、本棚に入れない', async () => {
+        const repository = { save: async () => {} };
+        const userData = {
+            bookshelves: [{ id: 'manga', name: '漫画', books: [] }],
+            seriesOverrides: {},
+            bookshelfAutoAssign: {
+                rules: [{ id: 'rule_amazon', bookshelfId: 'manga', clue: 'amazon-manga' }], assignments: {}, exclusions: {}
+            }
+        };
+        const session = new LibrarySession(repository, { library: createLibrary([createLibraryBook('A', OLD_TIME)], null), userData });
+        const knownBooksStore = { loadOrNull: async () => ['A'], save: async () => {} };
+        const kindleBooks = [{ ...createKindleBook('A', OLD_TIME), mangaOrComic: true }, { ...createKindleBook('NEW', NEW_TIME), mangaOrComic: true }];
+
+        const result = await autoImportKindleBooks({ session, knownBooksStore }, kindleBooks, IMPORTED_AT);
+
+        assert.equal(result.mangaOrComicUpdatedCount, 1);
+        assert.deepEqual(session.userData.bookshelves[0].books, ['NEW']);
+    });
+
     test('autoImportKindleBooks で足す本は、一覧の値を持って蔵書に入る', async () => {
         const stores = createStores([createLibraryBook('A', OLD_TIME)], ['A']);
 
