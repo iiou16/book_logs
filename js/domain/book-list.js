@@ -16,7 +16,7 @@ import { ALL_BOOKS_PER_PAGE } from './settings.js';
 /**
  * 一覧を絞り込む条件。
  * @typedef {Object} BookFilter
- * @property {string[]|null} bookshelfBookIds - 表示する本棚に入っている本の ID。本棚で絞り込まないなら null
+ * @property {readonly string[]|null} bookshelfBookIds - 一覧に出せる本の ID（表示する本棚に入っている本など）。本で絞り込まないなら null
  * @property {string} searchQuery - タイトルか著者に含まれる文字。大文字と小文字は区別しない。空文字なら絞り込まない
  */
 
@@ -35,6 +35,17 @@ function filterBooks(books, { bookshelfBookIds, searchQuery }) {
         }
         return `${book.title} ${book.authors}`.toLowerCase().includes(lowerQuery);
     });
+}
+
+/**
+ * どの本棚にも入っていない本を返す。
+ * @param {readonly BookRecord[]} books - 蔵書の本
+ * @param {readonly {books: readonly string[]}[]} bookshelves - すべての本棚。books は、本棚に入っている本の ID
+ * @returns {BookRecord[]} 元の順のまま。本棚が 1 つもなければ、すべての本
+ */
+function selectUnshelvedBooks(books, bookshelves) {
+    const shelvedBookIds = new Set(bookshelves.flatMap(bookshelf => bookshelf.books));
+    return books.filter(book => !shelvedBookIds.has(book.bookId));
 }
 
 function getSortKey(book, sortOrder) {
@@ -177,5 +188,5 @@ function listBookshelfBooks(books, bookshelf, customOrder) {
 
 export {
     applyCustomOrder, buildBookListItems, countPages, filterBooks, getPageItems, groupBooksBySeries, listBookshelfBooks,
-    sortBooks
+    selectUnshelvedBooks, sortBooks
 };

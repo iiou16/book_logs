@@ -6,7 +6,7 @@ import { DataFileReadError } from '../adapters/errors.js';
 import { downloadTextFile } from '../adapters/file-download.js';
 import { listBookshelfBooks } from '../domain/book-list.js';
 import { getBookshelf } from '../domain/user-data.js';
-import { ALL_BOOKS_BOOKSHELF_ID } from './book-list-view.js';
+import { isSpecialListId } from './book-list-view.js';
 import { formatBookshelfLabel } from './bookshelf-label.js';
 import { showMessage } from './dialogs.js';
 import { html, safeUrlOrNull, setHtml } from './html.js';
@@ -227,10 +227,10 @@ class ShareView {
 
     /**
      * 共有ページを開くボタンを、公開する本棚を表示しているときだけ出す。
-     * @param {string} bookshelfId - 表示している本棚の ID。全ての本を表示しているときは ALL_BOOKS_BOOKSHELF_ID
+     * @param {string} bookshelfId - 本棚の選択欄の値。表示している本棚の ID か、本棚ではない一覧（全ての本など）を表す値
      */
     updateOpenButton(bookshelfId) {
-        const isPublic = bookshelfId !== ALL_BOOKS_BOOKSHELF_ID && getBookshelf(this.session.userData, bookshelfId).isPublic;
+        const isPublic = !isSpecialListId(bookshelfId) && getBookshelf(this.session.userData, bookshelfId).isPublic;
         this.openButton.style.display = isPublic ? 'inline-block' : 'none';
     }
 
