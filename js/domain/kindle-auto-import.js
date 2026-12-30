@@ -1,4 +1,4 @@
-// Amazon から取得した Kindle の本の一覧から、蔵書に自動で足す本を選ぶ
+// Amazon から取得した Kindle の本の一覧から、蔵書に自動で足す本と、蔵書の本に写す値を選ぶ
 
 /** Kindle から取り込んだ本の、取り込み元の値 */
 const KINDLE_IMPORT_SOURCE = 'kindle_import';
@@ -8,7 +8,31 @@ const KINDLE_IMPORT_SOURCE = 'kindle_import';
  * @property {import('./book.js').BookRecord[]} booksToAdd - 蔵書に足す本。一覧にある順で、同じ ID の本は 1 冊だけ
  * @property {readonly string[]|null} knownBookIds - この一覧を確かめ終えた後の、確かめ済みの本の ID。
  *     まだ 1 冊も確かめていなければ null
+ * @property {{bookId: string, mangaOrComic: boolean}[]} mangaOrComicUpdates - 蔵書にもうある本のうち、
+ *     Amazon が漫画としているかの値が、一覧の値と違う本と、一覧の値。蔵書の順
  */
+
+/**
+ * 蔵書にもうある本のうち、Amazon が漫画としているかの値を、一覧の値に書き換える本を選ぶ。
+ *
+ * 蔵書の本は、足した後は一覧から書き換えないので、足した後に一覧に入った値は、ここで選ばないと届かない。
+ * 一覧に値のない本（Amazon から値を受け取れていない本）は、蔵書の値を残す。
+ *
+ * @param {readonly import('./book.js').BookRecord[]} kindleBooks - 取得した一覧の本。同じ ID の本が重なっていれば、値を持つもののうち、先のものを使う
+ * @param {readonly import('./book.js').BookRecord[]} libraryBooks
+ * @returns {{bookId: string, mangaOrComic: boolean}[]}
+ */
+function findMangaOrComicUpdates(kindleBooks, libraryBooks) {
+    const listedValues = new Map();
+    kindleBooks.forEach(book => {
+        if (book.mangaOrComic !== undefined && !listedValues.has(book.bookId)) {
+            listedValues.set(book.bookId, book.mangaOrComic);
+        }
+    });
+    return libraryBooks
+        .filter(book => listedValues.has(book.bookId) && listedValues.get(book.bookId) !== book.mangaOrComic)
+        .map(book => ({ bookId: book.bookId, mangaOrComic: listedValues.get(book.bookId) }));
+}
 
 /**
  * 一覧の本が、まだ確かめていない新しい本かを返す関数を作る。
@@ -41,7 +65,7 @@ function createNewBookChecker(libraryBooks, knownBookIdsOrNull) {
 }
 
 /**
- * Kindle の本の一覧から、蔵書に足す本と、確かめ済みとして覚える本の ID を決める。
+ * Kindle の本の一覧から、蔵書に足す本と、確かめ済みとして覚える本の ID と、蔵書の本に写す値を決める。
  *
  * 一度確かめた本は、蔵書になくても二度と足さない。利用者が消した本や、ID を変えた本が、次の起動で戻らないようにするためである。
  *
@@ -72,7 +96,8 @@ function planKindleAutoImport(kindleBooks, libraryBooks, knownBookIdsOrNull) {
     const newlyKnownBookIds = [...listedBookIds].filter(bookId => !knownBookIds.has(bookId));
     return {
         booksToAdd,
-        knownBookIds: newlyKnownBookIds.length === 0 ? knownBookIdsOrNull : [...knownBookIds, ...newlyKnownBookIds]
+        knownBookIds: newlyKnownBookIds.length === 0 ? knownBookIdsOrNull : [...knownBookIds, ...newlyKnownBookIds],
+        mangaOrComicUpdates: findMangaOrComicUpdates(kindleBooks, libraryBooks)
     };
 }
 

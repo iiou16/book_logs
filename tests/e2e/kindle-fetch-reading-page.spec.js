@@ -6,6 +6,8 @@ const { test, expect } = require('@playwright/test');
 
 const LIBRARY_PATH = '/kindle-library';
 const RECENCY_LIST_PATH = '/kindle-library/search';
+/** 「最近の順」の先頭の応答に付ける、続きの印。記号を含めて、問い合わせに正しく入るかを確かめる */
+const NEXT_PAGINATION_TOKEN = '32&x=1';
 const INSIGHTS_PATH = '/kindle/reading/insights';
 const SIGN_IN_PATH = '/ap/signin';
 const HTML_HEADERS = { 'Content-Type': 'text/html; charset=utf-8' };
@@ -65,8 +67,11 @@ function respondAsAmazon(request, response) {
     } else if (url.pathname === SIGN_IN_PATH) {
         response.writeHead(200, HTML_HEADERS).end('<html><body>サインイン</body></html>');
     } else if (url.pathname === RECENCY_LIST_PATH && !amazon.recencyHangs) {
+        // 先頭の 1 回分にだけ、続きの印を付ける。続きの 1 回分で、一覧が終わる
+        const pagination = url.searchParams.has('paginationToken') ? {} : { paginationToken: NEXT_PAGINATION_TOKEN };
         response.writeHead(amazon.recencyStatus, { 'Content-Type': 'application/json' }).end(JSON.stringify({
-            itemsList: [{ asin: MANGA.asin, mangaOrComicAsin: true }, { asin: NOVEL.asin, mangaOrComicAsin: false }]
+            itemsList: [{ asin: MANGA.asin, mangaOrComicAsin: true }, { asin: NOVEL.asin, mangaOrComicAsin: false }],
+            ...pagination
         }));
     } else if ((url.pathname === '/' || url.pathname.startsWith('/manga/')) && !amazon.bookHangs) {
         response.writeHead(amazon.bookStatus, HTML_HEADERS).end(url.pathname === '/' ? NOVEL_HTML : MANGA_HTML);
@@ -107,8 +112,9 @@ test.afterEach(async () => {
 async function loadScriptModules() {
     const readingPage = await import('../../scripts/kindle-fetch/reading-page.mjs');
     const readingData = await import('../../scripts/kindle-fetch/reading-data.mjs');
+    const mangaFlags = await import('../../scripts/kindle-fetch/manga-flags.mjs');
     const errors = await import('../../scripts/kindle-fetch/errors.mjs');
-    return { ...readingPage, ...readingData, ...errors };
+    return { ...readingPage, ...readingData, ...mangaFlags, ...errors };
 }
 
 test('サインイン済みなら、「最近の順」を問い合わせ、本の画面を表示せずに HTML を受け取って、位置を読む（R-位置-1、R-位置-3）', async ({ page }) => {
@@ -206,4 +212,57 @@ test('読書インサイトの画面に、読んだ日の値がなければ、�
 
     expect(value).toBeUndefined();
     expect(() => parseDaysRead(value)).toThrow(KindleResponseFormatError);
+});
+
+test('値のない本があれば、「最近の順」を、続きの印を渡して終わりまでたどり、漫画かどうかの値を付ける（R-決まり-8）', async ({ page }) => {
+    const { openKindleLibrary, requestRecencyPage, addMangaFields } = await loadScriptModules();
+    const entries = [{ asin: NOVEL.asin }, { asin: 'B0NOTLISTED' }, { asin: MANGA.asin }];
+
+    const result = await addMangaFields(entries, [], {
+        openLibrary: () => openKindleLibrary(page, origin),
+        requestPage: paginationToken => requestRecencyPage(page, origin, { paginationToken, timeoutMs: REQUEST_TIMEOUT_MS }),
+        waitBeforeNextPage: async () => {}
+    });
+
+    expect(result).toEqual({
+        entries: [
+            { asin: NOVEL.asin, mangaOrComic: false }, { asin: 'B0NOTLISTED', mangaOrComic: null }, { asin: MANGA.asin, mangaOrComic: true }
+        ],
+        notices: []
+    });
+    expect(amazon.requestedUrls).toEqual([
+        LIBRARY_PATH,
+        '/kindle-library/search?query=&libraryType=BOOKS&cursor=0&sortType=recency&querySize=50',
+        `/kindle-library/search?query=&libraryType=BOOKS&paginationToken=${encodeURIComponent(NEXT_PAGINATION_TOKEN)}&sortType=recency&querySize=50`
+    ]);
+});
+
+test('Kindle for Web がサインインを求めても、例外にせず、値を受け取れなかった知らせを返す（R-決まり-8）', async ({ page }) => {
+    const { openKindleLibrary, requestRecencyPage, addMangaFields } = await loadScriptModules();
+    amazon.isSignedIn = false;
+
+    const result = await addMangaFields([{ asin: MANGA.asin }], [], {
+        openLibrary: () => openKindleLibrary(page, origin),
+        requestPage: paginationToken => requestRecencyPage(page, origin, { paginationToken, timeoutMs: REQUEST_TIMEOUT_MS }),
+        waitBeforeNextPage: async () => {}
+    });
+
+    expect(result.entries).toEqual([{ asin: MANGA.asin }]);
+    expect(result.notices).toHaveLength(1);
+    expect(result.notices[0]).toContain('1 冊について受け取れませんでした');
+});
+
+test('Kindle for Web の画面そのものを開けなくても、例外にせず、値を受け取れなかった知らせを返す（R-決まり-8）', async ({ page }) => {
+    const { openKindleLibrary, requestRecencyPage, addMangaFields } = await loadScriptModules();
+    // だれも待ち受けていないポート。つながらない
+    const unreachableOrigin = 'http://127.0.0.1:1';
+
+    const result = await addMangaFields([{ asin: MANGA.asin }], [], {
+        openLibrary: () => openKindleLibrary(page, unreachableOrigin),
+        requestPage: paginationToken => requestRecencyPage(page, unreachableOrigin, { paginationToken, timeoutMs: REQUEST_TIMEOUT_MS }),
+        waitBeforeNextPage: async () => {}
+    });
+
+    expect(result.entries).toEqual([{ asin: MANGA.asin }]);
+    expect(result.notices[0]).toContain('画面を開けませんでした');
 });

@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    RULE_CLUES, createBookshelfRule, findLabelOrNull, findMatchingRuleOrNull
+    RULE_CLUES, createBookshelfRule, findLabelOrNull, findMatchingRuleOrNull, needsKeyword
 } from '../js/domain/bookshelf-rules.js';
 import { InvalidBookshelfRuleError } from '../js/domain/errors.js';
 
@@ -137,5 +137,36 @@ describe('findMatchingRuleOrNull: 本に当たる決まりを探す', () => {
 
     test('タイトルを持たない本は、レーベルもないので、「レーベルがない」の決まりに当たる', () => {
         assert.equal(findMatchingRuleOrNull({ bookId: 'A' }, [noLabelRule]), noLabelRule);
+    });
+});
+
+describe('手がかり「Amazon が漫画とした本」（R-決まり-7）', () => {
+    const amazonMangaRule = { id: 'amazon', bookshelfId: 'manga', clue: RULE_CLUES.AMAZON_MANGA };
+
+    test('言葉を持つ手がかりは、レーベル・タイトル・著者だけ', () => {
+        assert.deepEqual(
+            Object.values(RULE_CLUES).filter(needsKeyword), [RULE_CLUES.LABEL, RULE_CLUES.TITLE, RULE_CLUES.AUTHORS]
+        );
+    });
+
+    test('決まりは、言葉を持たない。渡された言葉は捨てる', () => {
+        assert.deepEqual(createBookshelfRule({ ...amazonMangaRule, keyword: 'コミック' }), amazonMangaRule);
+    });
+
+    test('Amazon が漫画とした本に当たる。レーベルがなくても当たる', () => {
+        assert.equal(findMatchingRuleOrNull({ title: 'レーベルのない漫画 1', mangaOrComic: true }, [amazonMangaRule]), amazonMangaRule);
+    });
+
+    test('Amazon が漫画としなかった本と、値を受け取れていない本には、当たらない', () => {
+        assert.equal(findMatchingRuleOrNull({ title: 'ある小説 (ある文庫)', mangaOrComic: false }, [amazonMangaRule]), null);
+        assert.equal(findMatchingRuleOrNull({ title: 'ある漫画 (少年コミックス)' }, [amazonMangaRule]), null);
+    });
+
+    test('ほかの決まりと同じく、並びの上にある決まりが先に当たる', () => {
+        const essayRule = { id: 'essay', bookshelfId: 'essay', clue: RULE_CLUES.LABEL, keyword: 'コミックエッセイ' };
+        const book = { title: 'ある日常 (コミックエッセイ)', mangaOrComic: true };
+
+        assert.equal(findMatchingRuleOrNull(book, [essayRule, amazonMangaRule]), essayRule);
+        assert.equal(findMatchingRuleOrNull(book, [amazonMangaRule, essayRule]), amazonMangaRule);
     });
 });

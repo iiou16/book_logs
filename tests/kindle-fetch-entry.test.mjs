@@ -676,6 +676,94 @@ export { withBrowserPage };
         assert.deepEqual(followup.daysRead.days, ['2026-12-28', '2026-12-29']);
     });
 
+    /**
+     * 写したフォルダの、ブラウザを起動する部品を、購入済みの本 2 冊と、Kindle for Web の「最近の順」を返す、作り物の画面を渡すものに置き換える。
+     * 「最近の順」には、1 冊目だけが、漫画として入っている。
+     * @param {string} root - 写したフォルダ
+     * @param {number} recencyStatus - 「最近の順」の問い合わせに返す、HTTP の状態
+     * @returns {string} 開いた画面の URL を、JSON で書き出すファイル
+     */
+    function replaceBrowserWithOwnedBooksOne(root, recencyStatus) {
+        const recordFile = path.join(root, 'browser-record.json');
+        fs.writeFileSync(path.join(root, 'scripts', 'kindle-fetch', 'browser.mjs'), String.raw`
+import fs from 'node:fs';
+async function withBrowserPage(launch, usePage) {
+    const record = { openedUrls: [] };
+    let currentUrl = 'about:blank';
+    const createItem = asin => ({ asin, title: asin, authors: '著者', acquiredTime: 1 });
+    const page = {
+        goto: async url => { currentUrl = url; record.openedUrls.push(url); },
+        url: () => currentUrl,
+        evaluate: async (pageFunction, argument) => {
+            if (argument === undefined) {
+                return 'token';
+            }
+            if (argument.url !== undefined) {
+                const items = [createItem('B0LISTED'), createItem('B0UNLISTED')];
+                return { timedOut: false, status: 200, text: JSON.stringify({ GetContentOwnershipData: { numberOfItems: 2, items } }) };
+            }
+            const itemsList = [{ asin: 'B0LISTED', mangaOrComicAsin: true }];
+            return { outcome: 'ok', status: ${recencyStatus}, text: JSON.stringify({ itemsList }) };
+        }
+    };
+    try {
+        return await usePage(page);
+    } finally {
+        fs.writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify(record));
+    }
+}
+export { withBrowserPage };
+`);
+        return recordFile;
+    }
+
+    /**
+     * 写したフォルダで、fetch を起動する。
+     * @param {string} root - 写したフォルダ
+     * @returns {import('node:child_process').SpawnSyncReturns<string>}
+     */
+    function runFetchCommand(root) {
+        return runMain(root, [
+            'fetch', '--profile-dir', path.join(root, 'profile'), '--books-file', path.join(root, 'data', 'kindle.json'),
+            '--status-file', path.join(root, STATUS_FILE), '--time-limit-seconds', '600'
+        ]);
+    }
+
+    const KINDLE_LIBRARY_URL = 'https://read.amazon.co.jp/kindle-library';
+
+    test('fetch は、購入済みの本の一覧の後に、Kindle for Web の一覧から、漫画かどうかの値を受け取って書く。値がそろえば、次は開かない（R-決まり-8）', t => {
+        const root = createScriptCopy(t);
+        const recordFile = replaceBrowserWithOwnedBooksOne(root, 200);
+
+        const first = runFetchCommand(root);
+        const firstOpenedUrls = JSON.parse(fs.readFileSync(recordFile, 'utf8')).openedUrls;
+        const second = runFetchCommand(root);
+        const secondOpenedUrls = JSON.parse(fs.readFileSync(recordFile, 'utf8')).openedUrls;
+
+        assert.equal(first.status, 0, first.stderr);
+        assert.equal(second.status, 0, second.stderr);
+        const books = JSON.parse(fs.readFileSync(path.join(root, 'data', 'kindle.json'), 'utf8'));
+        assert.deepEqual(books.map(book => [book.asin, book.mangaOrComic]), [['B0LISTED', true], ['B0UNLISTED', null]]);
+        assert.equal(firstOpenedUrls.includes(KINDLE_LIBRARY_URL), true);
+        assert.equal(secondOpenedUrls.includes(KINDLE_LIBRARY_URL), false);
+        assert.deepEqual(parseKindleFetchStatus(readStatus(root)).notices, []);
+    });
+
+    test('fetch は、漫画かどうかの値を受け取れなくても、本の一覧を書いて成功で終わり、受け取れなかったことを記録に残す（R-決まり-8）', t => {
+        const root = createScriptCopy(t);
+        replaceBrowserWithOwnedBooksOne(root, 500);
+
+        const result = runFetchCommand(root);
+
+        assert.equal(result.status, 0, result.stderr);
+        const books = JSON.parse(fs.readFileSync(path.join(root, 'data', 'kindle.json'), 'utf8'));
+        assert.deepEqual(books.map(book => [book.asin, Object.hasOwn(book, 'mangaOrComic')]), [['B0LISTED', false], ['B0UNLISTED', false]]);
+        const status = parseKindleFetchStatus(readStatus(root));
+        assert.equal(status.succeeded, true);
+        assert.equal(status.notices.length, 1);
+        assert.match(status.notices[0], /2 冊について受け取れませんでした/);
+    });
+
     test('引数が誤っていれば、何が正しくないかを表示して、終了コード 2 で終わる', t => {
         const root = createScriptCopy(t);
 

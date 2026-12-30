@@ -1,4 +1,4 @@
-// 本 1 冊のデータの形。本の項目は、このファイルの BOOK_FIELDS にだけ並べる
+// 本 1 冊のデータの形。どの本も持つ項目は、このファイルの BOOK_FIELDS にだけ並べる。あるときだけ付く項目（updatedBookId、mangaOrComic）は、個別に扱う
 import { InvalidBookRecordError } from './errors.js';
 
 /**
@@ -12,9 +12,10 @@ import { InvalidBookRecordError } from './errors.js';
  * @property {string} source - 蔵書に入った経路（'kindle_import' 'manual_add' 'google_books'）
  * @property {number} addedDate - 蔵書に足した日時（1970 年からのミリ秒）
  * @property {string} [updatedBookId] - 変更後商品コード。リンクと表紙画像に bookId の代わりに使う。あるときだけ付く
+ * @property {boolean} [mangaOrComic] - Amazon が、漫画としている本か。Amazon から値を受け取れた本にだけ付く
  */
 
-/** bookId と updatedBookId のほかに、本が持つ項目。値はそのまま写す */
+/** bookId、updatedBookId、mangaOrComic のほかに、本が持つ項目。値はそのまま写す */
 const BOOK_FIELDS = Object.freeze([
     'title',
     'authors',
@@ -31,15 +32,17 @@ const TEXT_FIELDS = Object.freeze(['title', 'authors']);
 /**
  * 保存済みのデータや取り込んだデータから、本 1 冊のデータを作る。
  *
- * BOOK_FIELDS にない項目は写さない。古い形式の項目名（asin、updatedAsin）は、今の項目名に読み替える。
- * 元のデータにない項目は undefined のままにする。項目の値は、画面に文字として出すタイトルと著者だけを確かめる。
+ * BOOK_FIELDS と、updatedBookId、mangaOrComic のほかの項目は写さない。古い形式の項目名（asin、updatedAsin）は、今の項目名に読み替える。
+ * 元のデータにない項目は undefined のままにする。項目の値は、画面に文字として出すタイトルと著者と、
+ * 振り分けの決まりが真偽として読む mangaOrComic だけを確かめる。
  *
- * @param {Object} source - 本のデータ。bookId（古い形式では asin）のほか、BOOK_FIELDS の項目を持つ
+ * @param {Object} source - 本のデータ。bookId（古い形式では asin）のほか、BOOK_FIELDS の項目と、あれば updatedBookId、mangaOrComic を持つ
  * @param {string|null} fallbackBookId - source に bookId も asin もないときに使う ID。
  *     蔵書ファイルのように、本の ID をキーにして本を持つ形式のためにある。使わないなら null
  * @returns {BookRecord}
  * @throws {InvalidBookRecordError} source がオブジェクトでないとき、本の ID が決まらないとき、
- *     タイトルか著者が文字列でないとき（ない場合は除く）
+ *     タイトルか著者が文字列でないとき（ない場合は除く）、mangaOrComic が真偽値でないとき
+ *     （ない場合と、Amazon の一覧になかったことを表す null は除く。どちらも、項目を付けない）
  */
 function createBookRecord(source, fallbackBookId) {
     if (source === null || typeof source !== 'object' || Array.isArray(source)) {
@@ -66,6 +69,12 @@ function createBookRecord(source, fallbackBookId) {
     const updatedBookId = source.updatedBookId || source.updatedAsin;
     if (updatedBookId) {
         record.updatedBookId = updatedBookId;
+    }
+    const { mangaOrComic } = source;
+    if (typeof mangaOrComic === 'boolean') {
+        record.mangaOrComic = mangaOrComic;
+    } else if (mangaOrComic !== undefined && mangaOrComic !== null) {
+        throw new InvalidBookRecordError(`本の mangaOrComic が真偽値ではありません（${JSON.stringify(mangaOrComic)}）: bookId=${bookId}`);
     }
     return record;
 }

@@ -2,7 +2,7 @@
  * 本棚への振り分けの決まりと、自動で入れた理由を、画面に出す文にする。決まりの設定、本の詳細、本を足した結果で、同じ文にそろえる。
  */
 import { ASSIGNMENT_REASONS, getAutoAssign } from '../domain/bookshelf-auto-assign.js';
-import { RULE_CLUES } from '../domain/bookshelf-rules.js';
+import { RULE_CLUES, needsKeyword } from '../domain/bookshelf-rules.js';
 
 /** 言葉を探す手がかりの、探す場所の呼び名 */
 const KEYWORD_CLUE_NAMES = Object.freeze({
@@ -16,8 +16,15 @@ const CLUE_OPTIONS = Object.freeze([
     { clue: RULE_CLUES.LABEL, name: 'レーベル（タイトルの終わりの括弧）に言葉を含む' },
     { clue: RULE_CLUES.TITLE, name: 'タイトルに言葉を含む' },
     { clue: RULE_CLUES.AUTHORS, name: '著者に言葉を含む' },
-    { clue: RULE_CLUES.NO_LABEL, name: 'レーベルがない' }
+    { clue: RULE_CLUES.NO_LABEL, name: 'レーベルがない' },
+    { clue: RULE_CLUES.AMAZON_MANGA, name: 'Amazon が漫画とした本' }
 ]);
+
+/** 言葉を持たない手がかりの、決まりの文 */
+const KEYWORDLESS_CONDITIONS = Object.freeze({
+    [RULE_CLUES.NO_LABEL]: 'レーベルがない',
+    [RULE_CLUES.AMAZON_MANGA]: 'Amazon が漫画とした本'
+});
 
 /**
  * 決まりが、どんな本に当たるかを、文にする。
@@ -25,9 +32,9 @@ const CLUE_OPTIONS = Object.freeze([
  * @returns {string} 「レーベルに「コミック」を含む」のような文。HTML に入れるときは、呼び出し側でエスケープすること
  */
 function describeRuleCondition(rule) {
-    return rule.clue === RULE_CLUES.NO_LABEL
-        ? 'レーベルがない'
-        : `${KEYWORD_CLUE_NAMES[rule.clue]}に「${rule.keyword}」を含む`;
+    return needsKeyword(rule.clue)
+        ? `${KEYWORD_CLUE_NAMES[rule.clue]}に「${rule.keyword}」を含む`
+        : KEYWORDLESS_CONDITIONS[rule.clue];
 }
 
 /**
