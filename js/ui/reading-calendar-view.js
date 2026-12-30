@@ -393,7 +393,10 @@ class ReadingCalendarView {
      */
     renderStatus(isReading) {
         const status = document.getElementById('calendar-status');
-        const message = isReading ? this.describeUnavailableReasonOrNull() ?? (this.records.log === null ? NO_LOG_MESSAGE : null) : null;
+        let message = null;
+        if (isReading) {
+            message = this.describeUnavailableReasonOrNull() ?? (this.records.log === null ? NO_LOG_MESSAGE : null);
+        }
         status.hidden = message === null;
         status.textContent = message ?? '';
     }

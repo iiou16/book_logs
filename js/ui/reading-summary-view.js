@@ -200,8 +200,9 @@ class ReadingSummaryView {
         const hasRecord = reading !== null && (reading.summary.overview.totalCount > 0 || reading.figures.readDayCount > 0);
         // 控えがないときは、まだ取得していないことを出しているので、重ねて出さない
         const emptyText = reading === null || hasRecord || this.records.log === null ? null : 'この期間の読書の記録はありません';
-        this.renderContent(emptyText, !hasRecord ? null
-            : renderReadingSummary(reading, { year, granularity: this.granularity, bookshelves: this.session.userData.bookshelves }));
+        this.renderContent(emptyText, hasRecord
+            ? renderReadingSummary(reading, { year, granularity: this.granularity, bookshelves: this.session.userData.bookshelves })
+            : null);
     }
 
     /**
@@ -215,14 +216,16 @@ class ReadingSummaryView {
         this.renderPeriod(year, purchase);
         this.renderStatus(null);
         setHtml(document.getElementById('summary-review'), html``);
-        const hasRecord = purchase.summary.overview.totalCount > 0;
-        const undatedNote = purchase.undatedBookCount === 0 ? '' : `（購入日の分からない本が ${purchase.undatedBookCount} 冊あります）`;
-        this.renderContent(hasRecord ? null : `この期間に買った本はありません${undatedNote}`, !hasRecord ? null : renderPurchaseSummary(purchase, {
+        if (purchase.summary.overview.totalCount === 0) {
+            const undatedNote = purchase.undatedBookCount === 0 ? '' : `（購入日の分からない本が ${purchase.undatedBookCount} 冊あります）`;
+            this.renderContent(`この期間に買った本はありません${undatedNote}`, null);
+            return;
+        }
+        const unavailableReason = this.describeUnavailableReasonOrNull();
+        const caveat = unavailableReason === null && this.records.log === null ? NO_LOG_BACKLOG_CAVEAT : null;
+        this.renderContent(null, renderPurchaseSummary(purchase, {
             year, granularity: this.granularity, bookshelves: this.session.userData.bookshelves,
-            backlogNotice: {
-                unavailableReason: this.describeUnavailableReasonOrNull(),
-                caveat: this.records.isLoaded && this.records.problem === null && this.records.log === null ? NO_LOG_BACKLOG_CAVEAT : null
-            }
+            backlogNotice: { unavailableReason, caveat }
         }));
     }
 
