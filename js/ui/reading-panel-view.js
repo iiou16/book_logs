@@ -5,7 +5,7 @@
 import { StoredDataWriteError } from '../adapters/errors.js';
 import { formatDayLabel } from '../domain/calendar-grid.js';
 import { InvalidReadingCorrectionError, ReadingDayOutOfPeriodError } from '../domain/errors.js';
-import { listPeriodDays } from '../domain/reading-history.js';
+import { listPeriodDays, readBookIdOfEntryId } from '../domain/reading-history.js';
 import { getReadingCorrections } from '../domain/user-data.js';
 import { correctReadingEntry } from '../usecases/reading-history.js';
 import { setHtml } from './html.js';
@@ -14,8 +14,13 @@ import { renderEntryItem, renderPanel, renderUnmatchedItem } from './reading-pan
 
 /** 直しを保存できなかったことを表す例外。理由を、パネルに出す */
 const CORRECTION_ERRORS = [ReadingDayOutOfPeriodError, InvalidReadingCorrectionError, StoredDataWriteError];
-/** 履歴の ID の区切り。先頭が、本の ID */
-const ENTRY_ID_SEPARATOR = ':';
+/** 履歴を直すボタンの data-action と、その操作で変える項目 */
+const CHANGES_BY_ACTION = Object.freeze({
+    'mark-finished': { finished: true },
+    'unmark-finished': { finished: false },
+    dismiss: { dismissed: true },
+    restore: { dismissed: false }
+});
 
 /**
  * パネルに出しているもの。
@@ -126,6 +131,7 @@ class ReadingPanelView {
      * @param {PanelSource} source
      * @returns {{title: string, emptyText: string, sections: import('./reading-panel-html.js').PanelSection[]}} 今の種類のパネルに出すもの。
      *     出す履歴を、shownEntries に控える
+     * @throws {Error} パネルの種類が、決めた 4 つのどれでもないとき
      */
     describeContent(source) {
         const items = (entries, isDismissed) => entries.map(entry => this.renderEntry(entry, isDismissed));
@@ -155,14 +161,17 @@ class ReadingPanelView {
                 sections: [{ heading: null, items: items(source.dismissed, true) }]
             };
         }
-        return {
-            title: '当てはまらなくなった直し', emptyText: '当てはまらなくなった直しはありません',
-            sections: [{
-                heading: null,
-                items: source.unmatched.map(unmatched =>
-                    renderUnmatchedItem(unmatched, this.describeBook(unmatched.entryId.split(ENTRY_ID_SEPARATOR)[0])))
-            }]
-        };
+        if (this.mode.kind === 'unmatched') {
+            return {
+                title: '当てはまらなくなった直し', emptyText: '当てはまらなくなった直しはありません',
+                sections: [{
+                    heading: null,
+                    items: source.unmatched.map(unmatched =>
+                        renderUnmatchedItem(unmatched, this.describeBook(readBookIdOfEntryId(unmatched.entryId))))
+                }]
+            };
+        }
+        throw new Error(`パネルに出すものの種類を、知りません: ${this.mode.kind}`);
     }
 
     /**
@@ -184,6 +193,7 @@ class ReadingPanelView {
     /**
      * @param {string} action - 押されたボタンの data-action
      * @param {HTMLElement} button
+     * @throws {Error} action が、パネルの置いている操作のどれでもないとき
      */
     handleAction(action, button) {
         if (action === 'close-panel') {
@@ -193,14 +203,11 @@ class ReadingPanelView {
         } else if (action === 'remove-correction') {
             const { entryId } = button.closest('[data-entry-id]').dataset;
             this.save(() => this.session.removeReadingCorrection(entryId));
+        } else if (Object.hasOwn(CHANGES_BY_ACTION, action)) {
+            this.correct(button, CHANGES_BY_ACTION[action]);
         } else {
-            const changes = {
-                'mark-finished': { finished: true },
-                'unmark-finished': { finished: false },
-                dismiss: { dismissed: true },
-                restore: { dismissed: false }
-            };
-            this.correct(button, changes[action]);
+            // 知らない操作を、何も変えない直しとして保存すると、中身のない直しが、利用者のデータに残る
+            throw new Error(`パネルに、知らない操作のボタンがあります: ${action}`);
         }
     }
 
@@ -208,10 +215,15 @@ class ReadingPanelView {
      * 操作された要素のある履歴を、直して保存する。
      * @param {HTMLElement} control - 履歴の項目の中の、操作された要素
      * @param {{day?: string|null, finished?: boolean, dismissed?: boolean}} changes
-     * @returns {Promise<void>}
+     * @returns {Promise<void>} 拒否する場合は save と同じ
+     * @throws {Error} 操作された履歴を、今出している履歴の中に見つけられないとき
      */
     correct(control, changes) {
-        const entry = this.shownEntries.get(control.closest('[data-entry-id]').dataset.entryId);
+        const { entryId } = control.closest('[data-entry-id]').dataset;
+        const entry = this.shownEntries.get(entryId);
+        if (entry === undefined) {
+            throw new Error(`操作された履歴を、パネルに出している履歴の中に見つけられません: ${entryId}`);
+        }
         return this.save(() => correctReadingEntry(this.session, entry, changes, { updatedAt: this.getNow(), toLocalDay: this.toLocalDay }));
     }
 

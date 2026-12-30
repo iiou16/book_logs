@@ -11,6 +11,7 @@ import { fetchReadingLogOrNull } from './adapters/reading-log-client.js';
 import { KnownKindleBooksStore } from './adapters/known-kindle-books-store.js';
 import { LegacyBrowserStorage } from './adapters/legacy-browser-storage.js';
 import { ServerLibraryRepository } from './adapters/server-library-repository.js';
+import { APP_VIEW } from './domain/app-view.js';
 import { isAmazonProductCode } from './domain/book.js';
 import { SeriesManager } from './domain/series.js';
 import { HighlightsLoader } from './usecases/highlights-loader.js';
@@ -297,7 +298,7 @@ function createCalendarViews(parts) {
     });
     parts.viewTabs = new ViewTabs({
         onViewShown: view => {
-            if (view === 'calendar') {
+            if (view === APP_VIEW.calendar) {
                 parts.readingCalendarView.show();
             } else {
                 parts.readingCalendarView.hide();

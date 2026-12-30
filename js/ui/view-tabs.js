@@ -21,6 +21,10 @@ class ViewTabs {
     bindControls() {
         this.tabs.forEach(tab => tab.addEventListener('click', () => {
             const view = tab.dataset.view;
+            // 開いている画面のタブを押すたびに、同じ URL を履歴に足すと、「戻る」で前の画面に戻れなくなる
+            if (view === parseViewParam(readUrlParam(VIEW_PARAM))) {
+                return;
+            }
             // 起動したときに開く画面は、URL に書かない。前からある URL のままで、蔵書が開くようにする
             writeUrlParam(VIEW_PARAM, view === DEFAULT_APP_VIEW ? null : view, { addHistory: true });
             this.showFromUrl();

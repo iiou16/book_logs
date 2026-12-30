@@ -10,6 +10,7 @@ import {
     ALL_BOOKS_SELECTION, UNSHELVED_SELECTION, countBooks, createBookshelfMatcher, groupReadingByDay, listBooksInProgress,
     listUnknownReadDays, selectEntriesInMonth, summarizeReadingMonth
 } from '../domain/reading-calendar.js';
+import { BookNotFoundError } from '../domain/errors.js';
 import { listInsightReadDays } from '../domain/reading-history.js';
 import { formatBookshelfLabel } from './bookshelf-label.js';
 import { renderCalendarGrid } from './calendar-grid-html.js';
@@ -65,6 +66,8 @@ class ReadingCalendarView {
         this.records = { isLoaded: false, log: null, history: null, problem: null };
         /** 読み込みを始めた回数。後から始めた読み込みの結果を、先に始めた読み込みの結果で書きつぶさないために数える */
         this.loadCount = 0;
+        /** @type {Promise<import('../usecases/reading-history.js').ReadingLog|null>|null} いちばん新しい、控えの読み込み。1 度も読んでいなければ null */
+        this.logReading = null;
         this.isShown = false;
         /** @type {string|null} 内訳のカードを出している日付 */
         this.hoverDate = null;
@@ -80,9 +83,9 @@ class ReadingCalendarView {
             const isHistoryInputChanged = snapshot.library !== previous.library
                 || snapshot.userData.seriesOverrides !== previous.userData.seriesOverrides
                 || snapshot.userData.readingCorrections !== previous.userData.readingCorrections;
-            if (this.isShown && isHistoryInputChanged && this.records.log !== null) {
-                const { log } = this.records;
-                this.refresh(async () => log);
+            if (this.isShown && isHistoryInputChanged) {
+                // 読み込みの途中の控えがあれば、それを待って使う。前に読んだ控えで組み立て直すと、後から届く新しい控えを、古い結果で書きつぶす
+                this.refresh();
             } else if (this.isShown && snapshot.userData.bookshelves !== previous.userData.bookshelves) {
                 this.render();
             }
@@ -126,7 +129,8 @@ class ReadingCalendarView {
     show() {
         this.isShown = true;
         this.render();
-        return this.refresh(() => this.fetchReadingLogOrNull());
+        this.logReading = this.fetchReadingLogOrNull();
+        return this.refresh();
     }
 
     /** カレンダーの画面を隠したときに呼ぶ。隠れている間は、描き直さない。 */
@@ -135,26 +139,30 @@ class ReadingCalendarView {
     }
 
     /**
-     * 履歴を組み立て直して、描き直す。
-     * @param {function(): Promise<import('../usecases/reading-history.js').ReadingLog|null>} readLog - 控えを返す。読み直さないなら、前に読んだ控えを返す
-     * @returns {Promise<void>} 控えや本の一覧を読めないときは、読めなかったことを画面に出して終わる。それ以外の失敗は、その例外で拒否する
+     * いちばん新しい控えの読み込みを待ち、履歴を組み立て直して、描き直す。
+     * 前提: show を 1 度は呼んでいること。
+     * @returns {Promise<void>} 控えや本の一覧を読めないときは、読めなかったことを画面に出して終わる。
+     *     それ以外の失敗は、失敗したことを画面に出したうえで、その例外で拒否する
      */
-    async refresh(readLog) {
+    async refresh() {
         this.loadCount += 1;
         const loadNumber = this.loadCount;
         let records;
+        let unexpectedError = null;
         try {
-            const log = await readLog();
+            const log = await this.logReading;
             records = { isLoaded: true, log, history: log === null ? null : await this.assembleReadingHistory(log), problem: null };
         } catch (error) {
-            if (!UNREADABLE_FILE_ERRORS.some(errorClass => error instanceof errorClass)) {
-                throw error;
-            }
-            records = { isLoaded: true, log: null, history: null, problem: error.message };
+            // どの失敗でも、読み込みの途中の表示や、前の履歴を残さないように、失敗したことを出す
+            records = { isLoaded: true, log: null, history: null, problem: error instanceof Error ? error.message : String(error) };
+            unexpectedError = UNREADABLE_FILE_ERRORS.some(errorClass => error instanceof errorClass) ? null : error;
         }
         if (loadNumber === this.loadCount) {
             this.records = records;
             this.render();
+        }
+        if (unexpectedError !== null) {
+            throw unexpectedError;
         }
     }
 
@@ -199,14 +207,21 @@ class ReadingCalendarView {
         };
     }
 
-    /** @param {string} bookId - 蔵書にある本の ID */
+    /**
+     * 本の詳細を開く。
+     * @param {string} bookId - 蔵書にある本の ID
+     * @throws {BookNotFoundError} その本が、蔵書にないとき（描き直す前の、古いボタンを押したとき）
+     */
     showBook(bookId) {
-        this.onShowBookDetail(this.session.books.find(book => book.bookId === bookId));
+        const book = this.session.books.find(candidate => candidate.bookId === bookId);
+        if (book === undefined) {
+            throw new BookNotFoundError(`本が蔵書にありません: bookId=${bookId}`);
+        }
+        this.onShowBookDetail(book);
     }
 
     /**
      * 絞り込みの選択欄を、今の本棚で作り直す。選んでいた本棚がなくなっていたら、すべての本に戻す。
-     * @returns {string} 選んでいる絞り込み
      */
     renderBookshelfOptions() {
         const { bookshelves } = this.session.userData;
@@ -218,7 +233,6 @@ class ReadingCalendarView {
         );
         const isLeft = [...this.bookshelfSelect.options].some(option => option.value === selected);
         this.bookshelfSelect.value = isLeft ? selected : ALL_BOOKS_SELECTION;
-        return this.bookshelfSelect.value;
     }
 
     /**
@@ -253,7 +267,8 @@ class ReadingCalendarView {
     render() {
         const today = this.today();
         const month = this.currentMonth();
-        const model = this.buildModel({ month, today, selection: this.renderBookshelfOptions() });
+        this.renderBookshelfOptions();
+        const model = this.buildModel({ month, today, selection: this.bookshelfSelect.value });
         this.model = model;
         this.hideHoverCard();
         // 控えを読み終えたかを、要素に残す。読み終える前の、空の格子と見分けられるようにする
@@ -340,6 +355,7 @@ class ReadingCalendarView {
         this.hoverCard.hidden = false;
     }
 
+    /** 内訳のカードを隠す。出していなければ、何もしない。 */
     hideHoverCard() {
         this.hoverDate = null;
         this.hoverCard.hidden = true;

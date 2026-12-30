@@ -515,6 +515,30 @@ test.describe('履歴を直す操作', () => {
     });
 });
 
+test.describe('決まりで決まった日付を直す', () => {
+    test('読んだ日との突き合わせで決まった日付も、期間の中の別の日に変えられる（R-直し画面-1、R-直し画面-5）', async ({ page, appServer }) => {
+        // 取得が 1 回抜けて、期間が 12/21〜12/22 にかかるが、読んだ日が 12/22 だけなので、12/22 に決まる
+        const directory = appServer.readingLogDirectory;
+        writeSnapshot(directory, { captureId: '11111111', fetchedAt: '2026-12-20T15:30:00.000Z', books: { [SINGLE]: 10 } });
+        writeSnapshot(directory, { captureId: '22222222', fetchedAt: '2026-12-22T15:30:00.000Z', books: { [SINGLE]: 50 } });
+        writeSnapshot(directory, { captureId: '33333333', fetchedAt: '2026-12-23T15:30:00.000Z', books: { [SINGLE]: 50 } });
+        writeFollowup(directory, { captureId: '33333333', fetchedAt: '2026-12-23T15:30:00.000Z', days: ['2026-12-22'] });
+        await open(page, '/?view=calendar');
+        await expect(cell(page, '2026-12-22')).toHaveAttribute('data-count', '1');
+        await cell(page, '2026-12-22').click();
+        const daySelect = panelItem(page, '単発の本').locator('select');
+        await expect(daySelect.locator('option')).toHaveText(['決まりどおり（12月22日(火)）', '12月21日(月)', '12月22日(火)']);
+        await expect(panelItem(page, '単発の本').locator('[data-manual="day"]')).toHaveCount(0);
+
+        await daySelect.selectOption('2026-12-21');
+
+        await expect(cell(page, '2026-12-21')).toHaveAttribute('data-count', '1');
+        await expect(cell(page, '2026-12-22')).toHaveAttribute('data-count', '0');
+        await cell(page, '2026-12-21').click();
+        await expect(panelItem(page, '単発の本').locator('[data-manual="day"]')).toHaveText('✎ 手で決めた日付');
+    });
+});
+
 test.describe('控えがないとき、読めないとき', () => {
     test('1 度も取得していなければ、格子を出したうえで、まだ取得していないことを知らせる', async ({ page }) => {
         await open(page, '/?view=calendar');

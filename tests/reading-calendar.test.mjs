@@ -6,21 +6,18 @@ import {
     ALL_BOOKS_SELECTION, UNSHELVED_SELECTION, countBooks, createBookshelfMatcher, groupReadingByDay, isReadEntry, listBooksInProgress,
     listUnknownReadDays, selectEntriesInMonth, summarizeReadingMonth
 } from '../js/domain/reading-calendar.js';
-import { listInsightReadDays } from '../js/domain/reading-history.js';
+import { listInsightReadDays, readBookIdOfEntryId } from '../js/domain/reading-history.js';
 
 const DECEMBER = { from: '2026-12-01', to: '2026-12-31' };
-
-let entryCount = 0;
 
 /**
  * 12/10 に読んだ履歴を作る。
  * @param {Partial<import('../js/domain/reading-history.js').ReadingEntry>} [overrides]
  */
 function entry(overrides = {}) {
-    entryCount += 1;
     const asin = overrides.asin ?? 'B0A';
     return {
-        entryId: `${asin}:${String(entryCount).padStart(8, '0')}:ffffffff`, asin, isManga: true,
+        entryId: `${asin}:aaaaaaaa:ffffffff`, asin, isManga: true,
         periodStartedAt: '2026-12-09T15:30:00.000Z', periodEndedAt: '2026-12-10T15:30:00.000Z',
         candidateDays: ['2026-12-10'], day: '2026-12-10', daySource: 'auto', fromPosition: 10, toPosition: 200, finished: null,
         ...overrides
@@ -129,6 +126,12 @@ describe('listUnknownReadDays（R-読書暦-5）', () => {
             listInsightReadDays([followup(['2026-12-10', '2026-12-12']), followup(null), followup(['2026-12-05', '2026-12-10'])]),
             ['2026-12-05', '2026-12-10', '2026-12-12']
         );
+    });
+});
+
+describe('readBookIdOfEntryId', () => {
+    test('履歴の ID から、本の ID を取り出す', () => {
+        assert.equal(readBookIdOfEntryId('B0A:aaaaaaaa:ffffffff'), 'B0A');
     });
 });
 
