@@ -32,14 +32,14 @@ async function readListedBookIds(page) {
 }
 
 /**
- * テスト用の蔵書に本棚を足して開き、どの本棚にも入っていない本の一覧に切り替える。
+ * テスト用の蔵書に本棚などを足して開き、どの本棚にも入っていない本の一覧に切り替える。
  * @param {import('@playwright/test').Page} page
- * @param {Object[]} bookshelves - 蔵書に足す本棚
+ * @param {Object} libraryChanges - 蔵書ファイルの最上位の項目のうち、差し替えるもの（本棚など）
  * @param {Object} settings - テスト用の設定のうち、変えるもの
  */
-async function openUnshelvedList(page, bookshelves, settings) {
+async function openUnshelvedList(page, libraryChanges, settings) {
     const library = JSON.parse(fs.readFileSync(FIXTURE_LIBRARY_PATH, 'utf8'));
-    await serveLibraryJson(page, { ...library, bookshelves });
+    await serveLibraryJson(page, { ...library, ...libraryChanges });
     await page.goto('/');
     await waitForBookshelf(page, FIXTURE_BOOK_COUNT);
     await reloadWithConfig(page, settings, FIXTURE_BOOK_COUNT);
@@ -73,7 +73,7 @@ test('本棚の切り替えの「全ての本」の次に、どの本棚にも�
 });
 
 test('項目を選ぶと、どの本棚にも入っていない本だけを出し、検索と並べ替えも効く', async ({ page }) => {
-    await openUnshelvedList(page, [SIX_BOOK_SHELF], { enableSeriesGrouping: false });
+    await openUnshelvedList(page, { bookshelves: [SIX_BOOK_SHELF] }, { enableSeriesGrouping: false });
 
     expect(await readListedBookIds(page)).toEqual(UNSHELVED_BOOK_IDS);
     await expect(page.locator('#view-static-page')).toBeHidden();
@@ -85,7 +85,7 @@ test('項目を選ぶと、どの本棚にも入っていない本だけを出�
 });
 
 test('一覧の本を本棚に入れると、一覧から消え、項目の冊数が減り、ページは変わらない', async ({ page }) => {
-    await openUnshelvedList(page, [SIX_BOOK_SHELF], { enableSeriesGrouping: false, booksPerPage: 2 });
+    await openUnshelvedList(page, { bookshelves: [SIX_BOOK_SHELF] }, { enableSeriesGrouping: false, booksPerPage: 2 });
     await page.locator('#pagination .next-page').click();
     expect(await readListedBookIds(page)).toEqual(['B000000011', 'B000000012']);
 
@@ -98,8 +98,42 @@ test('一覧の本を本棚に入れると、一覧から消え、項目の冊�
     await expect(page.locator('#bookshelf-selector')).toHaveValue(UNSHELVED_VALUE);
 });
 
+test('シリーズ詳細から全巻を本棚に入れると、そのシリーズが一覧から消え、項目の冊数が減る', async ({ page }) => {
+    await openUnshelvedList(page, { bookshelves: [SIX_BOOK_SHELF] }, { enableSeriesGrouping: true });
+    const seriesCard = page.locator('#bookshelf .series-item', { hasText: '星座の本' });
+
+    await seriesCard.locator('.series-cover-link').click();
+    const overlay = page.locator('.series-modal-overlay');
+    await overlay.locator('#series-bookshelf-select').selectOption(SIX_BOOK_SHELF.id);
+    await overlay.locator('#add-series-to-bookshelf').click();
+
+    await expect(seriesCard).toHaveCount(0);
+    expect(await readListedBookIds(page)).toEqual(['B000000007', 'B000000008']);
+    await expect(page.locator('#bookshelf-selector option:checked')).toHaveText('📭 どの本棚にも入っていない本（2冊）');
+});
+
+test('まとめての振り分けで本棚に入った本も、一覧から消え、ページは変わらない', async ({ page }) => {
+    const rule = { id: 'rule1', bookshelfId: SIX_BOOK_SHELF.id, clue: 'title', keyword: '物語' };
+    await openUnshelvedList(
+        page,
+        { bookshelves: [SIX_BOOK_SHELF], bookshelfAutoAssign: { rules: [rule], assignments: {}, exclusions: {} } },
+        { enableSeriesGrouping: false, booksPerPage: 2 }
+    );
+    await page.locator('#pagination .next-page').click();
+    expect(await readListedBookIds(page)).toEqual(['B000000011', 'B000000012']);
+
+    await page.locator('#manage-bookshelves').click();
+    await page.locator('#open-bookshelf-rules').click();
+    await page.locator('#preview-bookshelf-assignment').click();
+    await page.locator('#apply-bookshelf-assignment').click();
+
+    await expect(page.locator('#bookshelf-selector option:checked')).toHaveText('📭 どの本棚にも入っていない本（3冊）');
+    await expect(page.locator('#pagination .current-page')).toHaveText('2');
+    expect(await readListedBookIds(page)).toEqual(['B000000013']);
+});
+
 test('最後のページの本をすべて本棚に入れると、1 つ前のページを出す', async ({ page }) => {
-    await openUnshelvedList(page, [SIX_BOOK_SHELF], { enableSeriesGrouping: false, booksPerPage: 4 });
+    await openUnshelvedList(page, { bookshelves: [SIX_BOOK_SHELF] }, { enableSeriesGrouping: false, booksPerPage: 4 });
     await page.locator('#pagination .next-page').click();
     expect(await readListedBookIds(page)).toEqual(['B000000013']);
 
@@ -111,7 +145,7 @@ test('最後のページの本をすべて本棚に入れると、1 つ前のペ
 
 test('最後の 1 冊を本棚に入れると、どの本棚にも入っていない本がないことを知らせる', async ({ page }) => {
     const allButOne = { id: 'shelf1', name: '棚', books: ALL_BOOK_IDS.filter(bookId => bookId !== 'B000000006') };
-    await openUnshelvedList(page, [allButOne], {});
+    await openUnshelvedList(page, { bookshelves: [allButOne] }, {});
     expect(await readListedBookIds(page)).toEqual(['B000000006']);
     await expect(page.locator('#bookshelf .book-list-empty')).toHaveCount(0);
 
@@ -123,7 +157,7 @@ test('最後の 1 冊を本棚に入れると、どの本棚にも入ってい�
 });
 
 test('入っていない本はあるが、検索に合う本がないだけのときは、ないことの知らせを出さない', async ({ page }) => {
-    await openUnshelvedList(page, [SIX_BOOK_SHELF], {});
+    await openUnshelvedList(page, { bookshelves: [SIX_BOOK_SHELF] }, {});
 
     await page.locator('#search-input').fill('冒険譚');
 
@@ -132,7 +166,7 @@ test('入っていない本はあるが、検索に合う本がないだけの�
 });
 
 test('ほかの一覧に切り替えると、ないことの知らせを消す', async ({ page }) => {
-    await openUnshelvedList(page, [{ id: 'shelf1', name: '棚', books: ALL_BOOK_IDS }], { enableSeriesGrouping: false });
+    await openUnshelvedList(page, { bookshelves: [{ id: 'shelf1', name: '棚', books: ALL_BOOK_IDS }] }, { enableSeriesGrouping: false });
     await expect(page.locator('#bookshelf .book-list-empty')).toBeVisible();
 
     await page.locator('#bookshelf-selector').selectOption('all');
@@ -143,7 +177,7 @@ test('ほかの一覧に切り替えると、ないことの知らせを消す',
 
 test('シリーズをまとめる表示では、本棚に入っていない巻だけをまとめ、1 巻だけ残ったシリーズは本として出す', async ({ page }) => {
     const partlyShelved = { id: 'shelf1', name: '棚', books: ['B000000001', 'B000000002', 'B000000011'] };
-    await openUnshelvedList(page, [partlyShelved], { enableSeriesGrouping: true });
+    await openUnshelvedList(page, { bookshelves: [partlyShelved] }, { enableSeriesGrouping: true });
 
     const seriesCard = page.locator('#bookshelf .series-item', { hasText: '星座の本' });
     await expect(seriesCard.locator('.series-badge')).toHaveText('全2巻');
@@ -152,7 +186,7 @@ test('シリーズをまとめる表示では、本棚に入っていない巻�
 });
 
 test('表示している間に本棚を消すと、その本棚にだけ入っていた本が一覧に出る', async ({ page }) => {
-    await openUnshelvedList(page, [SIX_BOOK_SHELF], { enableSeriesGrouping: false });
+    await openUnshelvedList(page, { bookshelves: [SIX_BOOK_SHELF] }, { enableSeriesGrouping: false });
     await expect(page.locator('#bookshelf .book-item')).toHaveCount(UNSHELVED_BOOK_IDS.length);
 
     await page.locator('#manage-bookshelves').click();
@@ -164,8 +198,24 @@ test('表示している間に本棚を消すと、その本棚にだけ入っ�
         .toHaveText(`📭 どの本棚にも入っていない本（${FIXTURE_BOOK_COUNT}冊）`);
 });
 
+test('表示している間に、シリーズ詳細から全巻を本棚から外すと、外れた巻が一覧に出る', async ({ page }) => {
+    const oneVolumeShelf = { id: 'shelf1', name: '棚', books: ['B000000011'] };
+    await openUnshelvedList(page, { bookshelves: [oneVolumeShelf] }, { enableSeriesGrouping: true });
+    const seriesCard = page.locator('#bookshelf .series-item', { hasText: '星座の本' });
+    await expect(seriesCard.locator('.series-badge')).toHaveText('全2巻');
+
+    await seriesCard.locator('.series-cover-link').click();
+    const overlay = page.locator('.series-modal-overlay');
+    await overlay.locator('#series-bookshelf-select').selectOption(oneVolumeShelf.id);
+    await overlay.locator('#remove-series-from-bookshelf').click();
+
+    await expect(seriesCard.locator('.series-badge')).toHaveText('全3巻');
+    await expect(page.locator('#bookshelf-selector option:checked'))
+        .toHaveText(`📭 どの本棚にも入っていない本（${FIXTURE_BOOK_COUNT}冊）`);
+});
+
 test('本をドラッグすると、この一覧だけの並び順として保存する', async ({ page }) => {
-    await openUnshelvedList(page, [SIX_BOOK_SHELF], { enableSeriesGrouping: false });
+    await openUnshelvedList(page, { bookshelves: [SIX_BOOK_SHELF] }, { enableSeriesGrouping: false });
 
     await page.locator('.book-item[data-book-id="B000000011"]').dragTo(page.locator('.book-item[data-book-id="B000000007"]'));
 
@@ -178,7 +228,7 @@ test('本をドラッグすると、この一覧だけの並び順として保�
 });
 
 test('読み込み直すと、全ての本の一覧に戻る', async ({ page }) => {
-    await openUnshelvedList(page, [SIX_BOOK_SHELF], { enableSeriesGrouping: false });
+    await openUnshelvedList(page, { bookshelves: [SIX_BOOK_SHELF] }, { enableSeriesGrouping: false });
     await expect(page.locator('#bookshelf .book-item')).toHaveCount(UNSHELVED_BOOK_IDS.length);
 
     await page.reload();

@@ -187,7 +187,12 @@ function createBookshelfViews(parts) {
         getNow: parts.getNow,
         onShareBookshelf: bookshelfId => parts.shareView.open(bookshelfId)
     });
-    parts.bookshelfRulesView = new BookshelfRulesView({ session, getNow: parts.getNow, onAssigned: parts.refreshBookList });
+    parts.bookshelfRulesView = new BookshelfRulesView({
+        session,
+        getNow: parts.getNow,
+        // 振り分けは蔵書を変えないので、冊数の表示は更新しない。振り分けた後も、見ていたページの続きから本を分けられるようにする
+        onAssigned: () => parts.bookListView.refreshKeepingPage()
+    });
     parts.bookshelfSelectorView = new BookshelfSelectorView({
         session,
         getCurrentBookshelfId: () => parts.bookListView.currentBookshelfId,
