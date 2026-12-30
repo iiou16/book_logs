@@ -1,5 +1,5 @@
 // 読んだ位置の控え（snapshot）と、取得の後の記録（followup）の形と、位置を取得する本の決まり。
-// 取得するスクリプトが書き、アプリが読む。どちらのファイルも、書いた後は書き換えない
+// 取得するスクリプトが書く。アプリから読むときも、この形を使う。どちらのファイルも、書いた後は書き換えない
 import { InvalidReadingLogFileError } from './errors.js';
 import { isPlainObject } from './plain-object.js';
 
@@ -271,7 +271,7 @@ function summarizePositionBaseline(snapshots) {
  * 候補の上から順に取得し、前の控えと位置が同じ本が UNCHANGED_STREAK_TO_STOP 冊続いたら、やめる。
  * 位置が変わった本、前の控えに位置のない本、読めなかった本が出たら、続いた冊数を数え直す。
  * やめた後は、その下の、上限の中にある候補のうち、前に位置を読めなかった本だけを取得する。
- * 前の控えがなければ、上から BOOK_COUNT_WITHOUT_SNAPSHOT 冊を取得する。
+ * 前の控えがなければ、上から BOOK_COUNT_WITHOUT_SNAPSHOT 冊（上限のほうが小さければ、上限の冊数）を取得する。
  *
  * @param {readonly string[]} candidateAsins - 「最近の順」の asin
  * @param {readonly {asin: string, position: number|null}[]} results - これまでに取得しようとした本と、読めた位置（読めなければ null）。
@@ -279,7 +279,7 @@ function summarizePositionBaseline(snapshots) {
  * @param {{baseline: PositionBaseline, bookLimit: number}} rule - 前の控えのまとめと、位置を取得する冊数の上限（1 以上）
  * @returns {{nextIndex: number|null, reachedLimitWhileMoving: boolean}} nextIndex は、次に取得する本の、candidateAsins の中の番号。
  *     もう取得しないなら null。reachedLimitWhileMoving は、位置が同じ本が続く前に、上限まで進んで、やめたか
- *     （その下にも、動いた本があるかもしれない）
+ *     （その下にも、動いた本があるかもしれない）。前の控えがなければ、いつも false
  */
 function decideNextPositionFetch(candidateAsins, results, { baseline, bookLimit }) {
     const sequentialLimit = baseline.hasSnapshot ? bookLimit : Math.min(bookLimit, BOOK_COUNT_WITHOUT_SNAPSHOT);

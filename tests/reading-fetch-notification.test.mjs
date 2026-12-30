@@ -39,6 +39,15 @@ function deliverAll(state, now) {
     return { state: current, kinds };
 }
 
+describe('markNotificationDelivered: 続いている失敗がない控え', () => {
+    test('失敗の知らせを送れたことを足そうとしたら、壊れた控えを作らずに、例外で断る', () => {
+        assert.throws(
+            () => markNotificationDelivered(createEmptyNotifyState(), { kind: 'started', text: '失敗が始まりました' }, new Date('2026-12-30T00:00:00.000Z')),
+            InvalidReadingFetchNotifyStateError
+        );
+    });
+});
+
 describe('取得の失敗の知らせ', () => {
     test('取得が成功している間は、何も送らない', () => {
         let state = createEmptyNotifyState();

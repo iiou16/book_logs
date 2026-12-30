@@ -1,4 +1,4 @@
-// Kindle の本の一覧を取得するスクリプトの、失敗を表す例外
+// Kindle の本の一覧と読んだ位置の取得、知らせの送信の、失敗を表す例外
 
 /**
  * Amazon にサインインしていない、サインインの期限が切れている、またはサインインをやり直そうとして終わらなかったことを表す。
@@ -14,7 +14,7 @@ class KindleSignInRequiredError extends Error {
 }
 
 /**
- * Amazon の画面や応答が、本の一覧として読める形でないことを表す。
+ * Amazon の画面や応答を受け取れないか、読める形でないことを表す。
  */
 class KindleResponseFormatError extends Error {
     /**
@@ -55,7 +55,7 @@ class KindleRequestTimeoutError extends Error {
 }
 
 /**
- * 一覧の取得の全体が、決めた制限時間のうちに終わらなかったことを表す。
+ * 取得の全体が、決めた制限時間のうちに終わらなかったことを表す。
  */
 class KindleFetchTimeLimitError extends Error {
     /**
@@ -109,6 +109,20 @@ class KindleBrowserLaunchError extends Error {
 }
 
 /**
+ * この PC の中の控えのフォルダと、保存先の写しを、そろえられなかったことを表す。
+ */
+class ReadingLogSyncError extends Error {
+    /**
+     * @param {string} message - 何ができなかったかを含むメッセージ
+     * @param {{cause?: unknown}} [options] - 元になった例外
+     */
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'ReadingLogSyncError';
+    }
+}
+
+/**
  * 同じ名前の控えのファイルが、もうあることを表す。書いたファイルは書き換えない決まりなので、上書きしない。
  */
 class ReadingLogFileExistsError extends Error {
@@ -122,11 +136,11 @@ class ReadingLogFileExistsError extends Error {
 }
 
 /**
- * 位置を取得しようとした本の、どれも読めなかったことを表す。
+ * 読んだ位置を、1 冊も得られなかったことを表す（どの本も読めなかったか、「最近の順」に本がない）。
  */
 class ReadingPositionsUnreadableError extends Error {
     /**
-     * @param {string} message - いちばん多かった理由と、対処を含むメッセージ
+     * @param {string} message - 得られなかった理由を含むメッセージ
      */
     constructor(message) {
         super(message);
@@ -174,8 +188,17 @@ function createBrowserLaunchError(error, headless) {
     );
 }
 
+/**
+ * Node.js のファイル操作の失敗（ENOENT、EACCES など）かを返す。知らせに変えてよい失敗と、想定していない例外を見分けるのに使う。
+ * @param {unknown} error
+ * @returns {boolean} 文字列の code を持つ例外なら true
+ */
+function isFileOperationError(error) {
+    return typeof error?.code === 'string';
+}
+
 export {
     KindleSignInRequiredError, KindleResponseFormatError, KindleFetchArgumentError, KindleRequestTimeoutError,
     KindleFetchTimeLimitError, KindleListRejectedError, KindleFetchRecordError, KindleBrowserLaunchError, createBrowserLaunchError,
-    ReadingLogFileExistsError, ReadingPositionsUnreadableError, SlackNotificationError
+    ReadingLogFileExistsError, ReadingPositionsUnreadableError, SlackNotificationError, ReadingLogSyncError, isFileOperationError
 };

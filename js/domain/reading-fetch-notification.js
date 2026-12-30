@@ -97,7 +97,7 @@ function parseNotifyState(value) {
  * 取得の結果を、控えに足す。同じ結果を 2 度渡しても、1 度しか足さない。
  * @param {ReadingFetchNotifyState} state
  * @param {import('./reading-fetch-status.js').ReadingFetchStatus} status - 取得の結果の記録
- * @returns {ReadingFetchNotifyState} 新しい控え。もう足してある結果なら、state と同じ中身
+ * @returns {ReadingFetchNotifyState} 新しい控え。もう足してある結果なら、state をそのまま返す（呼び出し元は、同じオブジェクトかどうかで、書き直すかを決めてよい）
  */
 function incorporateFetchResult(state, status) {
     if (status.attemptedAt === state.lastProcessedAttemptedAt) {
@@ -162,10 +162,14 @@ function findNextNotificationOrNull(state, now) {
  * @param {ReadingFetchNotification} notification - findNextNotificationOrNull が返し、送れた知らせ
  * @param {Date} deliveredAt - 送れた時刻
  * @returns {ReadingFetchNotifyState} 新しい控え
+ * @throws {InvalidReadingFetchNotifyStateError} 続いている失敗がない控えに、失敗の知らせ（始まった、続いている）を渡したとき
  */
 function markNotificationDelivered(state, notification, deliveredAt) {
     if (notification.kind === 'recovered') {
         return { ...state, pendingRecoveries: state.pendingRecoveries.slice(1) };
+    }
+    if (state.failure === null) {
+        throw new InvalidReadingFetchNotifyStateError('続いている失敗がない控えに、失敗の知らせを送れたことは足せません');
     }
     return { ...state, failure: { ...state.failure, startNotified: true, lastNotifiedAt: deliveredAt.toISOString() } };
 }

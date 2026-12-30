@@ -40,6 +40,7 @@ function readJsonFileIfExists(filePath) {
  * @throws {import('../../js/domain/errors.js').InvalidReadingFetchStatusError} 記録の形が違うとき
  * @throws {import('../../js/domain/errors.js').InvalidReadingFetchNotifyStateError} 控えの形が違うとき
  * @throws {import('./errors.mjs').SlackNotificationError} 送れなかったとき。それまでに送れた分は、控えに書いてある
+ * @throws {SyntaxError} 記録か控えを、JSON として読めないとき
  * @throws {Error} ファイルを読み書きできないとき
  */
 async function notifyReadingFetchResult({ statusFile, stateFile }, { deliver, now, send }) {

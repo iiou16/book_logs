@@ -2,7 +2,7 @@
 import { KindleResponseFormatError } from './errors.mjs';
 
 /**
- * 項目の名前の後ろの引用符。本の画面の HTML では、スクリプトの中の文字列として `\x22` と書かれ、
+ * 項目の名前の前後の引用符。本の画面の HTML では、スクリプトの中の文字列として `\x22` と書かれ、
  * 素の JSON では `"`、属性の中では `&quot;` と書かれる
  */
 const QUOTE_PATTERN = String.raw`(?:\\x22|"|&quot;)`;
@@ -45,13 +45,20 @@ function parseRecencyList(responseText) {
 /**
  * HTML から、項目の名前の後ろの整数を拾う。まわりの JSON の全体は読まない
  * （本の中身を受け取るためのトークンなど、要らない値が入っていて、形も変わりやすい）。
+ *
+ * 値が、0 以上の整数だけでできていないとき（小数、指数の書き方、大きすぎる数など）は、見つからなかったものとして扱う。
+ * 数字の先頭だけを値として受け取ると、誤った位置が、書き換えない控えに残るためである。
+ *
  * @param {string} html
  * @param {string} fieldName - 項目の名前
- * @returns {number|null} 見つからなければ null
+ * @returns {number|null} 見つからないか、0 以上の整数として読めなければ null
  */
 function findIntegerFieldOrNull(html, fieldName) {
-    const matched = new RegExp(`${QUOTE_PATTERN}${fieldName}${QUOTE_PATTERN}\\s*:\\s*(\\d+)`).exec(html);
-    return matched === null ? null : Number(matched[1]);
+    const matched = new RegExp(`${QUOTE_PATTERN}${fieldName}${QUOTE_PATTERN}\\s*:\\s*(\\d+)\\s*(?:[,}]|$)`).exec(html);
+    if (matched === null || !Number.isSafeInteger(Number(matched[1]))) {
+        return null;
+    }
+    return Number(matched[1]);
 }
 
 /**

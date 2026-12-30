@@ -38,7 +38,7 @@ class ServerStartError(BookLogServerError, RuntimeError):
 
 
 class KindleFetchInProgressError(BookLogServerError, RuntimeError):
-    """Kindle の本の一覧の取得が動いている途中に、もう 1 つの取得を始めようとしたことを表す。"""
+    """ほかの取得かサインインが動いている途中に、Kindle の本の一覧の取得を始めようとしたことを表す。"""
 
 
 class KindleFetchTooSoonError(BookLogServerError, RuntimeError):

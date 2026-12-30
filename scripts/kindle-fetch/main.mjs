@@ -10,6 +10,7 @@ import { saveFetchedBooks } from './fetch-record.mjs';
 import { readOptions } from './options.mjs';
 import { collectOwnedBooks } from './ownership-data.mjs';
 import { runReadingFetch } from './reading-fetch.mjs';
+import { syncReadingLogFoldersWithin } from './reading-log-mirror.mjs';
 import { KINDLE_READER_ORIGIN, openKindleLibrary, readDaysReadValue, requestBookHtml, requestRecencyList } from './reading-page.mjs';
 import { fetchAfterSignInIfNeeded } from './sign-in-on-demand.mjs';
 import { withTimeLimit } from './time-limit.mjs';
@@ -130,7 +131,7 @@ async function runReadingCommand(options, attemptedAt) {
         readDaysReadValue: () => readDaysReadValue(page, AMAZON_ORIGIN)
     }));
     const { bookCount, notices } = await runReadingFetch(options, {
-        attemptedAt, now: () => new Date(), wait, withReader,
+        attemptedAt, now: () => new Date(), wait, withReader, syncReadingLog: syncReadingLogFoldersWithin,
         waitForUserSignIn: () => runLogin(options, SIGN_IN_DURING_FETCH_TIMEOUT_MS)
     });
     console.log(`✅ ${bookCount} 冊の読んだ位置を ${options.readingLogDir} に控えました`);

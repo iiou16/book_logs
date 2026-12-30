@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseReadingFetchStatus } from '../js/domain/reading-fetch-status.js';
-import { parseReadingFollowup, parseReadingSnapshot } from '../js/domain/reading-log.js';
+import { createReadingSnapshot, parseReadingFollowup, parseReadingSnapshot } from '../js/domain/reading-log.js';
 import {
     KindleFetchArgumentError, KindleFetchTimeLimitError, KindleRequestTimeoutError, KindleResponseFormatError,
     KindleSignInRequiredError, ReadingLogFileExistsError, ReadingPositionsUnreadableError, SlackNotificationError
@@ -16,7 +16,8 @@ import { readOptions } from '../scripts/kindle-fetch/options.mjs';
 import { parseDaysRead, parseRecencyList, readPositionFromBookHtml } from '../scripts/kindle-fetch/reading-data.mjs';
 import { runReadingFetch } from '../scripts/kindle-fetch/reading-fetch.mjs';
 import { notifyReadingFetchResult } from '../scripts/kindle-fetch/reading-fetch-notifier.mjs';
-import { syncReadingLogFolders } from '../scripts/kindle-fetch/reading-log-mirror.mjs';
+import { ReadingLogSyncError } from '../scripts/kindle-fetch/errors.mjs';
+import { syncReadingLogFolders, syncReadingLogFoldersWithin } from '../scripts/kindle-fetch/reading-log-mirror.mjs';
 import { sendToSlack } from '../scripts/kindle-fetch/slack-webhook.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -106,6 +107,8 @@ function createRun(root, amazon, settings = {}) {
         // 待つ代わりに、時計を進める。本 1 冊の求めにかかる時間も、ここで進める
         wait: async () => { elapsedMs += (settings.secondsPerRequest ?? 2) * 1000; },
         withReader: useReader => useReader(amazon.reader),
+        // テストでは、別のプロセスを起動せずに、そのまま写し合う
+        syncReadingLog: (localDir, mirrorDir) => syncReadingLogFolders(localDir, mirrorDir),
         waitForUserSignIn: async () => { amazon.isSignedIn = true; }
     };
     return { options, environment };
@@ -152,6 +155,14 @@ describe('parseRecencyList', () => {
 });
 
 describe('readPositionFromBookHtml', () => {
+    for (const [name, value] of [['小数', '117730.5'], ['指数の書き方', '1.25e4'], ['数字の後ろに文字', '117730abc'], ['大きすぎる数', '99999999999999999999']]) {
+        test(`読んだ位置の値が、0 以上の整数だけでできていなければ（${name}）、数字の先頭だけを受け取らずに、読めなかったものとする`, () => {
+            const html = String.raw`<script>JSON.parse('{\x22mostRecentPositionRead\x22:${value},\x22a\x22:1}')</script>`;
+            assert.equal(readPositionFromBookHtml(html, false).position, null);
+            assert.equal(readPositionFromBookHtml(`<script>var data = {"mrpr":${value}};</script>`, true).position, null);
+        });
+    }
+
     test('小説は、読んだ位置と、終わりの位置を読む', () => {
         assert.deepEqual(readPositionFromBookHtml(novelHtml(117730, 118391), false), { position: 117730, endPosition: 118391 });
     });
@@ -188,6 +199,31 @@ describe('writeNewJsonFile', () => {
 
         assert.deepEqual(JSON.parse(fs.readFileSync(filePath, 'utf8')), { value: 1 });
         assert.deepEqual(listFiles(path.dirname(filePath)), ['a.json']);
+    });
+});
+
+describe('writeNewJsonFile: あるかどうかを確かめた後に、同じ名前のファイルができたとき', () => {
+    test('ほかの PC や同期の道具が、確かめた後に置いたファイルを、置き換えずに、ReadingLogFileExistsError で断る', t => {
+        const filePath = path.join(createTemporaryDir(t), 'reading-log', 'a.snapshot.json');
+        fs.mkdirSync(path.dirname(filePath));
+        fs.writeFileSync(filePath, 'ほかの PC が置いた控え');
+        // 確かめたときには、まだなかったことにする
+        t.mock.method(fs, 'existsSync', () => false);
+
+        assert.throws(() => writeNewJsonFile(filePath, { value: 2 }), ReadingLogFileExistsError);
+
+        assert.equal(fs.readFileSync(filePath, 'utf8'), 'ほかの PC が置いた控え');
+        assert.deepEqual(fs.readdirSync(path.dirname(filePath)), ['a.snapshot.json']);
+    });
+
+    test('もう 1 つの名前を付ける操作を使えないファイルシステムでは、名前の付け替えで書き出す', t => {
+        const filePath = path.join(createTemporaryDir(t), 'reading-log', 'a.snapshot.json');
+        t.mock.method(fs, 'linkSync', () => { throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }); });
+
+        writeNewJsonFile(filePath, { value: 1 });
+
+        assert.deepEqual(JSON.parse(fs.readFileSync(filePath, 'utf8')), { value: 1 });
+        assert.deepEqual(fs.readdirSync(path.dirname(filePath)), ['a.snapshot.json']);
     });
 });
 
@@ -350,7 +386,7 @@ describe('runReadingFetch', () => {
             await runReadingFetch(second.options, second.environment);
 
             assert.equal(amazon.bookRequests.length, 4);
-            assert.match(readStatus(second.options).notices.join('\n'), /上限の 4 冊まで進みました/);
+            assert.match(readStatus(second.options).notices.join('\n'), /上限の 4 冊まで進みました.*50 まで増やせます/);
             const snapshot = readCaptures(second.options.readingLogDir, 'snapshot')[1];
             assert.equal(snapshot.listOrder.length, 10);
             assert.equal(readCaptures(second.options.readingLogDir, 'followup')[1].orderAfterFetch.length, 10);
@@ -454,6 +490,119 @@ describe('runReadingFetch', () => {
         assert.deepEqual(steps, [
             'openLibrary', 'wait 1500', 'requestRecencyList', ...bookSteps, 'wait 1500', 'requestRecencyList', 'wait 1500', 'readDaysReadValue'
         ]);
+    });
+
+    test('位置の取得の途中で、ブラウザの画面を使えなくなったら、後の本を問い合わせずに、それまでに読めた位置を控える', async t => {
+        const root = createTemporaryDir(t);
+        const amazon = threeBooks();
+        amazon.books[1].result = { outcome: 'page-failed' };
+        const { options, environment } = createRun(root, amazon);
+
+        await runReadingFetch(options, environment);
+
+        const [snapshot] = readCaptures(options.readingLogDir, 'snapshot');
+        assert.deepEqual(snapshot.books.map(book => book.position === null), [false, true, true]);
+        assert.equal(amazon.bookRequests.length, 2);
+        const status = readStatus(options);
+        assert.equal(status.succeeded, true);
+        assert.equal(status.bookCount, 1);
+        assert.match(status.notices.join('\n'), /2 冊の読んだ位置を読めませんでした。ブラウザの画面を使えなくなりました/);
+    });
+
+    test('1 冊目で、ブラウザの画面を使えなくなったら、控えを書かずに、失敗にする', async t => {
+        const root = createTemporaryDir(t);
+        const amazon = threeBooks();
+        amazon.books[0].result = { outcome: 'page-failed' };
+        const { options, environment } = createRun(root, amazon);
+
+        await assert.rejects(runReadingFetch(options, environment), /ブラウザの画面を使えなくなりました/);
+
+        assert.equal(readStatus(options).succeeded, false);
+        assert.deepEqual(listFiles(options.readingLogDir), []);
+    });
+
+    test('取得の終わりの写し合いが失敗しても、それまでの知らせを、成功の記録に残す', async t => {
+        const root = createTemporaryDir(t);
+        const amazon = threeBooks();
+        amazon.daysReadError = new KindleResponseFormatError('読書インサイトの画面に、読んだ日がありません');
+        const { options, environment } = createRun(root, amazon, { mirrorDir: path.join(root, 'sync-folder', 'reading-log') });
+        let syncCount = 0;
+        environment.syncReadingLog = () => {
+            syncCount += 1;
+            if (syncCount === 2) {
+                throw new ReadingLogSyncError('控えの写し合いに失敗しました: この PC の中のフォルダを読めません');
+            }
+            return [];
+        };
+
+        await runReadingFetch(options, environment);
+
+        const status = readStatus(options);
+        assert.equal(status.succeeded, true);
+        assert.match(status.notices.join('\n'), /読んだ日を取得できませんでした/);
+        assert.match(status.notices.join('\n'), /取得の終わりに、保存先へ控えを写せませんでした（.*この PC の中のフォルダを読めません）/);
+    });
+
+    test('制限時間を過ぎてから終わるときは、外から止められないように、終わりの写し合いを次の取得に回して、知らせる', async t => {
+        const root = createTemporaryDir(t);
+        const amazon = threeBooks();
+        const { options, environment } = createRun(root, amazon, { mirrorDir: path.join(root, 'sync-folder', 'reading-log') });
+        const budgets = [];
+        environment.syncReadingLog = (localDir, mirrorDir, timeoutMs) => { budgets.push(timeoutMs); return []; };
+        // 読んだ日の取得の途中で、制限時間を使い切る
+        amazon.reader.readDaysReadValue = async () => { await Promise.all(Array.from({ length: 400 }, () => environment.wait())); return amazon.daysRead; };
+
+        await runReadingFetch(options, environment);
+
+        assert.deepEqual(budgets, [30000]);
+        assert.match(readStatus(options).notices.join('\n'), /取得の終わりに、保存先へ控えを写しませんでした。次の取得で写します/);
+    });
+
+    test('取得に失敗したときも、前の控えに読めないものがあることを、失敗の記録の知らせに残す（R-失敗-4）', async t => {
+        const root = createTemporaryDir(t);
+        const amazon = threeBooks();
+        amazon.isSignedIn = false;
+        const { options, environment } = createRun(root, amazon);
+        fs.mkdirSync(options.readingLogDir, { recursive: true });
+        fs.writeFileSync(path.join(options.readingLogDir, '20261228T153002Z-aaaaaaaa.snapshot.json'), '壊れた控え');
+
+        await assert.rejects(runReadingFetch(options, environment), KindleSignInRequiredError);
+
+        assert.match(readStatus(options).notices.join('\n'), /読めないものがあります.*20261228T153002Z-aaaaaaaa\.snapshot\.json/);
+    });
+
+    test('全期間の読んだ日が 1 日もなければ、全期間の記録として残さずに、知らせる。次の取得で、もう 1 度、全期間を取得する', async t => {
+        const root = createTemporaryDir(t);
+        const amazon = threeBooks();
+        amazon.daysRead = [];
+        const first = createRun(root, amazon);
+
+        await runReadingFetch(first.options, first.environment);
+
+        assert.equal(readCaptures(first.options.readingLogDir, 'followup')[0].daysRead, null);
+        assert.match(readStatus(first.options).notices.join('\n'), /読んだ日が、1 日もなかったので、全期間の読んだ日を記録しませんでした/);
+
+        amazon.daysRead = ['2026-01-05', '2026-12-29'];
+        const second = createRun(root, amazon, { attemptedAt: new Date(FIRST_DAY.getTime() + DAY_MS) });
+        await runReadingFetch(second.options, second.environment);
+
+        assert.deepEqual(readCaptures(second.options.readingLogDir, 'followup')[1].daysRead.days, ['2026-01-05', '2026-12-29']);
+        assert.equal(readCaptures(second.options.readingLogDir, 'followup')[1].daysRead.since, null);
+    });
+
+    test('上限が、指定できるいちばん大きい値のときは、上限まで進んでも、増やせるとは案内しない', async t => {
+        const root = createTemporaryDir(t);
+        const amazon = createFakeAmazon(Array.from({ length: 50 }, (unused, index) => ({ asin: `B0FULL${index}`, html: novelHtml(index + 1, 1000) })));
+        const first = createRun(root, amazon, { bookCount: 50, secondsPerRequest: 1 });
+        await runReadingFetch(first.options, first.environment);
+        amazon.books.forEach((book, index) => { book.html = novelHtml(200 + index, 1000); });
+
+        const second = createRun(root, amazon, { attemptedAt: new Date(FIRST_DAY.getTime() + DAY_MS), bookCount: 50, secondsPerRequest: 1 });
+        await runReadingFetch(second.options, second.environment);
+
+        const notices = readStatus(second.options).notices.join('\n');
+        assert.match(notices, /上限の 50 冊まで進みました.*これより増やせません/);
+        assert.doesNotMatch(notices, /増やせます/);
     });
 
     describe('制限時間', () => {
@@ -578,6 +727,10 @@ describe('runReadingFetch', () => {
 
 describe('syncReadingLogFolders', () => {
     const NAME = '20261229T153002Z-3f9a1c2e.snapshot.json';
+    const SNAPSHOT_CONTENT = JSON.stringify(createReadingSnapshot(
+        { captureId: '3f9a1c2e', fetchedAt: FIRST_DAY, positionsReadAt: FIRST_DAY }, ['B0A'],
+        [{ asin: 'B0A', isManga: false, position: 1, endPosition: 2 }]
+    ));
 
     /** @param {import('node:test').TestContext} t */
     function createFolders(t) {
@@ -591,12 +744,29 @@ describe('syncReadingLogFolders', () => {
 
     test('保存先にだけあるファイル（ほかの PC の控え）を、この PC の中へ写す', t => {
         const { localDir, mirrorDir } = createFolders(t);
-        fs.writeFileSync(path.join(mirrorDir, NAME), 'ほかの PC の控え');
+        fs.writeFileSync(path.join(mirrorDir, NAME), SNAPSHOT_CONTENT);
 
         assert.deepEqual(syncReadingLogFolders(localDir, mirrorDir), []);
 
-        assert.equal(fs.readFileSync(path.join(localDir, NAME), 'utf8'), 'ほかの PC の控え');
+        assert.equal(fs.readFileSync(path.join(localDir, NAME), 'utf8'), SNAPSHOT_CONTENT);
     });
+
+    for (const [state, content] of [['空', ''], ['書きかけ', SNAPSHOT_CONTENT.slice(0, 40)], ['名前と中身の取得の ID が合わない', SNAPSHOT_CONTENT.replace('3f9a1c2e', 'aaaaaaaa')]]) {
+        test(`保存先にだけあるファイルが、読める形でなければ（${state}）、この PC の中へ写さずに知らせ、読める形になった後の取得で写す`, t => {
+            const { localDir, mirrorDir } = createFolders(t);
+            fs.writeFileSync(path.join(mirrorDir, NAME), content);
+
+            const notices = syncReadingLogFolders(localDir, mirrorDir);
+
+            assert.equal(notices.length, 1);
+            assert.match(notices[0], /読める形でない.*この PC の中へ写しませんでした/);
+            assert.deepEqual(fs.readdirSync(localDir), []);
+
+            fs.writeFileSync(path.join(mirrorDir, NAME), SNAPSHOT_CONTENT);
+            assert.deepEqual(syncReadingLogFolders(localDir, mirrorDir), []);
+            assert.equal(fs.readFileSync(path.join(localDir, NAME), 'utf8'), SNAPSHOT_CONTENT);
+        });
+    }
 
     test('保存先の写しを消しても、次に写し直す', t => {
         const { localDir, mirrorDir } = createFolders(t);
@@ -644,6 +814,59 @@ describe('syncReadingLogFolders', () => {
 
         assert.match(notices[0], /が見えないので、控えを写せませんでした/);
         assert.equal(fs.existsSync(path.dirname(mirrorDir)), false);
+    });
+});
+
+describe('syncReadingLogFoldersWithin', () => {
+    /** @param {import('node:test').TestContext} t */
+    function createFolders(t) {
+        const root = createTemporaryDir(t);
+        const localDir = path.join(root, 'data', 'reading-log');
+        const mirrorDir = path.join(root, 'sync-folder', 'reading-log');
+        fs.mkdirSync(path.dirname(mirrorDir));
+        return { root, localDir, mirrorDir };
+    }
+
+    test('別のプロセスで写し合い、その知らせを返す', t => {
+        const { localDir, mirrorDir } = createFolders(t);
+        fs.mkdirSync(localDir, { recursive: true });
+        fs.writeFileSync(path.join(localDir, '20261229T153002Z-3f9a1c2e.snapshot.json'), '控え');
+
+        assert.deepEqual(syncReadingLogFoldersWithin(localDir, mirrorDir, 30000), []);
+
+        assert.equal(fs.readFileSync(path.join(mirrorDir, '20261229T153002Z-3f9a1c2e.snapshot.json'), 'utf8'), '控え');
+    });
+
+    test('保存先を決めていなければ、この PC の中のフォルダを作るだけで、何も知らせない', t => {
+        const { localDir } = createFolders(t);
+
+        assert.deepEqual(syncReadingLogFoldersWithin(localDir, null, 30000), []);
+
+        assert.equal(fs.existsSync(localDir), true);
+    });
+
+    test('写し合いが、決めた時間のうちに戻らなければ（保存先が固まった、など）、打ち切って、失敗にせずに知らせる', t => {
+        const { root, localDir, mirrorDir } = createFolders(t);
+        const hangingScript = path.join(root, 'hanging-sync.mjs');
+        fs.writeFileSync(hangingScript, 'setInterval(() => {}, 1000);\n');
+
+        const notices = syncReadingLogFoldersWithin(localDir, mirrorDir, 300, hangingScript);
+
+        assert.equal(notices.length, 1);
+        assert.match(notices[0], /終わらなかったので、打ち切りました.*次の取得で写します/);
+        assert.equal(fs.existsSync(localDir), true);
+    });
+
+    test('写し合いが失敗で終わったら、理由を含む ReadingLogSyncError を投げる', t => {
+        const { root, localDir, mirrorDir } = createFolders(t);
+        const failingScript = path.join(root, 'failing-sync.mjs');
+        fs.writeFileSync(failingScript, 'console.error("この PC の中のフォルダを読めません"); process.exitCode = 1;\n');
+
+        assert.throws(() => syncReadingLogFoldersWithin(localDir, mirrorDir, 30000, failingScript), error => {
+            assert.ok(error instanceof ReadingLogSyncError);
+            assert.match(error.message, /この PC の中のフォルダを読めません/);
+            return true;
+        });
     });
 });
 

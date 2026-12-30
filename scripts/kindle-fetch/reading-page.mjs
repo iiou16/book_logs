@@ -16,7 +16,8 @@ const MILLISECONDS_PER_SECOND = 1000;
 
 /**
  * 本の画面の HTML を求めた結果。失敗は、理由の種類で表す。
- * @typedef {{outcome: 'ok', html: string}|{outcome: 'http-status', status: number}|{outcome: 'timeout'}|{outcome: 'network'}} BookHtmlResult
+ * @typedef {{outcome: 'ok', html: string}|{outcome: 'http-status', status: number}|{outcome: 'timeout'}|{outcome: 'network'}|{outcome: 'page-failed'}} BookHtmlResult
+ *     page-failed は、画面そのものを使えなくなったとき（ウィンドウが閉じられた、ページが落ちた、など）
  */
 
 /**
@@ -109,7 +110,18 @@ async function requestRecencyList(page, readerOrigin, timeoutMs) {
  */
 async function requestBookHtml(page, readerOrigin, { asin, isManga, timeoutMs }) {
     const path = isManga ? `/manga/${encodeURIComponent(asin)}` : `/?asin=${encodeURIComponent(asin)}`;
-    const response = await fetchTextInPage(page, `${readerOrigin}${path}`, timeoutMs);
+    let response;
+    try {
+        response = await fetchTextInPage(page, `${readerOrigin}${path}`, timeoutMs);
+    } catch (error) {
+        // 画面そのものを使えなくなった失敗（ウィンドウが閉じられた、など）は、Playwright の例外として出る。
+        // ここで例外のまま伝えると、それまでに読めた位置も控えられなくなるので、理由の種類に変える
+        if (!(error instanceof Error)) {
+            throw error;
+        }
+        console.error(`⚠️ 本の画面を求めている途中で、ブラウザの画面を使えなくなりました: ${error.message}`);
+        return { outcome: 'page-failed' };
+    }
     if (response.outcome !== 'ok') {
         return { outcome: response.outcome };
     }

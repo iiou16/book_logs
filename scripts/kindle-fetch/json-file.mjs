@@ -1,4 +1,4 @@
-// JSON のファイルの書き出し
+// JSON のファイルの書き出しと、書き換えないファイルの書き出し・写し
 import fs from 'node:fs';
 import path from 'node:path';
 import { ReadingLogFileExistsError } from './errors.mjs';
@@ -39,6 +39,9 @@ function writeJsonFile(filePath, value) {
     }
 }
 
+/** もう 1 つの名前を付ける操作（link）を、ファイルシステムが受け付けないときの、失敗の種類 */
+const LINK_UNSUPPORTED_ERROR_CODES = Object.freeze(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK']);
+
 /**
  * 別の名前のファイルに用意した中身を、まだないファイルとして置く。同じ名前のファイルがもうあれば、置かない。
  * @param {string} filePath - 置くファイル
@@ -54,18 +57,42 @@ function placeNewFile(filePath, writeTemporaryFile) {
     const temporaryPath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${process.pid}.tmp`);
     try {
         writeTemporaryFile(temporaryPath);
-        fs.renameSync(temporaryPath, filePath);
-    } catch (error) {
+        publishWithoutReplacing(temporaryPath, filePath);
+    } finally {
         fs.rmSync(temporaryPath, { force: true });
-        throw error;
+    }
+}
+
+/**
+ * 書き終えた別名のファイルに、本来の名前を付ける。同じ名前のファイルがもうあれば、置き換えない。
+ *
+ * 名前の付け替え（rename）は、同じ名前のファイルを黙って置き換える。保存先のフォルダには、ほかの PC や同期の道具も書くので、
+ * あるかどうかを確かめた後に、同じ名前のファイルができることがある。そこで、もうあれば失敗する、もう 1 つの名前を付ける操作（link）を使う。
+ * この操作を使えないファイルシステムでは、付け替えを使う（あるかどうかは、呼び出し元が先に確かめている）。
+ *
+ * @param {string} temporaryPath - 書き終えた別名のファイル。この関数は消さない
+ * @param {string} filePath - 付ける名前
+ * @throws {ReadingLogFileExistsError} 同じ名前のファイルが、もうあるとき
+ * @throws {Error} 名前を付けられないとき。Node.js のファイル操作の例外をそのまま投げる
+ */
+function publishWithoutReplacing(temporaryPath, filePath) {
+    try {
+        fs.linkSync(temporaryPath, filePath);
+    } catch (error) {
+        if (error?.code === 'EEXIST') {
+            throw new ReadingLogFileExistsError(`同じ名前のファイルが、もうあります: ${filePath}`);
+        }
+        if (!LINK_UNSUPPORTED_ERROR_CODES.includes(error?.code)) {
+            throw error;
+        }
+        fs.renameSync(temporaryPath, filePath);
     }
 }
 
 /**
  * 値を JSON にして、まだないファイルとして書き出す。フォルダがなければ作る。
  *
- * 書いた後は書き換えないファイル（読んだ位置の控え）に使う。別の名前のファイルに書き終えてから、名前を付け替える。
- * 取得は同時に 1 つしか動かないので、あるかどうかを確かめてから付け替えるまでの間に、同じ名前のファイルができることはない。
+ * 書いた後は書き換えないファイル（読んだ位置の控え）に使う。別の名前のファイルに書き終えてから、本来の名前を付ける。
  *
  * @param {string} filePath - 書き出すファイル
  * @param {*} value - JSON にできる値
@@ -88,4 +115,15 @@ function copyAsNewFile(sourcePath, destinationPath) {
     placeNewFile(destinationPath, temporaryPath => fs.copyFileSync(sourcePath, temporaryPath));
 }
 
-export { writeJsonFile, writeNewJsonFile, copyAsNewFile };
+/**
+ * 中身を、まだないファイルとして書き出す。書き出す先のフォルダは、あること。
+ * @param {string} filePath - 書き出すファイル
+ * @param {Buffer} content - 書き出す中身
+ * @throws {ReadingLogFileExistsError} 同じ名前のファイルが、もうあるとき。そのファイルは書き換えない
+ * @throws {Error} 書き込めないとき。Node.js のファイル操作の例外をそのまま投げる
+ */
+function writeAsNewFile(filePath, content) {
+    placeNewFile(filePath, temporaryPath => fs.writeFileSync(temporaryPath, content));
+}
+
+export { writeJsonFile, writeNewJsonFile, copyAsNewFile, writeAsNewFile };

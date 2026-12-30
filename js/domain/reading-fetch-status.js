@@ -1,4 +1,4 @@
-// 読んだ位置を取得した結果の記録（data/reading-fetch-status.json）の形。取得するスクリプトが書き、アプリが読む
+// 読んだ位置を取得した結果の記録（data/reading-fetch-status.json）の形。取得するスクリプトが書く。アプリから読むときも、この形を使う
 import { InvalidReadingFetchStatusError } from './errors.js';
 import { isPlainObject } from './plain-object.js';
 

@@ -108,4 +108,4 @@ function readOptions(argv) {
     };
 }
 
-export { readOptions };
+export { readOptions, MAX_READING_BOOK_COUNT };

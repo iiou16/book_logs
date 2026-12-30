@@ -225,10 +225,10 @@ class BookLogRequestHandler(SimpleHTTPRequestHandler):
         self._handle_api("PATCH")
 
     def _serve_static_file(self, serve: Callable[[], None]) -> None:
-        """親クラスのファイルの配信を呼び、その応答（304 と、ファイルがないときの 404 も）に Cache-Control を付ける。
+        """ファイルの配信の処理を呼び、その応答（304 と、ファイルがないときの 404 も）に Cache-Control を付ける。
 
         Args:
-            serve: 親クラスの `do_GET` か `do_HEAD`。
+            serve: 応答を返す処理。親クラスの `do_GET` か `do_HEAD`、または `_hidden_file_not_found`。
         """
         self._is_serving_static_file = True
         try:
