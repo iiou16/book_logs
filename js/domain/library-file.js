@@ -26,6 +26,7 @@ const SETTINGS_EXCLUDED_FROM_FILE = Object.freeze(['affiliateId']);
  * @property {*} seriesOverrides - 手動のシリーズ設定。ファイルになければ空。正しい形かは確かめていない
  * @property {boolean} hasBookshelfAutoAssign - ファイルに、本棚への自動の振り分けの、決まりと覚えの項目があるか
  * @property {*} bookshelfAutoAssign - 本棚への自動の振り分けの、決まりと覚え。項目がなければ undefined。正しい形かは確かめていない
+ * @property {*} readingCorrections - 読書の履歴の、手での直し。項目がなければ undefined。正しい形かは確かめていない
  * @property {Object|null} settings - 表示の設定。ファイルになければ null
  * @property {string|null} exportDate - 書き出した日時（ISO 8601）。ファイルになければ null
  * @property {Object|null} stats - 書き出したときの冊数とメモの数。ファイルになければ null
@@ -41,6 +42,7 @@ const SETTINGS_EXCLUDED_FROM_FILE = Object.freeze(['affiliateId']);
  * @property {Object<string, string[]>} bookOrder
  * @property {Object} seriesOverrides
  * @property {import('./bookshelf-auto-assign.js').AutoAssignState} bookshelfAutoAssign - 本棚への自動の振り分けの、決まりと覚え
+ * @property {Object<string, import('./reading-corrections.js').ReadingCorrection>} readingCorrections - 読書の履歴の、手での直し
  * @property {Object} settings
  */
 
@@ -122,6 +124,7 @@ function parseLibraryFile(fileData) {
         seriesOverrides: Object.hasOwn(fileData, 'seriesOverrides') ? fileData.seriesOverrides : {},
         hasBookshelfAutoAssign: Object.hasOwn(fileData, 'bookshelfAutoAssign'),
         bookshelfAutoAssign: fileData.bookshelfAutoAssign,
+        readingCorrections: fileData.readingCorrections,
         settings: readOptionalField(fileData, 'settings', isPlainObject, 'オブジェクト'),
         exportDate: fileData.exportDate || null,
         stats: fileData.stats || null,
@@ -174,6 +177,7 @@ function serializeLibraryFile(content, exportedAt) {
         bookOrder: content.bookOrder,
         seriesOverrides: content.seriesOverrides,
         bookshelfAutoAssign: content.bookshelfAutoAssign,
+        readingCorrections: content.readingCorrections,
         stats: {
             totalBooks: content.books.length,
             notesCount: Object.keys(content.notes).length

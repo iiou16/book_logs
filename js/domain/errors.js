@@ -216,7 +216,35 @@ class InvalidReadingFetchNotifyStateError extends Error {
     }
 }
 
+/**
+ * 読書の履歴の、手での直しが、決められた形でないことを表す。
+ */
+class InvalidReadingCorrectionError extends Error {
+    /**
+     * @param {string} message - どの履歴への直しの、どの項目が、なぜ不正かを含むメッセージ
+     */
+    constructor(message) {
+        super(message);
+        this.name = 'InvalidReadingCorrectionError';
+    }
+}
+
+/**
+ * 読んだ日付として、履歴の期間にかからない日付を選んだことを表す。
+ */
+class ReadingDayOutOfPeriodError extends Error {
+    /**
+     * @param {string} message - 選んだ日付と、選べる期間を含むメッセージ
+     */
+    constructor(message) {
+        super(message);
+        this.name = 'ReadingDayOutOfPeriodError';
+    }
+}
+
 export {
+    InvalidReadingCorrectionError,
+    ReadingDayOutOfPeriodError,
     InvalidBookRecordError,
     IncompleteLegacyDataError,
     InvalidLibraryFileError,
