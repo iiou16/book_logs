@@ -14,7 +14,8 @@ const UNCHANGED_STREAK_TO_STOP = 3;
 const BOOK_COUNT_WITHOUT_SNAPSHOT = 20;
 /** 取得のたびに書く、読んだ日の範囲の日数。これより前の分は、全期間を書くときにだけ入る */
 const DAYS_READ_WINDOW_DAYS = 100;
-const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
+const MILLISECONDS_PER_SECOND = 1000;
+const MILLISECONDS_PER_DAY = 24 * 60 * 60 * MILLISECONDS_PER_SECOND;
 const SNAPSHOT_KIND = 'snapshot';
 const FOLLOWUP_KIND = 'followup';
 const FILE_NAME_PATTERN = /^(\d{8}T\d{6}Z)-([0-9a-f]{8})\.(snapshot|followup)\.json$/;
@@ -61,7 +62,7 @@ const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
  * @returns {Date}
  */
 function truncateToSecond(date) {
-    return new Date(Math.floor(date.getTime() / 1000) * 1000);
+    return new Date(Math.floor(date.getTime() / MILLISECONDS_PER_SECOND) * MILLISECONDS_PER_SECOND);
 }
 
 /**
@@ -269,7 +270,7 @@ function summarizePositionBaseline(snapshots) {
  *
  * 候補の上から順に取得し、前の控えと位置が同じ本が UNCHANGED_STREAK_TO_STOP 冊続いたら、やめる。
  * 位置が変わった本、前の控えに位置のない本、読めなかった本が出たら、続いた冊数を数え直す。
- * やめた後は、その下の候補のうち、前に位置を読めなかった本だけを取得する。
+ * やめた後は、その下の、上限の中にある候補のうち、前に位置を読めなかった本だけを取得する。
  * 前の控えがなければ、上から BOOK_COUNT_WITHOUT_SNAPSHOT 冊を取得する。
  *
  * @param {readonly string[]} candidateAsins - 「最近の順」の asin
@@ -293,10 +294,10 @@ function decideNextPositionFetch(candidateAsins, results, { baseline, bookLimit 
         unchangedStreak = isUnchanged ? unchangedStreak + 1 : 0;
         index += 1;
     }
-    const reachedLimitWhileMoving = baseline.hasSnapshot && index === bookLimit
-        && index < candidateAsins.length && unchangedStreak < UNCHANGED_STREAK_TO_STOP;
+    // 受け取った並びが上限ちょうどで終わっていても、並びに入らなかった本が動いていることがあるので、上限まで進んだら知らせる
+    const reachedLimitWhileMoving = baseline.hasSnapshot && index === bookLimit && unchangedStreak < UNCHANGED_STREAK_TO_STOP;
     let consumedCount = index;
-    for (let below = index; below < candidateAsins.length && consumedCount < bookLimit; below += 1) {
+    for (let below = index; below < Math.min(candidateAsins.length, bookLimit); below += 1) {
         if (baseline.unreadAsins.has(candidateAsins[below])) {
             if (consumedCount === results.length) {
                 return { nextIndex: below, reachedLimitWhileMoving };

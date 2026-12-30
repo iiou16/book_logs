@@ -436,20 +436,41 @@ describe('runReadingFetch', () => {
         });
     });
 
+    test('求めと求めの間は、どこでも待つ。求めは、一覧を開く、「最近の順」、本、「最近の順」の取り直し、読んだ日の順に行う（R-位置-5）', async t => {
+        const root = createTemporaryDir(t);
+        const amazon = threeBooks();
+        const { options, environment } = createRun(root, amazon);
+        const steps = [];
+        for (const name of Object.keys(amazon.reader)) {
+            const request = amazon.reader[name];
+            amazon.reader[name] = async (...requestArguments) => { steps.push(name); return request(...requestArguments); };
+        }
+        const advanceClock = environment.wait;
+        environment.wait = async milliseconds => { steps.push(`wait ${milliseconds}`); await advanceClock(); };
+
+        await runReadingFetch(options, environment);
+
+        const bookSteps = amazon.books.flatMap(() => ['wait 1500', 'requestBookHtml']);
+        assert.deepEqual(steps, [
+            'openLibrary', 'wait 1500', 'requestRecencyList', ...bookSteps, 'wait 1500', 'requestRecencyList', 'wait 1500', 'readDaysReadValue'
+        ]);
+    });
+
     describe('制限時間', () => {
-        test('応答の遅い本が続いて、残りが足りなくなったら、次の本を読めなかった本として、控えを残す', async t => {
+        test('応答の遅い本が続いて、残りが足りなくなったら、取得するはずだった残りの本を、問い合わせずに、読めなかった本として、控えを残す', async t => {
             const root = createTemporaryDir(t);
             const amazon = createFakeAmazon(Array.from({ length: 10 }, (unused, index) => ({ asin: `B0SLOW${index}`, html: novelHtml(index + 1, 1000) })));
-            // 1 冊に 200 秒かかると、4 冊目の前に、残りが 70 秒より短くなる
+            // 求め 1 回に 200 秒かかると、「最近の順」と 2 冊の後、3 冊目の前に、残りが 70 秒より短くなる
             const { options, environment } = createRun(root, amazon, { secondsPerRequest: 200 });
 
             await runReadingFetch(options, environment);
 
             const [snapshot] = readCaptures(options.readingLogDir, 'snapshot');
-            assert.deepEqual(snapshot.books.map(book => book.position), [1, 2, 3, null]);
+            assert.deepEqual(snapshot.books.map(book => book.position), [1, 2, null, null, null, null, null, null, null, null]);
+            assert.deepEqual(amazon.bookRequests, ['B0SLOW0', 'B0SLOW1']);
             const status = readStatus(options);
             assert.equal(status.succeeded, true);
-            assert.match(status.notices.join('\n'), /制限時間までの残りが足りず、問い合わせませんでした.*B0SLOW3/);
+            assert.match(status.notices.join('\n'), /制限時間までの残りが足りず、問い合わせませんでした.*B0SLOW2.*B0SLOW9/);
             assert.match(status.notices.join('\n'), /取得の後の並びの確かめと、読んだ日の取得を行いませんでした/);
         });
 
@@ -479,6 +500,8 @@ describe('runReadingFetch', () => {
 
             assert.equal(listFiles(first.options.readingLogDir).length, 2);
             assert.equal(fs.existsSync(path.dirname(mirrorDir)), false);
+            // 取得の初めと終わりの 2 度、写し合いを試みるが、同じ知らせは 1 つだけにする
+            assert.equal(readStatus(first.options).notices.filter(notice => /控えを写せませんでした/.test(notice)).length, 1);
             assert.match(readStatus(first.options).notices.join('\n'), /保存先.*が見えないので、控えを写せませんでした/);
 
             fs.mkdirSync(path.dirname(mirrorDir));

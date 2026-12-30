@@ -145,6 +145,22 @@ describe('位置を取得する本を決める', () => {
         assert.equal(reachedLimitWhileMoving, true);
     });
 
+    test('受け取った並びが上限ちょうどの冊数でも、動いた本が上限まで続いたら、そのことを返す', () => {
+        const moved = Object.fromEntries(candidateAsins.map(asin => [asin, previousPositions[asin] + 1]));
+        const { fetchedIndexes, reachedLimitWhileMoving } = fetchUntilStopped(
+            candidateAsins, moved, { baseline, bookLimit: candidateAsins.length }
+        );
+        assert.equal(fetchedIndexes.length, candidateAsins.length);
+        assert.equal(reachedLimitWhileMoving, true);
+    });
+
+    test('受け取った並びが上限より短ければ、すべて動いていても、上限まで進んだとは返さない', () => {
+        const moved = Object.fromEntries(candidateAsins.map(asin => [asin, previousPositions[asin] + 1]));
+        const { fetchedIndexes, reachedLimitWhileMoving } = fetchUntilStopped(candidateAsins, moved, { baseline, bookLimit: 50 });
+        assert.equal(fetchedIndexes.length, candidateAsins.length);
+        assert.equal(reachedLimitWhileMoving, false);
+    });
+
     test('控えが 1 つもなければ、上から 20 冊を取得する', () => {
         const manyAsins = Array.from({ length: 30 }, (unused, index) => `N${index}`);
         const positions = Object.fromEntries(manyAsins.map(asin => [asin, 1]));
@@ -167,6 +183,17 @@ describe('位置を取得する本を決める', () => {
         ]);
         const { fetchedIndexes } = fetchUntilStopped(candidateAsins, { ...previousPositions, F: 65 }, { baseline: withUnread, bookLimit: 50 });
         assert.deepEqual(fetchedIndexes, [0, 1, 2, 5]);
+    });
+
+    test('前に読めなかった本でも、上限の外にあれば、取得しない', () => {
+        const withUnread = summarizePositionBaseline([
+            snapshotOn('2026-12-28', [{ asin: 'E', position: null }, { asin: 'G', position: null }]),
+            snapshotOn('2026-12-29', allBooks.filter(book => book.asin !== 'E' && book.asin !== 'G'))
+        ]);
+        const { fetchedIndexes } = fetchUntilStopped(
+            candidateAsins, { ...previousPositions, E: 55, G: 75 }, { baseline: withUnread, bookLimit: 5 }
+        );
+        assert.deepEqual(fetchedIndexes, [0, 1, 2, 4]);
     });
 
     test('前に読めなかった本も、その後に位置を読めていれば、取り直さない', () => {
