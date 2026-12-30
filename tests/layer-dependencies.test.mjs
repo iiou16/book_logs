@@ -69,7 +69,28 @@ function findLayerOrNull(moduleFile) {
     return rest.length > 0 ? firstSegment : null;
 }
 
+/**
+ * ほかのアプリと共通にする部品と、その部品が import してよいファイル。
+ * 本・本棚・履歴の形を知らないままにして、切り出すときに、そのまま動かせるようにする。
+ */
+const SHARED_MODULE_DEPENDENCIES = {
+    'domain/calendar-grid.js': [],
+    'domain/app-view.js': [],
+    'ui/calendar-grid-html.js': ['domain/calendar-grid.js', 'ui/html.js'],
+    'ui/url-params.js': [],
+    'ui/view-tabs.js': ['domain/app-view.js', 'ui/url-params.js']
+};
+
 describe('モジュールの依存の向き', () => {
+    test('共通の部品は、本・本棚・履歴のモジュールを import していない（R-暦-12）', () => {
+        const violations = Object.entries(SHARED_MODULE_DEPENDENCIES).flatMap(([moduleFile, allowed]) =>
+            listImportedFiles(moduleFile)
+                .filter(imported => !allowed.includes(imported))
+                .map(imported => `${moduleFile} -> ${imported}`));
+
+        assert.deepEqual(violations, []);
+    });
+
     const moduleFiles = listModuleFiles();
 
     test('依存先をソースから読み取れない動的な import() を使っていない', () => {
