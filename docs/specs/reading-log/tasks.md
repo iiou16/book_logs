@@ -20,7 +20,7 @@
 ## タスク 2: 読んだ位置の取得と、控えの保存
 
 - ブランチ: `feature/reading-position-fetch`
-- 要件: R-位置-1〜7、R-控え-1〜7、R-毎日-2、R-毎日-3（保存先が見えなくても控えること、断られたときに、やり直してよい終了コードで終わること）、R-失敗-1〜3、R-失敗-6、R-データ-1〜3
+- 要件: R-位置-1〜7、R-控え-1〜7、R-毎日-2、R-毎日-3（保存先が見えなくても控えること、断られたときに、やり直してよい終了コードで終わること）、R-失敗-1〜3、R-失敗-6、R-通知-1〜3、R-データ-1〜3
 - 内容
   - 取得のスクリプトに `fetch-reading` を足す（`scripts/fetch-kindle-library.sh`、`scripts/kindle-fetch/` の
     `main.mjs`・`options.mjs`・`errors.mjs`・`json-file.mjs`・`reading-page.mjs`・`reading-data.mjs`・`reading-record.mjs`・`reading-log-mirror.mjs`）
@@ -32,6 +32,8 @@
     （取得が同時に 2 つ動いたとき、ターミナルからの取得や `login` と重なったとき）も直す
   - `.gitignore` に、控えのフォルダ・記録・ロックのファイルを足す。
     `.env.example` と、`scripts/fetch-kindle-library.sh` の先頭の説明に、`KINDLE_READING_BOOK_COUNT` を足す
+  - 取得の失敗を Slack へ送る仕組みを足す（`scripts/kindle-fetch/notify-reading-fetch.mjs`・`slack-webhook.mjs`、
+    `js/domain/reading-fetch-notification.js`、`.env.example` の `KINDLE_READING_SLACK_WEBHOOK_URL`）
   - テスト用に、作り物の「最近の順」の応答、本の画面の HTML（小説、漫画、位置のない本）、読書インサイトの画面を用意する
   - README に、コマンドの使い方、設定（`KINDLE_READING_BOOK_COUNT`）、控えのフォルダ（書いたファイルを、手で書き換えないこと）、取得のたびにウィンドウが出ること、利用規約との関係、
     控えは、この PC の中に書いて、保存先へ写すこと（ほかの個人データと違い、リンクにしないこと）を書く
@@ -45,6 +47,8 @@
   - 前の控えから位置が変わっていない本が 3 冊続くと、そこで位置の取得をやめる。前の控えにない本や、位置が変わった本が間にあれば、続ける。
     動いた本が続けば、上限の冊数まで取得して、知らせが出る。控えが 1 つもなければ、20 冊を取得する。
     やめた位置より下に、前に読めなかった本があれば、その本だけを取得する。控えに、上限までの並びが残る
+  - Webhook の URL を設定して、サインインしていないプロファイルで続けて実行すると、1 回目に「始まった」が送られ、24 時間たつまでは送られない。
+    サインインして成功すると、「直った」が送られる。URL を設定していなければ、何も送られない（送り先は、テスト用の代わりを使う）
   - 位置を取り終えた後の問い合わせ（「最近の順」の取り直し、読んだ日）が応答しなくても、控えが残り、成功の記録に知らせが出る
   - 応答の遅い本が続いて、制限時間までの残りが足りなくなると、残りの本を「読めなかった本」として、控えが残る
   - 取得の途中に、もう 1 つの取得か `login` を始めると、後のほうが断られ、先の取得の控えと記録が、そのまま残る
@@ -67,10 +71,12 @@
 ## タスク 4: 履歴の組み立てと、画面の知らせ、今すぐ取得
 
 - ブランチ: `feature/reading-history`
-- 要件: R-履歴-1〜12、R-即時-1〜4、R-失敗-4、R-失敗-5、R-失敗-7、R-失敗-8
+- 要件: R-履歴-1〜12、R-直し-1〜3、R-即時-1〜4、R-失敗-4、R-失敗-5、R-失敗-7、R-失敗-8
 - 内容
   - 履歴の組み立て（`js/domain/reading-history.js`、`js/usecases/reading-history.js`）を足す。
     読み終えたとする位置の割合は、「利用者と行う確認」の 6 の結果で決める
+  - 手での直しを足す（`js/domain/reading-corrections.js`、`js/domain/user-data.js`・`errors.js`、`js/usecases/library-session.js`）。
+    直す画面は、Issue #57、#58 に入れるので、その Issue に、直せること（R-直し-1）を書き足す
   - サーバーに `GET /api/reading-log` を足す（`server/usecases/ports.py`・`reading_log.py`、`server/adapters/reading_log_folder.py`、
     `server/web/http_handler.py`、`server/__main__.py`、`scripts/serve.sh`）
   - `js/adapters/reading-log-client.js` を足し、`js/adapters/data-file-source.js` に、記録を読む関数を足す
