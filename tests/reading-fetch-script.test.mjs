@@ -472,6 +472,21 @@ describe('runReadingFetch', () => {
             assert.equal(status.succeeded, true);
             assert.match(status.notices.join('\n'), /制限時間までの残りが足りず、問い合わせませんでした.*B0SLOW2.*B0SLOW9/);
             assert.match(status.notices.join('\n'), /取得の後の並びの確かめと、読んだ日の取得を行いませんでした/);
+            assert.doesNotMatch(status.notices.join('\n'), /上限の .* 冊まで進みました/);
+        });
+
+        test('動いた本が続く途中で残りが足りなくなっても、上限まで進んだとは知らせない', async t => {
+            const root = createTemporaryDir(t);
+            const amazon = createFakeAmazon(Array.from({ length: 10 }, (unused, index) => ({ asin: `B0MOVE${index}`, html: novelHtml(index + 1, 1000) })));
+            await runReadingFetch(...Object.values(createRun(root, amazon)));
+            amazon.books.forEach((book, index) => { book.html = novelHtml(200 + index, 1000); });
+
+            const second = createRun(root, amazon, { attemptedAt: new Date(FIRST_DAY.getTime() + DAY_MS), bookCount: 10, secondsPerRequest: 200 });
+            await runReadingFetch(second.options, second.environment);
+
+            const notices = readStatus(second.options).notices.join('\n');
+            assert.match(notices, /8 冊の読んだ位置を読めませんでした。制限時間までの残りが足りず/);
+            assert.doesNotMatch(notices, /冊まで進みました/);
         });
 
         test('1 冊も位置を読めないうちに、残りが足りなくなったら、時間切れの失敗にする', async t => {
@@ -511,6 +526,41 @@ describe('runReadingFetch', () => {
             assert.deepEqual(listFiles(mirrorDir), listFiles(second.options.readingLogDir));
             assert.equal(listFiles(mirrorDir).length, 4);
             assert.doesNotMatch(readStatus(second.options).notices.join('\n'), /写せませんでした/);
+        });
+
+        test('保存先の側のファイルを読めなくても、位置の取得をやめずに、控えを書いて、知らせに出す', async t => {
+            const root = createTemporaryDir(t);
+            const mirrorDir = path.join(root, 'sync-folder', 'reading-log');
+            fs.mkdirSync(path.dirname(mirrorDir));
+            const amazon = threeBooks();
+            await runReadingFetch(...Object.values(createRun(root, amazon, { mirrorDir })));
+            // 同期の途中などで、保存先の側の控えが、ファイルとして読めない状態を作る
+            const [brokenName] = listFiles(mirrorDir);
+            fs.renameSync(path.join(mirrorDir, brokenName), path.join(mirrorDir, 'moved-away'));
+            fs.mkdirSync(path.join(mirrorDir, brokenName));
+
+            const second = createRun(root, amazon, { mirrorDir, attemptedAt: new Date(FIRST_DAY.getTime() + DAY_MS) });
+            await runReadingFetch(second.options, second.environment);
+
+            assert.equal(readCaptures(second.options.readingLogDir, 'snapshot').length, 2);
+            const status = readStatus(second.options);
+            assert.equal(status.succeeded, true);
+            assert.equal(status.notices.filter(notice => notice.includes(`${brokenName} を読めず`)).length, 1);
+        });
+
+        test('保存先の控えのフォルダを読めなくても、位置の取得をやめずに、控えを書いて、知らせに出す', async t => {
+            const root = createTemporaryDir(t);
+            const mirrorDir = path.join(root, 'sync-folder', 'reading-log');
+            fs.mkdirSync(path.dirname(mirrorDir));
+            // フォルダのはずの場所に、ファイルがある
+            fs.writeFileSync(mirrorDir, '');
+            const { options, environment } = createRun(root, threeBooks(), { mirrorDir });
+
+            await runReadingFetch(options, environment);
+
+            assert.equal(readCaptures(options.readingLogDir, 'snapshot').length, 1);
+            assert.equal(readStatus(options).succeeded, true);
+            assert.match(readStatus(options).notices.join('\n'), /保存先の控えのフォルダ.*(作れませんでした|読めない)/);
         });
 
         test('サインインが切れていても、保存先が見えないことは、失敗の記録の知らせに出す', async t => {

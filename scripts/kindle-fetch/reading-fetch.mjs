@@ -118,7 +118,9 @@ async function collectPositions({ reader, clock }, candidates, rule) {
         }
         decision = decideNextPositionFetch(candidateAsins, books, rule);
     }
-    return { books, failures, reachedLimitWhileMoving: decision.reachedLimitWhileMoving };
+    // 時間切れで問い合わせなかった本は、動いたかどうかを見ていないので、動いた本が上限まで続いたとは数えない
+    const ranOutOfTime = failures.some(failure => failure.reason === 'no-time');
+    return { books, failures, reachedLimitWhileMoving: decision.reachedLimitWhileMoving && !ranOutOfTime };
 }
 
 /**
@@ -183,7 +185,7 @@ function createTimeLimitError(timeLimitSeconds) {
     return new KindleFetchTimeLimitError(
         `読んだ位置の取得が、制限時間（${timeLimitSeconds} 秒）のうちに、1 冊も位置を読めないまま終わらなかったので、打ち切りました。`
         + 'もう一度試しても同じなら、通信の状態と、Amazon にサインインできているかを確かめてください。'
-        + '制限時間は、.env の KINDLE_FETCH_TIME_LIMIT_SECONDS で変えられます'
+        + `制限時間は、.env の KINDLE_FETCH_TIME_LIMIT_SECONDS で変えられます（読んだ位置の取得には、${(REQUEST_TIMEOUT_MS + WRITE_MARGIN_MS) / MILLISECONDS_PER_SECOND} 秒以上が要ります）`
     );
 }
 
@@ -263,10 +265,10 @@ async function captureWithReader(io, { options, local, attemptedAt }, session) {
     const listOrder = candidates.map(item => item.asin);
     writeSnapshot(options.readingLogDir, createReadingSnapshot(capture, listOrder, collected.books));
     session.notices.push(...describePositionNotices(collected, options.readingBookCount));
+    // 控えを書けたことは、記録を書く前に覚える。記録を書けなくても、失敗の記録にはせず、取得の後の記録と写し合いへ進むためである
+    session.saved = { attemptedAt, captureId: capture.captureId, bookCount };
     // 後の問い合わせの途中で止まっても、控えを保存できたことが残るように、ここで 1 度記録する
-    const saved = { attemptedAt, captureId: capture.captureId, bookCount };
-    recordReadingSuccess(options.statusFile, saved, session.notices);
-    session.saved = saved;
+    recordReadingSuccess(options.statusFile, session.saved, session.notices);
     await collectFollowup(io, session, { listOrder, followups: local.followups });
 }
 

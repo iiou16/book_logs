@@ -41,12 +41,39 @@ function copyMissingFiles(sourceDir, destinationDir, names) {
 }
 
 /**
+ * 両方のフォルダにあるファイルの、中身を比べる。
+ * @param {string} localDir
+ * @param {string} mirrorDir
+ * @param {readonly string[]} names - 両方にあるファイルの名前
+ * @returns {string[]} 中身が違うファイルと、保存先の側を読めなかったファイルについての知らせ
+ * @throws {Error} この PC の中の側を読めないとき
+ */
+function compareSharedFiles(localDir, mirrorDir, names) {
+    const notices = [];
+    for (const name of names) {
+        const localContent = fs.readFileSync(path.join(localDir, name));
+        try {
+            if (!localContent.equals(fs.readFileSync(path.join(mirrorDir, name)))) {
+                notices.push(`控えのファイル ${name} が、この PC の中と、保存先とで、中身が違います。どちらも書き換えていません`);
+            }
+        } catch (error) {
+            // 保存先の側の不調（同期の途中で読めない、など）で、位置の取得をやめないように、知らせに変える
+            if (typeof error?.code !== 'string') {
+                throw error;
+            }
+            notices.push(`保存先の控えのファイル ${name} を読めず、この PC の中のものと比べられませんでした（${error.message}）`);
+        }
+    }
+    return notices;
+}
+
+/**
  * この PC の中の控えのフォルダと、保存先の写しを、そろえる。どちらのファイルも、書き換えも消しもしない。
  *
  * @param {string} localDir - この PC の中の控えのフォルダ。なければ作る
  * @param {string|null} mirrorDir - 保存先の写しのフォルダ。保存先を決めていなければ null。
  *     その親（保存先そのもの）がなければ、写さずに知らせる（保存先は作らない）。親があって、このフォルダがなければ作る
- * @returns {string[]} 利用者に知らせること（保存先が見えない、写せなかった、同じ名前で中身が違う）。なければ空の配列
+ * @returns {string[]} 利用者に知らせること（保存先が見えない、読めない、写せなかった、同じ名前で中身が違う）。なければ空の配列
  * @throws {Error} この PC の中のフォルダを作れない、読めないとき。Node.js のファイル操作の例外をそのまま投げる
  */
 function syncReadingLogFolders(localDir, mirrorDir) {
@@ -66,13 +93,19 @@ function syncReadingLogFolders(localDir, mirrorDir) {
         return [`保存先の控えのフォルダ（${mirrorDir}）を作れませんでした（${error.message}）`];
     }
     const localNames = new Set(listReadingLogNames(localDir));
-    const mirrorNames = new Set(listReadingLogNames(mirrorDir));
-    const differing = [...localNames].filter(name => mirrorNames.has(name)
-        && !fs.readFileSync(path.join(localDir, name)).equals(fs.readFileSync(path.join(mirrorDir, name))));
+    let mirrorNames;
+    try {
+        mirrorNames = new Set(listReadingLogNames(mirrorDir));
+    } catch (error) {
+        if (typeof error?.code !== 'string') {
+            throw error;
+        }
+        return [`保存先の控えのフォルダ（${mirrorDir}）を読めないので、控えを写せませんでした（${error.message}）。次の取得で、もう 1 度写します`];
+    }
     return [
         ...copyMissingFiles(localDir, mirrorDir, [...localNames].filter(name => !mirrorNames.has(name))),
         ...copyMissingFiles(mirrorDir, localDir, [...mirrorNames].filter(name => !localNames.has(name))),
-        ...differing.map(name => `控えのファイル ${name} が、この PC の中と、保存先とで、中身が違います。どちらも書き換えていません`)
+        ...compareSharedFiles(localDir, mirrorDir, [...localNames].filter(name => mirrorNames.has(name)))
     ];
 }
 
