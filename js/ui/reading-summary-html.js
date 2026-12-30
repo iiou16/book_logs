@@ -139,7 +139,7 @@ function renderReadingSummary(reading, { year, granularity, bookshelves }) {
             year: heatmapYear, daily: summary.trend.daily, unit: UNIT,
             markedDays: new Set(figures.unknownReadDays), markLabel: UNKNOWN_READ_DAY_LABEL
         })}
-        ${renderWeekdayTendency(summary.trend.daily, UNIT)}
+        ${renderWeekdayTendency(summary.trend.daily, UNIT, heatmapYear)}
         ${renderBreakdown({
             title: '本棚ごとの内訳', unit: UNIT, rows: describeBreakdownRows(summary.categoryBreakdown, bookshelves),
             note: '※ 複数の本棚に入っている本は、それぞれの本棚で数えています（合計は、延べの冊数と一致しません）'

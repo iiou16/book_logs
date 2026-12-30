@@ -196,6 +196,15 @@ class ReadingCalendarView {
     }
 
     /**
+     * 本棚での絞り込みを外して、月を出す。ほかの画面が、すべての本から数えた履歴を、絞り込みに隠さずに確かめられるようにする。
+     * @param {import('../domain/calendar-grid.js').YearMonth|null} month - 出す月。null なら、今の月のまま
+     */
+    showAllBooks(month) {
+        this.bookshelfSelect.value = ALL_BOOKS_SELECTION;
+        this.showMonth(month ?? this.currentMonth());
+    }
+
+    /**
      * @param {string} bookId
      * @returns {import('./reading-calendar-html.js').BookDescription}
      */

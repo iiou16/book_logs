@@ -305,9 +305,7 @@ function createReadingViews(parts) {
         ...readingSources,
         findSeriesOfBookOrNull: bookId => seriesCatalog.findSeriesOfBookOrNull(bookId),
         onOpenCalendar: month => {
-            if (month !== null) {
-                parts.readingCalendarView.showMonth(month);
-            }
+            parts.readingCalendarView.showAllBooks(month);
             parts.viewTabs.open(APP_VIEW.calendar);
         }
     });

@@ -211,6 +211,7 @@ test.describe('ヒートマップと曜日（R-集計-4、R-集計-5、R-読書�
         const counts = await block(page, 'weekday').locator('.weekday__col').evaluateAll(
             columns => columns.map(column => `${column.dataset.weekday}${column.dataset.count}`));
         expect(counts).toEqual(['月0', '火0', '水2', '木0', '金0', '土1', '日3']);
+        await expect(figure(page, 'weekday-scope')).toHaveText('対象: 2026年');
     });
 });
 
@@ -298,6 +299,18 @@ test.describe('カレンダーへの入口（R-読書集計-8、R-読書集計-9
         await page.goBack();
 
         await expect(page.locator('#summary-view')).toBeVisible();
+    });
+
+    test('カレンダーで本棚を絞り込んでいても、入口から開くと、絞り込みを外して、数えた履歴を出す', async ({ page }) => {
+        await open(page, '/?view=calendar&month=2026-12');
+        await page.locator('#calendar-bookshelf').selectOption({ label: '📚 漫画' });
+        await expect(page.locator('#calendar-review button', { hasText: '日付が決まっていない履歴' })).toHaveCount(0);
+        await page.locator('#view-tabs [data-view="summary"]').click();
+
+        await review(page, 'pending').getByRole('button', { name: '2026年12月（1 件）' }).click();
+
+        await expect(page.locator('#calendar-bookshelf')).toHaveValue('all');
+        await expect(page.locator('#calendar-review button', { hasText: '日付が決まっていない履歴' })).toBeVisible();
     });
 
     test('推定の読了の件数が出て、その月のカレンダーへ移れる', async ({ page }) => {

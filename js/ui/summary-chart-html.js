@@ -74,10 +74,11 @@ function trendScopeLabel(granularity, year) {
         return '全期間';
     }
     if (granularity === GRANULARITY.weekly) {
-        // 週別は、ヒートマップと同じ 1 年の、日ごとの件数から作る
-        return year === null ? `いちばん新しい年の、直近 ${TREND_RECENT_WINDOW} 週` : `${year}年の、直近 ${TREND_RECENT_WINDOW} 週`;
+        // 週別は、ヒートマップと同じ 1 年の、日ごとの件数から作る。件数が 0 の週は、棒を出さないので、暦の上の 24 週とは限らない
+        const range = `記録のある週の、直近 ${TREND_RECENT_WINDOW} 週`;
+        return year === null ? `いちばん新しい年の、${range}` : `${year}年の、${range}`;
     }
-    return year === null ? `直近 ${TREND_RECENT_WINDOW} か月` : `${year}年`;
+    return year === null ? `記録のある月の、直近 ${TREND_RECENT_WINDOW} か月` : `${year}年`;
 }
 
 /**
@@ -264,13 +265,15 @@ function renderYearHeatmap({ year, daily, unit, markedDays, markLabel }) {
  * 曜日別のまとまりを組み立てる。月曜から日曜の順。棒の高さは、いちばん多い曜日に対する割合。
  * @param {readonly {date: string, count: number}[]} daily - ヒートマップと同じ年の、日ごとの件数
  * @param {string} unit
+ * @param {number|null} year - daily の年。まとまりに、どの年の分かを書く。年が決まっていなければ null
  * @returns {import('./html.js').SafeHtml}
  */
-function renderWeekdayTendency(daily, unit) {
+function renderWeekdayTendency(daily, unit, year) {
     const totals = weekdayTotals(daily);
     const max = Math.max(...totals);
     return html`<section class="summary-block" data-block="weekday" aria-label="曜日別の傾向">
         <h2 class="summary-block__heading">曜日別の傾向</h2>
+        ${year === null ? null : html`<p class="summary-block__note" data-summary="weekday-scope">対象: ${year}年</p>`}
         ${max === 0 ? renderBlockEmpty('この期間の、曜日別のデータはありません') : html`<ol class="weekday">
             ${WEEKDAY_LABELS.map((label, index) => html`<li class="weekday__col" data-weekday="${label}" data-count="${totals[index]}">
                 <span class="visually-hidden">${label}曜 ${totals[index]}${unit}</span>

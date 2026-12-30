@@ -255,10 +255,10 @@
     font-variant-numeric: tabular-nums;
 }
 
+/* 棒の並びより狭くしない。狭くすると、横にスクロールした先で、目盛りの線が途切れる */
 .trend-chart__plot {
     position: relative;
     flex: 1 1 auto;
-    min-width: 0;
 }
 
 .trend-chart__gridlines {
