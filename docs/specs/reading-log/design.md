@@ -523,6 +523,7 @@ Kindle for Web（`read.amazon.co.jp`）と読書インサイト（`www.amazon.co
 | `js/adapters/reading-log-client.js` | Interface Adapters | `GET /api/reading-log` で、控えのフォルダのファイルをまとめて受け取り、domain の形に読む（6.1）。形の誤りは、読めないファイルの名前を持つ例外にする |
 | `js/adapters/errors.js` | Interface Adapters | 今ある、データのファイルを読めない例外（`DataFileReadError`）を使う。形の誤りを表す domain の例外は、`data-file-source.js` と `reading-log-client.js` が、これに変える |
 | `js/usecases/reading-history.js` | Use Cases | 控えを読む処理を、外から受け取り（アダプターを直接は呼ばない。`js/usecases/highlights-loader.js` が、読む側の部品を受け取るのと同じ考え方）、取得した本の一覧（買った日時）と、蔵書（シリーズと巻数）と合わせて、履歴を作る。Issue #57、#58 の画面も、ここから履歴を受け取る |
+| `js/adapters/local-day.js` | Interface Adapters | 日時を、その PC の時刻での日付にする。履歴の組み立てには、関数で渡す（domain は、タイムゾーンを知らない） |
 
 ### 4.6 手での直し
 
@@ -570,10 +571,11 @@ Kindle for Web（`read.amazon.co.jp`）と読書インサイト（`www.amazon.co
 | ファイル | 層 | 受け持つこと |
 | --- | --- | --- |
 | `js/domain/reading-corrections.js` | Entities | 直しの形。読んで確かめる。履歴に重ねる。直せる日付の範囲を確かめる |
-| `js/domain/user-data.js` | Entities | 直しを足す・変える・消す操作を足す。ほかの操作と同じく、新しいユーザーデータを返す |
+| `js/domain/user-data.js` | Entities | 直しを足す・変える・消す操作を足す。ほかの操作と同じく、新しいユーザーデータを返す。保存されていた直しの形の誤りは、ほかの項目と同じく、ユーザーデータの誤り（`InvalidUserDataError`）にする |
+| `js/domain/library-file.js`、`js/usecases/transfer-library.js` | Entities、Use Cases | 蔵書ファイルの読み込みと書き出しに、直しを入れる |
 | `js/domain/errors.js` | Entities | 直しの形の誤り、期間の外の日付を選んだ誤りを表す例外を足す |
 | `js/usecases/library-session.js` | Use Cases | 直しの操作を受けて、ユーザーデータを保存する |
-| `js/usecases/reading-history.js` | Use Cases | 組み立てた履歴に、直しを重ねて返す |
+| `js/usecases/reading-history.js` | Use Cases | 組み立てた履歴に、直しを重ねて返す。履歴 1 件への直しを、今の直しに重ねて作り、保存する |
 
 ## 5. 毎日の取得
 
@@ -736,14 +738,20 @@ WSL では、起動した直後に、同期フォルダ（Windows のドライ�
 - `files` は、名前が控えか、取得の後の記録の形に合うファイル。名前の順。`text` は、ファイルの中身を、読み解かずに、そのまま入れる。
   形を確かめるのは、アプリの側（`js/domain/reading-log.js`）だけにして、形の知識を 2 か所に持たない
 - `otherNames` は、形に合わない名前のファイルと、フォルダの名前。書き出しの途中のファイル（`.` で始まる名前）は、入れない
-- フォルダがなければ（1 度も取得していない）、404 を返す。フォルダがあって空なら、空の配列を返す
-- フォルダの場所は、ほかの値と同じく、`scripts/serve.sh` が決めて、引数で渡す
+- フォルダがなければ（1 度も取得していない）、404（`code` は `reading_log_not_found`）を返す。フォルダがあって空なら、空の配列を返す
+- フォルダか、形に合う名前のファイルを読めないとき、中身が UTF-8 の文字列でないときは、500（`code` は `reading_log_error`）を返す。
+  読めたファイルだけを返すことは、しない。控えが欠けたまま、履歴が組み立てられるのを防ぐためである
+- 呼べる相手の確かめは、ほかの読み取りの API と同じ（`Host` と `Origin`）にする。取得を始める求めと違い、この PC からに限らない
+- フォルダの場所は、ほかの値と同じく、`scripts/serve.sh` が決めて、引数（`--reading-log-dir`）で渡す。取得のスクリプトが控えを足す場所（`data/reading-log/`）と、同じにする
 
 | ファイル | 変更 |
 | --- | --- |
-| `server/usecases/ports.py` | `KindleFetchCommand` が、取得の種類（本の一覧、読書の記録）を受け取り、断られたことを、失敗と区別して返す。控えのフォルダを読むインターフェースを足す |
+| `server/domain/kindle_fetch_kind.py` | 取得の種類（本の一覧、読書の記録）と、利用者に見せる文の中での呼び名 |
+| `server/domain/reading_log.py`、`server/domain/errors.py` | 控えのフォルダの中身を表す型と、フォルダがない・読めないことを表す例外 |
+| `server/usecases/ports.py` | `KindleFetchCommand` が、取得の種類を受け取り、断られたことを、失敗と区別して（例外で）知らせる。控えのフォルダを読むインターフェース（`ReadingLogFolder`）を足す |
 | `server/usecases/reading_log.py` | 控えのフォルダのファイルを、名前の形で分けて返す |
 | `server/adapters/reading_log_folder.py` | 控えのフォルダを読む |
+| `server/adapters/json_payload.py` | 控えのフォルダの中身を、応答の JSON に変える |
 | `server/__main__.py`、`scripts/serve.sh` | 控えのフォルダの場所を、引数で受け渡す |
 | `server/usecases/kindle_fetch.py` | 取得の種類を受け取って動かす。排他と間隔は、種類をまたいで 1 つ |
 | `server/adapters/kindle_fetch_process.py` | 種類ごとの引数で、スクリプトを起動する |
@@ -759,6 +767,7 @@ WSL では、起動した直後に、同期フォルダ（Windows のドライ�
 | ファイル | 変更 | 受け持つこと |
 | --- | --- | --- |
 | `js/ui/reading-fetch-view.js` | 新規 | ボタンと、知らせ。サーバーへの求め、ファイルの読み取り、履歴の組み立ては、関数で受け取る（今の `kindle-fetch-now-view.js` と同じ形） |
+| `js/usecases/reading-fetch-report.js` | 新規 | 記録と控えから、知らせる文を決める（失敗、控えと記録が合わない、取得が抜けている、取得した冊数）。3 日の定数を持つ |
 | `js/adapters/kindle-fetch-client.js` | 変更 | `POST /api/reading-fetch` を送る関数を足す。答えの読み取りは、本の一覧の取得と同じものを使う |
 | `index.html`、`css/` | 変更 | ボタンと、知らせの欄 |
 | `js/main.js` | 変更 | 部品を作ってつなぐ |
@@ -769,7 +778,8 @@ WSL では、起動した直後に、同期フォルダ（Windows のドライ�
   記録は、この PC の `data/` にだけあり、失われることがあるので、控えを受け取るかどうかを、記録で決めない。控えのフォルダもなければ、何も出さない
 - **ボタン**: 押せなくし、取得の途中であることと、ブラウザのウィンドウが開くことを出す。`POST /api/reading-fetch` の答えを待ち、
   記録を読み直して、起動時と同じ知らせを出す。成功していれば、控えを読んで履歴を組み立て、
-  位置を控えた冊数と、いちばん新しい控えで読み進めた本の冊数を出す（R-即時-2）
+  位置を控えた冊数と、いちばん新しい控えで読み進めた本の冊数を出す（R-即時-2）。読み進めた本には、前の位置が分かっている履歴だけを数え、
+  「開いた」だけの履歴は数えない
 - **控えと記録が合わないとき**（R-失敗-7）: 成功の記録があるのに、控えのフォルダがないときと、記録の `captureId` の控えが、受け取った中にないとき
   （控えのフォルダを消した、サーバーが別のフォルダを読んでいる）は、起動時にもボタンの後にも、知らせに出す
 - **取得が抜けているとき**（R-失敗-8）: 控えが 1 つでもあり、いちばん新しい控えの日時が、今から 3 日より前なら、最後に位置を控えた日を、知らせに出す。

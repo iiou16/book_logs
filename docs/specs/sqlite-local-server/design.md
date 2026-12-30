@@ -10,7 +10,7 @@
 scripts/serve.sh
   └─ python3 -m server（標準ライブラリだけで動く、1 つのプロセス）
        ├─ ファイルの配信: index.html、js/、css/、data/（config.json・ハイライト・kindle.json・library.json）
-       ├─ API: /api/library、/api/import、/api/known-kindle-book-ids、/api/kindle-fetch
+       ├─ API: /api/library、/api/import、/api/known-kindle-book-ids、/api/kindle-fetch、/api/reading-fetch、/api/reading-log
        ├─ データベース: ~/.local/share/book_logs/book_log.sqlite3（この PC のディスク）
        └─ バックアップ: 起動時と終了時に、BOOKSHELF_DATA_DIR/db-backups/ へ写す
 
@@ -51,6 +51,8 @@ scripts/serve.sh
 | `GET /api/known-kindle-book-ids` | なし | `200`。`{"bookIds": [...]}`。まだ保存していなければ `{"bookIds": null}` |
 | `PUT /api/known-kindle-book-ids` | `{"bookIds": [...]}` | `204` |
 | `POST /api/kindle-fetch` | `{}` | `200`。`{"succeeded": true または false, "startedAt": 取得を始めた日時}`。Kindle の本の一覧を取得し終えてから答える（[../kindle-auto-import/design.md](../kindle-auto-import/design.md) の 4） |
+| `POST /api/reading-fetch` | `{}` | `POST /api/kindle-fetch` と同じ形。読書の記録（読んだ位置の控え）を取得し終えてから答える（[../reading-log/design.md](../reading-log/design.md) の 6.1） |
+| `GET /api/reading-log` | なし | `200`。`{"files": [{"name": "...", "text": "..."}], "otherNames": [...]}`。読んだ位置の控えのフォルダのファイルを、まとめて返す（同じく 6.1） |
 
 - `library` は `{"books": [...], "metadata": {"lastImportDate": ...}}`、`userData` は今 localStorage に保存している形そのままである。
   画面の側は、今までと同じ読み取り（`createBookRecord`、`readStoredUserData`）を通す
@@ -153,7 +155,7 @@ ID で引けるまとまり（本、メモ、シリーズ設定、本棚）は 1
 | --- | --- | --- |
 | `server/domain/stored_data.py` | Entities | 保存するデータの型（本、蔵書、本棚、ユーザーデータ、取り込むデータ）と、ID が重ならないことの確かめ |
 | `server/domain/errors.py` | Entities | 失敗を表す例外 |
-| `server/usecases/ports.py` | Use Cases | 保存先のインターフェース（`LibraryStore`）と、Kindle の本の一覧の取得の処理のインターフェース（`KindleFetchCommand`） |
+| `server/usecases/ports.py` | Use Cases | 保存先のインターフェース（`LibraryStore`）と、Kindle の本の一覧と読書の記録の取得の処理のインターフェース（`KindleFetchCommand`）、読んだ位置の控えのフォルダを読むインターフェース（`ReadingLogFolder`） |
 | `server/adapters/json_payload.py` | Interface Adapters | 要求の JSON を型に変える（形の確かめ）、型を応答の JSON に変える |
 | `server/adapters/sqlite_library_store.py` | Interface Adapters | SQLite への読み書き（`LibraryStore` の実装）。`sqlite3` の例外を、このアプリの例外に変える |
 | `server/adapters/sqlite_backup.py` | Interface Adapters | バックアップ（写す、要るかを決める、古い写しを消す） |
@@ -176,6 +178,7 @@ ID で引けるまとまり（本、メモ、シリーズ設定、本棚）は 1
 | `--allow-host`（いくつでも） | この PC の中からの名前と `--bind` のアドレスのほかに、開くときに使ってよい名前 | `BOOK_LOG_ALLOWED_HOSTS`（空白で区切る。既定はなし） |
 | `--backup-dir` / `--backup-keep` | バックアップの置き場所と、残す数。渡さなければバックアップしない | `BOOKSHELF_DATA_DIR/db-backups`、`BOOK_LOG_BACKUP_KEEP`（既定 30） |
 | `--kindle-fetch-command` / `--kindle-fetch-min-interval-seconds` | 画面からの求めで起動する、Kindle の本の一覧を取得するスクリプトと、取得と取得の間に空ける秒数 | `scripts/fetch-kindle-library.sh`、`KINDLE_FETCH_MIN_INTERVAL_SECONDS`（既定 60） |
+| `--reading-log-dir` | 読んだ位置の控えのフォルダ。まだなくてもよい | リポジトリの `data/reading-log` |
 
 ## 6. バックアップ
 
