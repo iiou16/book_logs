@@ -14,6 +14,7 @@
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📖</text></svg>">
     <link rel="stylesheet" href="css/bookshelf.css">
     <link rel="stylesheet" href="css/reading-calendar.css">
+    <link rel="stylesheet" href="css/summary.css">
 
 </head>
 <body>
@@ -207,7 +208,18 @@
 
     <main class="summary-view" id="summary-view" data-view-panel="summary" hidden>
         <div class="container">
-            <p class="cal-status">📊 サマリーの画面は、まだありません</p>
+            <div class="summary" id="summary" data-loaded="false">
+                <div class="summary-period" role="group" aria-label="集計する期間">
+                    <button type="button" id="summary-prev-year" class="btn btn-small" aria-label="前の年" disabled>←</button>
+                    <select id="summary-year" aria-label="集計する年" disabled></select>
+                    <button type="button" id="summary-next-year" class="btn btn-small" aria-label="次の年" disabled>→</button>
+                    <button type="button" id="summary-all-time" class="summary-toggle__seg" aria-pressed="true">全期間</button>
+                </div>
+                <p class="cal-status" id="summary-status" hidden></p>
+                <div class="summary-review" id="summary-review"></div>
+                <p class="summary__empty" id="summary-empty" hidden>この期間の読書の記録はありません</p>
+                <div class="summary__content" id="summary-content" hidden></div>
+            </div>
         </div>
     </main>
 

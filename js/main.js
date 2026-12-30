@@ -37,6 +37,7 @@ import { KindleAutoImportView } from './ui/kindle-auto-import-view.js';
 import { KindleFetchNowView } from './ui/kindle-fetch-now-view.js';
 import { ReadingCalendarView } from './ui/reading-calendar-view.js';
 import { ReadingFetchView } from './ui/reading-fetch-view.js';
+import { ReadingSummaryView } from './ui/reading-summary-view.js';
 import { LazyImageLoader } from './ui/lazy-image-loader.js';
 import { LegacyDataNoticeView } from './ui/legacy-data-notice-view.js';
 import { notifyIfOperationFailed } from './ui/operation-failure-notice.js';
@@ -75,6 +76,7 @@ import { ViewTabs } from './ui/view-tabs.js';
  * @property {KindleFetchNowView} [kindleFetchNowView]
  * @property {ReadingFetchView} [readingFetchView]
  * @property {ReadingCalendarView} [readingCalendarView]
+ * @property {ReadingSummaryView} [readingSummaryView]
  * @property {ViewTabs} [viewTabs]
  * @property {LegacyDataNoticeView} [legacyDataNoticeView]
  * @property {AddBookView} [addBookView]
@@ -280,21 +282,34 @@ function createTransferViews(parts) {
 }
 
 /**
- * 読書のカレンダーと、主な画面（蔵書・カレンダー・サマリー）を切り替えるタブを作る。
+ * 読書のカレンダーと、読書のサマリー、主な画面（蔵書・カレンダー・サマリー）を切り替えるタブを作る。
  * 前提: createBookViews を呼び終えていること。
  * @param {AppParts} parts
  */
-function createCalendarViews(parts) {
+function createReadingViews(parts) {
     const { session, seriesCatalog, getNow } = parts;
-    parts.readingCalendarView = new ReadingCalendarView({
+    const readingSources = {
         session,
         fetchReadingLogOrNull: () => fetchReadingLogOrNull(fetchFromServer),
         assembleReadingHistory: log => assembleReadingHistory(log, { fetchKindleBooksOrNull, toLocalDay }, session),
-        findSeriesNameOrNull: bookId => seriesCatalog.findSeriesNameOrNull(bookId),
-        findCoverImageUrlOrNull,
-        onShowBookDetail: book => parts.bookDetailView.show(book),
         toLocalDay,
         getNow
+    };
+    parts.readingCalendarView = new ReadingCalendarView({
+        ...readingSources,
+        findSeriesNameOrNull: bookId => seriesCatalog.findSeriesNameOrNull(bookId),
+        findCoverImageUrlOrNull,
+        onShowBookDetail: book => parts.bookDetailView.show(book)
+    });
+    parts.readingSummaryView = new ReadingSummaryView({
+        ...readingSources,
+        findSeriesOfBookOrNull: bookId => seriesCatalog.findSeriesOfBookOrNull(bookId),
+        onOpenCalendar: month => {
+            if (month !== null) {
+                parts.readingCalendarView.showMonth(month);
+            }
+            parts.viewTabs.open(APP_VIEW.calendar);
+        }
     });
     parts.viewTabs = new ViewTabs({
         onViewShown: view => {
@@ -302,6 +317,9 @@ function createCalendarViews(parts) {
                 parts.readingCalendarView.show();
             } else {
                 parts.readingCalendarView.hide();
+            }
+            if (view === APP_VIEW.summary) {
+                parts.readingSummaryView.show();
             }
         }
     });
@@ -326,6 +344,7 @@ function bindControls(parts) {
     parts.addBookView.bindControls();
     parts.bookshelfSelectorView.bindControls();
     parts.readingCalendarView.bindControls();
+    parts.readingSummaryView.bindControls();
     parts.viewTabs.bindControls();
     document.getElementById('open-series-editor').addEventListener('click', () => parts.seriesEditorView.open(null));
 }
@@ -352,7 +371,7 @@ async function startApp() {
     createBookViews(parts);
     createBookshelfViews(parts);
     createTransferViews(parts);
-    createCalendarViews(parts);
+    createReadingViews(parts);
     parts.refreshBookList();
     bindControls(parts);
     parts.viewTabs.showFromUrl();

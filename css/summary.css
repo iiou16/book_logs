@@ -1,0 +1,526 @@
+/* 読書のサマリー。グラフとヒートマップは、CSS だけで描く */
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.summary {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+
+.summary__content {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+}
+
+.summary__empty {
+    padding: 2rem 1rem;
+    background: white;
+    border: 1px dashed var(--border-color);
+    border-radius: 8px;
+    text-align: center;
+    color: #6c757d;
+}
+
+/* 期間の切り替え */
+.summary-period {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.summary-period select {
+    padding: 0.25rem 0.5rem;
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+}
+
+.summary-period .btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+    transform: none;
+    box-shadow: none;
+}
+
+/* 2 つか 3 つから 1 つを選ぶ、切り替えのボタン */
+.summary-toggle {
+    display: inline-flex;
+    gap: 0.25rem;
+}
+
+.summary-toggle__seg {
+    padding: 0.25rem 0.75rem;
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    background: white;
+    color: var(--text-color);
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.summary-toggle__seg[aria-pressed='true'] {
+    border-color: var(--primary-color);
+    background: var(--primary-color);
+    color: white;
+}
+
+/* 確かめるものの件数と、カレンダーへの入口 */
+.summary-review {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.summary-review:empty {
+    display: none;
+}
+
+.summary-review__item {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    background: white;
+    border: 1px solid var(--border-color);
+    border-left: 4px solid #d68910;
+    border-radius: 8px;
+    font-size: 0.9rem;
+}
+
+/* 概況 */
+.summary-overview {
+    display: grid;
+    grid-template-columns: minmax(220px, 1fr) 2fr;
+    gap: 1rem;
+}
+
+.summary-feature,
+.summary-metric,
+.summary-block {
+    background: white;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+}
+
+.summary-feature {
+    padding: 1.25rem;
+    border: 2px solid var(--primary-color);
+}
+
+.summary-feature__label {
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+.summary-feature__value {
+    font-size: 3.5rem;
+    font-weight: 700;
+    line-height: 1.1;
+    color: var(--accent-color);
+    font-variant-numeric: tabular-nums;
+}
+
+.summary-feature__unit {
+    margin-left: 0.25rem;
+    font-weight: 600;
+}
+
+.summary-feature__note {
+    margin-top: 0.5rem;
+    font-size: 0.75rem;
+    color: #6c757d;
+}
+
+.summary-overview__side {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 0.75rem;
+}
+
+.summary-metric {
+    display: flex;
+    flex-direction: column;
+    padding: 0.75rem;
+}
+
+.summary-metric__label,
+.summary-metric__note {
+    font-size: 0.75rem;
+    color: #6c757d;
+}
+
+.summary-metric__value {
+    font-size: 1.5rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.summary-metric__unit {
+    margin-left: 0.2rem;
+    font-size: 0.8rem;
+    font-weight: 400;
+}
+
+.summary-metric--period {
+    grid-column: 1 / -1;
+}
+
+.summary-metric__period {
+    font-variant-numeric: tabular-nums;
+}
+
+/* 数え方の断り書き */
+.summary-notes {
+    padding-left: 1.25rem;
+    font-size: 0.8rem;
+    color: #6c757d;
+}
+
+.summary-notes:empty {
+    display: none;
+}
+
+/* 見出しを持つ、まとまり */
+.summary-block {
+    padding: 1rem;
+}
+
+.summary-block__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.summary-block__heading {
+    margin-bottom: 0.5rem;
+    font-size: 1rem;
+}
+
+.summary-block__year {
+    margin-left: 0.5rem;
+    color: var(--secondary-color);
+    font-variant-numeric: tabular-nums;
+}
+
+.summary-block__note {
+    margin-bottom: 0.5rem;
+    font-size: 0.8rem;
+    color: #6c757d;
+}
+
+.summary-block__empty {
+    padding: 1rem 0;
+    text-align: center;
+    color: #6c757d;
+}
+
+/* 推移の棒グラフ。件数の段、棒の段、ラベルの段の高さを決めておき、縦軸と目盛りの線を、棒の段に重ねる */
+.trend-chart {
+    --trend-count-height: 1.25rem;
+    --trend-bar-height: 160px;
+    --trend-label-height: 2.4rem;
+    --trend-col-min: 2rem;
+    display: flex;
+    gap: 0.5rem;
+    overflow-x: auto;
+}
+
+.trend-chart__yaxis {
+    position: relative;
+    flex: 0 0 auto;
+    min-width: 2rem;
+    height: var(--trend-bar-height);
+    margin-top: var(--trend-count-height);
+}
+
+.trend-chart__tick {
+    position: absolute;
+    right: 0;
+    transform: translateY(50%);
+    font-size: 0.7rem;
+    color: #6c757d;
+    font-variant-numeric: tabular-nums;
+}
+
+.trend-chart__plot {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.trend-chart__gridlines {
+    position: absolute;
+    top: var(--trend-count-height);
+    left: 0;
+    right: 0;
+    height: var(--trend-bar-height);
+    border-bottom: 1px solid var(--primary-color);
+}
+
+.trend-chart__gridline {
+    position: absolute;
+    left: 0;
+    right: 0;
+    border-top: 1px dashed var(--border-color);
+}
+
+.trend-chart__cols {
+    position: relative;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(var(--trend-col-min), 1fr);
+    gap: 0.25rem;
+    list-style: none;
+}
+
+.trend-chart__col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 0;
+}
+
+.trend-chart__count {
+    height: var(--trend-count-height);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.trend-chart__col--max .trend-chart__count {
+    font-weight: 700;
+    color: var(--accent-color);
+}
+
+.trend-chart__bar-area {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    width: 100%;
+    height: var(--trend-bar-height);
+}
+
+.trend-chart__bar {
+    width: 70%;
+    max-width: 3rem;
+    background: var(--secondary-color);
+    border-radius: 3px 3px 0 0;
+}
+
+.trend-chart__col--max .trend-chart__bar {
+    background: var(--accent-color);
+}
+
+.trend-chart__label {
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: center;
+    height: var(--trend-label-height);
+    font-size: 0.7rem;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.trend-chart__boundary {
+    min-height: 1.1em;
+    font-weight: 700;
+    color: #6c757d;
+}
+
+/* 年間ヒートマップ。月ごとの、月曜始まりの格子を並べる */
+.year-heatmap {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    gap: 1rem;
+}
+
+.year-heatmap__month-label {
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.year-heatmap__grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 2px;
+}
+
+.year-heatmap__cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: 1;
+    border-radius: 3px;
+    background-color: var(--bg-color);
+    font-size: 0.65rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.year-heatmap__cell--out {
+    background-color: transparent;
+}
+
+/* 件数はないが、読んだことは分かっている日。件数のある日の濃さとは、枠の線で見分ける */
+.year-heatmap__cell--marked {
+    border: 1px dashed var(--secondary-color);
+    background-color: color-mix(in srgb, var(--secondary-color) 8%, white);
+    color: var(--secondary-color);
+    font-weight: 700;
+}
+
+/* 件数の、その年の最大に対する割合で決めた、5 段階の濃さ。カレンダーのマスより濃くして、小さいマスでも見分けられるようにする */
+.year-heatmap__cell[data-level='1'] {
+    background-color: color-mix(in srgb, var(--secondary-color) 20%, white);
+}
+
+.year-heatmap__cell[data-level='2'] {
+    background-color: color-mix(in srgb, var(--secondary-color) 40%, white);
+}
+
+.year-heatmap__cell[data-level='3'] {
+    background-color: color-mix(in srgb, var(--secondary-color) 65%, white);
+    color: white;
+}
+
+.year-heatmap__cell[data-level='4'] {
+    background-color: color-mix(in srgb, var(--secondary-color) 90%, white);
+    color: white;
+}
+
+/* 曜日別 */
+.weekday {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 0.5rem;
+    max-width: 480px;
+    list-style: none;
+}
+
+.weekday__col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.weekday__count {
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.weekday__bar-area {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    width: 100%;
+    height: 80px;
+    border-bottom: 1px solid var(--primary-color);
+}
+
+.weekday__bar {
+    width: 60%;
+    background: var(--secondary-color);
+    border-radius: 3px 3px 0 0;
+}
+
+.weekday__label {
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.weekday__col:nth-child(6) .weekday__label {
+    color: var(--secondary-color);
+}
+
+.weekday__col:nth-child(7) .weekday__label {
+    color: var(--accent-color);
+}
+
+/* 内訳とランキングの、横の棒 */
+.summary-bars {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    list-style: none;
+}
+
+.summary-bars__row {
+    display: grid;
+    grid-template-columns: minmax(8rem, 16rem) 1fr 4rem;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 0.9rem;
+}
+
+.summary-bars--ranking .summary-bars__row {
+    grid-template-columns: 2rem minmax(8rem, 16rem) 1fr 4rem;
+}
+
+.summary-bars__rank {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 50%;
+    background: var(--primary-color);
+    color: white;
+    font-size: 0.8rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.summary-bars__label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.summary-bars__bar-area {
+    height: 0.9rem;
+    background: var(--bg-color);
+    border-radius: 3px;
+}
+
+.summary-bars__bar {
+    display: block;
+    height: 100%;
+    background: var(--secondary-color);
+    border-radius: 3px;
+}
+
+.summary-bars__count {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 768px) {
+    .summary-overview {
+        grid-template-columns: 1fr;
+    }
+
+    .summary-bars__row,
+    .summary-bars--ranking .summary-bars__row {
+        grid-template-columns: 1fr 4rem;
+    }
+
+    .summary-bars__bar-area {
+        grid-column: 1 / -1;
+        order: 1;
+    }
+
+    .summary-bars__rank {
+        display: none;
+    }
+}
