@@ -304,6 +304,7 @@ Issue #56 が「設計で決める」とした項目と、設計の途中で決�
 | --- | --- | --- |
 | `scripts/fetch-kindle-library.sh` | 変更 | `fetch-reading` を受け付ける。控えのフォルダ、保存先の写しのフォルダ、記録のファイルの場所、冊数を決めて渡す。冊数の値を確かめる。取得とサインインのロックを取り、取れなければ終了コード 75 で終わる（3.3） |
 | `scripts/kindle-fetch/main.mjs` | 変更 | 入口に `fetch-reading` を足す。制限時間までの残りを数える |
+| `scripts/kindle-fetch/reading-fetch.mjs` | 新規 | 取得の流れ（3.1 の順）。写し合い、位置の取得、控えの書き出し、取得の後の記録を、順に動かす。ブラウザ、時計、待ち方は、引数で受け取る |
 | `scripts/kindle-fetch/options.mjs` | 変更 | `fetch-reading` と、その引数（`--reading-log-dir`、`--reading-log-mirror-dir`、`--reading-book-count`）を読む |
 | `scripts/kindle-fetch/reading-page.mjs` | 新規 | Kindle for Web の一覧を開く、サインインを見分ける、「最近の順」と本の画面の HTML を画面の中から受け取る、読書インサイトの読んだ日を読む。ページと、開く先のサイトを受け取る |
 | `scripts/kindle-fetch/reading-data.mjs` | 新規 | 「最近の順」の応答の読み取り、HTML からの位置の読み取り、読んだ日の読み取り。ブラウザは使わない |
@@ -670,7 +671,8 @@ WSL では、起動した直後に、同期フォルダ（Windows のドライ�
 
 | ファイル | 変更 | 受け持つこと |
 | --- | --- | --- |
-| `scripts/kindle-fetch/notify-reading-fetch.mjs` | 新規 | 入口。記録と、知らせの控えを読み、起きたことを控えに足す。取得の終わりに呼ばれたときは、送って、送れたことを控えに書く |
+| `scripts/kindle-fetch/notify-reading-fetch.mjs` | 新規 | 入口。引数と、環境変数の Webhook の URL を読んで、下の部品を呼ぶ。取得の終わりに呼ばれたときだけ、送る |
+| `scripts/kindle-fetch/reading-fetch-notifier.mjs` | 新規 | 記録と、知らせの控えを読み、起きたことを控えに足し、送るものを順に送って、送れたことを控えに書く。送り方と時計は、引数で受け取る |
 | `scripts/kindle-fetch/slack-webhook.mjs` | 新規 | Webhook へ文を送る。送れない失敗を、URL を含まない例外に変える |
 | `js/domain/reading-fetch-notification.js` | 新規 | 知らせの控えの形。記録から、起きたことを控えに足す。控えから、送るもの（直った、始まった、続いている）と、その順を決める。送る文を作る。今の時刻は、引数で受け取る |
 | `scripts/fetch-kindle-library.sh` | 変更 | Webhook の URL の形を確かめる。`fetch-reading` の初めと終わりに、知らせのスクリプトを呼ぶ |

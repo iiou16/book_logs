@@ -236,13 +236,17 @@ book_logs/
 │   ├── library.json    # エクスポートした蔵書データ（データベースへ取り込む元・復元元。Git管理外）
 │   ├── kindle.json     # Amazon から取得した、Kindle の購入済みの本の一覧（Git管理外）
 │   ├── kindle-fetch-status.json # Kindle の本の一覧を取得した結果の記録（Git管理外・取得のたびに書き換わる）
+│   ├── reading-log/    # 読んだ位置の控え（取得 1 回につき 1 ファイル。Git管理外・手で書き換えない）
+│   ├── reading-fetch-status.json # 読んだ位置を取得した結果の記録（Git管理外・取得のたびに書き換わる）
+│   ├── reading-fetch-notify-state.json # 読んだ位置の取得の失敗を、Slack へ知らせたかどうかの控え（Git管理外）
+│   ├── kindle-fetch.lock # 取得とサインインを、同時に 1 つだけにするためのファイル（Git管理外）
 │   ├── config.json     # ユーザー設定
 │   ├── highlights-index.json # ハイライトファイルのASINマッピング（Git管理外・再生成可）
 │   ├── KindleHighlights/  # ハイライトMarkdownファイル（元ファイル・Git管理外）
 │   └── HighlightsASCII/   # ASCIIファイル名のハイライト（Web表示用・Git管理外・再生成可）
 ├── scripts/
 │   ├── generate-highlights-index.sh # ハイライトインデックス生成スクリプト
-│   ├── fetch-kindle-library.sh # Kindle の購入済みの本の一覧を取得して kindle.json に保存
+│   ├── fetch-kindle-library.sh # Kindle の購入済みの本の一覧（fetch）と、読んだ位置（fetch-reading）を取得して保存
 │   ├── kindle-fetch/      # fetch-kindle-library.sh が呼ぶ、取得の処理（Node.js と Playwright）
 │   ├── serve.sh           # .env の設定でローカルサーバー（server/）を起動
 │   ├── link-data-dir.sh   # 個人データを外部フォルダに置くためのリンク作成スクリプト
@@ -282,6 +286,9 @@ cp .env.example .env
 | `BOOK_LOG_BACKUP_KEEP` | `30` | 残すデータベースのバックアップの数（後述「データの永続化とバックアップ」） |
 | `KINDLE_FETCH_MIN_INTERVAL_SECONDS` | `60` | 画面の「🔄 Kindle を今すぐ取得」で取得した後、次の取得を始められるまでの秒数（後述「ページのボタンから、今すぐ取得する」） |
 | `KINDLE_FETCH_TIME_LIMIT_SECONDS` | `600` | Kindle の本の一覧の取得（`fetch`）の全体にかけてよい秒数。サインインを待つ時間も含む。過ぎたら、取得を失敗として打ち切り、起動したブラウザも止める。ターミナルからの取得にも効く。1 以上 2147483 以下の整数。サインインを待つ時間（最大 4 分）より短くすると、サインインの途中で打ち切られる |
+
+| `KINDLE_READING_BOOK_COUNT` | `50` | 読んだ位置の取得（`fetch-reading`）が、1 回で位置を取得する本の数の上限。1 以上 50 以下の整数（後述「読んだ位置を控える」） |
+| `KINDLE_READING_SLACK_WEBHOOK_URL` | なし | 読んだ位置の取得の失敗を知らせる、Slack の Incoming Webhook の URL（`https://hooks.slack.com/services/…`）。空なら、何も送らない。知っていれば誰でも投稿できる値なので、ほかの人に見せない |
 
 各項目は環境変数でも指定でき、環境変数が`.env`より優先されます（例: `PORT=9000 ./scripts/serve.sh`）。
 
@@ -719,7 +726,7 @@ npx playwright install chromium
 | サインインしていない、サインインの期限が切れた | `./scripts/fetch-kindle-library.sh login`でサインインし直す。ページのボタンから取得したときは、開いたブラウザのウィンドウでサインインする |
 | サインインが終わらなかった、サインインの途中でウィンドウが閉じられた | ページのボタンを、もう一度押して、開いたウィンドウでサインインを終える |
 | `node`が見つからない、`node`が古すぎる | `.env`の`KINDLE_NODE_BIN`に、Node.js 22 以上の`node`の場所を書く |
-| スクリプトの引数が正しくない | `login`か`fetch`を指定しているかを確かめる |
+| スクリプトの引数が正しくない | `login`・`fetch`・`fetch-reading`のどれか 1 つを指定しているかを確かめる |
 | Amazon が応答しなかった | 時間を置いて、ボタンを押し直す。続くときは`fetch --headed`で画面を確かめる |
 | 取得が制限時間のうちに終わらなかった | 時間を置いて、ボタンを押し直す。続くときは`fetch --headed`で画面を出して、どこで止まるかを確かめる。本が多くて初回の取得に時間がかかるときは、`.env`の`KINDLE_FETCH_TIME_LIMIT_SECONDS`を大きくする（ページのボタンから取得しているときは、サーバーを起動し直す） |
 | 取得が制限時間を過ぎても終わらず、外から止めた | 個人データの保存先（同期フォルダなど）を読み書きできるかを確かめる。次の取得がブラウザを起動できないと出たら、残っている取得のブラウザを止める |
@@ -727,16 +734,58 @@ npx playwright install chromium
 | Amazon が 0 冊の一覧を返した | 前の一覧を残しています。本が本当に 1 冊もなくなったのなら、`kindle.json`を消してから取得し直す |
 | 依存パッケージを読み込めない（`Cannot find package`） | `npm install`を実行する |
 | ブラウザの画面を出せない（`login`、`fetch --headed`、ページのボタンからのサインイン） | 画面を出す仕組みが動いていません。WSL なら、Windows の PowerShell で`wsl --shutdown`を実行して WSL を起動し直す。直らなければ`wsl --update`を試す。サーバーを systemd のサービスとして動かしていて、端末からの`login`では開けるのにボタンからは開けないときは、`.env`に`DISPLAY`（端末で`echo $DISPLAY`を実行して出る値）を書いて、サービスを起動し直す |
-| ブラウザを起動できない | `npx playwright install chromium`を実行する。`login`の最中や、ほかの取得（ターミナル、ページのボタン）の途中など、同じプロファイルをほかで使っていないか確かめる |
+| ブラウザを起動できない | `npx playwright install chromium`を実行する。プロファイルのフォルダを、ほかのブラウザで開いていないか確かめる |
+| ほかの取得かサインインの途中です | `login`・`fetch`・`fetch-reading`は、同時に 1 つだけ動きます。先に動いているものが終わるまで待って、やり直す。このときは、取得の記録は書き換わらない |
+| `flock`コマンドが見つからない | 取得とサインインを同時に 1 つだけにするのに使う。`util-linux`を入れる（多くの Linux には初めから入っている） |
 | 一覧の応答や画面を読めない | `login`でサインインし直す。直らなければ、Amazon の画面の作りが変わった可能性があるので、`fetch --headed`で画面を確かめる |
 
 取得に失敗しても、前に取得した`kindle.json`はそのまま残ります。
 
-ページのボタンから取得したときは、上のほかに、サーバーが取得を始めなかった理由（取得の途中、前の取得から間隔が空いていない、ほかの端末から開いている、取得のスクリプトを起動できない）が出ることがあります。「今回の失敗の理由が記録されていない」と出たときは、取得のスクリプトが失敗を記録できずに終わっています。サーバーの表示（起動した端末。systemd のサービスなら`journalctl --user -u book-logs -e`）を確かめてください。
+ページのボタンから取得したときは、上のほかに、サーバーが取得を始めなかった理由（取得の途中、ターミナルからの取得やサインインの途中、前の取得から間隔が空いていない、ほかの端末から開いている、取得のスクリプトを起動できない、`flock`コマンドがない）が出ることがあります。「今回の失敗の理由が記録されていない」と出たときは、取得のスクリプトが失敗を記録できずに終わっています。サーバーの表示（起動した端末。systemd のサービスなら`journalctl --user -u book-logs -e`）を確かめてください。
 
 取得は成功しているのに、アプリが`data/kindle.json`を読めないとき（リンクがない、`BOOKSHELF_DATA_DIR`の指定が違う）と、取得した冊数とアプリが読んだ一覧の冊数が違うとき（古いファイルを読んでいる）も、画面の上に知らせが出ます。`./scripts/serve.sh`で起動しているか、`.env`の`BOOKSHELF_DATA_DIR`が正しいかを確かめてください。
 
 取得の途中でプロセスが止められたときは、画面に何も出ません。`data/kindle-fetch-status.json`の日時が進んでいるかで確かめられます。
+
+### 読んだ位置を控える（オプション）
+
+Kindle for Web（read.amazon.co.jp）が持つ、本ごとの「読んだ位置」を取得して、控えを残す仕組みです。控えを毎日ためておくと、前の控えより位置が進んだ本から、いつ、どの本を読んだかを組み立てられます。今あるのは、控えを取るコマンドまでです（毎日の自動の実行と、履歴の画面は、これから足します）。
+
+```bash
+# 初回だけ: Amazon にサインインする（本の一覧の取得と同じ。済んでいれば要らない）
+./scripts/fetch-kindle-library.sh login
+
+# 読んだ位置を取得して、控えを書く
+./scripts/fetch-kindle-library.sh fetch-reading
+```
+
+- **取得するもの**: 「最近の順」の並び（50 冊まで）、上から順の本の位置、読書インサイトの「読んだ日」。位置は、前の控えから変わっていない本が 3 冊続いたところでやめます（前の控えにない本や、位置が変わった本があれば、続けます）。控えが 1 つもない初回は、20 冊を取得します。上限は`.env`の`KINDLE_READING_BOOK_COUNT`（既定 50）です
+- **ウィンドウが出ます**: 画面を出さないブラウザでは Kindle for Web を開けないので、取得のたびに、ブラウザのウィンドウが開いて、終わると閉じます。本を開く操作はしないので、Amazon の側の「読んだ位置」や「最近の順」は変わりません
+- **かかる時間**: Amazon へ続けて問い合わせないよう、求めの間を 1.5 秒空けます。全体は`KINDLE_FETCH_TIME_LIMIT_SECONDS`（既定 600 秒）で打ち切ります。残りの時間が足りなくなったら、そこまでの分を控えに書いて終わります
+- **利用規約**: 本の一覧の取得と同じく、Amazon の利用規約は自動のデータ取得を禁じています。使うかどうかは自分で判断し、取得は 1 日 1 回ほどに抑えてください
+
+#### 控えの置き場所
+
+控えは、取得 1 回につき、`data/reading-log/`に 2 つのファイル（位置の控え`…snapshot.json`と、取得の後の記録`…followup.json`）として書きます。
+
+- **書いたファイルは、手で書き換えたり、名前を変えたりしないでください**。履歴は、控えを比べて組み立てるので、書き換えると、読んでいない本が読んだことになったり、その逆になったりします
+- `.env`の`BOOKSHELF_DATA_DIR`があれば、取得の初めと終わりに、その中の`reading-log/`と写し合います（片方にしかないファイルを、もう片方へ写す。上書きはしない）。**ほかの個人データと違い、リンクにはしません**。同期フォルダが見えないとき（起動直後など）でも、この PC の中に控えを書けるようにするためです。見えなかった回の控えは、次に見えたときに写ります
+- 保存先にだけあるファイル（ほかの PC で取った控え）は、この PC の中へ写ります。同じ名前で中身が違うファイルは、どちらも書き換えずに、知らせを出します
+
+#### 取得に失敗したとき
+
+結果は`data/reading-fetch-status.json`に記録されます（本の一覧の取得の記録とは別です）。失敗の理由と対処は、上の「取得に失敗したとき」の表と同じです。サインインが切れたときは、`./scripts/fetch-kindle-library.sh login`でサインインし直します。
+
+一部の本の位置を読めなかった、保存先へ写せなかった、読んだ日を取得できなかった、などは、控えを書けていれば成功として記録し、`notices`に知らせを残します。どの本の位置も読めなかったときは、失敗です。
+
+#### 失敗を Slack で知る
+
+`.env`の`KINDLE_READING_SLACK_WEBHOOK_URL`に、Slack の Incoming Webhook の URL を書くと、読んだ位置の取得の失敗を、Slack で知らせます。
+
+- 送るのは、**失敗が始まったとき**、**失敗が続いているとき**（前に送ってから 23 時間たつごとに 1 度）、**直ったとき**だけです。成功が続いている間は、何も送りません
+- 送る文には、日時と失敗の理由だけが入ります。本の題名や ID は入りません
+- Slack へ送れなかったときは、次の取得の終わりに、起きた順に送り直します（同じ知らせが 2 度届くことがあります）
+- URL が`https://hooks.slack.com/services/`で始まっていなければ、取得を始めずに失敗にします
 
 ### データの永続化とバックアップ
 
@@ -786,7 +835,7 @@ npx playwright install chromium
 
 リンクだけを作り直したい場合は`./scripts/link-data-dir.sh`を実行します。保存先は「引数 → 環境変数`BOOKSHELF_DATA_DIR` → `.env`」の順で決まります。
 
-- 対象は`data/library.json`・`data/KindleHighlights/`・`data/kindle.json`です（`HighlightsASCII/`と`highlights-index.json`は`generate-highlights-index.sh`で再生成でき、`kindle-fetch-status.json`は取得のたびに書き換わるため対象外）
+- 対象は`data/library.json`・`data/KindleHighlights/`・`data/kindle.json`です（`HighlightsASCII/`と`highlights-index.json`は`generate-highlights-index.sh`で再生成でき、`kindle-fetch-status.json`は取得のたびに書き換わるため対象外。読んだ位置の控え`data/reading-log/`は、リンクにせず、取得のたびに保存先の`reading-log/`と写し合う）
 - `data/`に実ファイルがあり、指定先に同名のものがなければ指定先へ移動します。両方にある場合は上書きせずに中断します
 - 「💾 データエクスポート」したファイルを残すときは、指定したフォルダの`library.json`に上書き保存します
 - データベースのバックアップは、指定したフォルダの`db-backups/`にできます（リンクは作りません）

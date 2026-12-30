@@ -1,7 +1,7 @@
 # タスク: 読書の履歴を、毎日の自動の取得で記録する
 
 - 作成日: 2026-12-29
-- 状態: タスク 1 がレビュー待ち。タスク 2〜4 は未着手
+- 状態: タスク 1 は完了。タスク 2 がレビュー待ち。タスク 3、4 は未着手
 - 要件: [requirements.md](requirements.md) / 設計: [design.md](design.md)
 
 控えは、取り始めた日からの分しか残らない。そこで、取得と毎日の実行（タスク 2、3）を先に入れて、控えをため始め、
@@ -23,7 +23,7 @@
 - 要件: R-位置-1〜7、R-控え-1〜7、R-毎日-2、R-毎日-3（保存先が見えなくても控えること、断られたときに、やり直してよい終了コードで終わること）、R-失敗-1〜3、R-失敗-6、R-通知-1〜3、R-データ-1〜3
 - 内容
   - 取得のスクリプトに `fetch-reading` を足す（`scripts/fetch-kindle-library.sh`、`scripts/kindle-fetch/` の
-    `main.mjs`・`options.mjs`・`errors.mjs`・`json-file.mjs`・`reading-page.mjs`・`reading-data.mjs`・`reading-record.mjs`・`reading-log-mirror.mjs`）
+    `main.mjs`・`options.mjs`・`errors.mjs`・`json-file.mjs`・`reading-fetch.mjs`・`reading-page.mjs`・`reading-data.mjs`・`reading-record.mjs`・`reading-log-mirror.mjs`）
   - 控えと、取得の後の記録の形（`js/domain/reading-log.js`）と、取得の結果の記録の形（`js/domain/reading-fetch-status.js`）、
     形の誤りを表す例外（`js/domain/errors.js`）を足す
   - シェルの入口に、取得とサインインのロックを足す（`login`・`fetch`・`fetch-reading` のどれにも効く）。断られたときは、記録を書かずに、
@@ -32,7 +32,7 @@
     （取得が同時に 2 つ動いたとき、ターミナルからの取得や `login` と重なったとき）も直す
   - `.gitignore` に、控えのフォルダ・記録・ロックのファイルを足す。
     `.env.example` と、`scripts/fetch-kindle-library.sh` の先頭の説明に、`KINDLE_READING_BOOK_COUNT` を足す
-  - 取得の失敗を Slack へ送る仕組みを足す（`scripts/kindle-fetch/notify-reading-fetch.mjs`・`slack-webhook.mjs`、
+  - 取得の失敗を Slack へ送る仕組みを足す（`scripts/kindle-fetch/notify-reading-fetch.mjs`・`reading-fetch-notifier.mjs`・`slack-webhook.mjs`、
     `js/domain/reading-fetch-notification.js`、`.env.example` の `KINDLE_READING_SLACK_WEBHOOK_URL`）
   - テスト用に、作り物の「最近の順」の応答、本の画面の HTML（小説、漫画、位置のない本）、読書インサイトの画面を用意する
   - README に、コマンドの使い方、設定（`KINDLE_READING_BOOK_COUNT`）、控えのフォルダ（書いたファイルを、手で書き換えないこと）、取得のたびにウィンドウが出ること、利用規約との関係、
