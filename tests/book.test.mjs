@@ -109,3 +109,20 @@ describe('createBookRecord: 文字として出す項目', () => {
         });
     }
 });
+
+describe('createBookRecord: Amazon が漫画としているかの値（R-決まり-7）', () => {
+    for (const mangaOrComic of [true, false]) {
+        test(`mangaOrComic が ${mangaOrComic} のデータは、その値を持つ本になる`, () => {
+            assert.equal(createBookRecord({ ...FULL_SOURCE, mangaOrComic }, null).mangaOrComic, mangaOrComic);
+        });
+    }
+
+    test('mangaOrComic のないデータと、一覧になかったことを表す null のデータは、項目を持たない本になる', () => {
+        assert.equal(Object.hasOwn(createBookRecord(FULL_SOURCE, null), 'mangaOrComic'), false);
+        assert.equal(Object.hasOwn(createBookRecord({ ...FULL_SOURCE, mangaOrComic: null }, null), 'mangaOrComic'), false);
+    });
+
+    test('mangaOrComic が真偽値でないデータは、InvalidBookRecordError を投げる', () => {
+        assert.throws(() => createBookRecord({ ...FULL_SOURCE, mangaOrComic: 'true' }, null), InvalidBookRecordError);
+    });
+});

@@ -295,3 +295,30 @@ test('一覧も取得の記録も置かれていなければ、何も取り込�
     await expect(notice(page)).toBeHidden();
     expect(await readBrowserStorage(page)).toEqual({});
 });
+
+test('成功した取得の中で、できなかったことの知らせがあれば、画面に出す', async ({ page }) => {
+    await serveKindleJson(page, [LIBRARY_KINDLE_BOOK]);
+    await serveFetchStatus(page, JSON.stringify({
+        attemptedAt: '2026-12-24T04:00:00.000Z', succeeded: true, bookCount: 1, errorMessage: null,
+        notices: ['Amazon が漫画としているかの値を、3 冊について受け取れませんでした']
+    }));
+
+    await openAndWaitForAutoImport(page, () => page.goto('/'), FIXTURE_BOOK_COUNT);
+
+    await expect(notice(page)).toContainText('⚠️ Amazon が漫画としているかの値を、3 冊について受け取れませんでした');
+});
+
+test('一覧にある、Amazon が漫画としているかの値を、蔵書にもうある本に写して、知らせる（R-決まり-7）', async ({ page }) => {
+    await serveKindleJson(page, [{ ...LIBRARY_KINDLE_BOOK, mangaOrComic: true }]);
+
+    await openAndWaitForAutoImport(page, () => page.goto('/'), FIXTURE_BOOK_COUNT);
+
+    await expect(notice(page)).toContainText('Amazon が漫画としているかの値を、蔵書の 1 冊に写しました');
+    const storedBook = (await readStoredBooks(page)).find(book => book.bookId === LIBRARY_KINDLE_BOOK_ID);
+    expect(storedBook.mangaOrComic).toBe(true);
+    expect(storedBook.title).toBe('冒険譚 1');
+
+    // 値がもう同じなら、開き直しても、写したという知らせを出さない
+    await openAndWaitForAutoImport(page, () => page.reload(), FIXTURE_BOOK_COUNT);
+    await expect(notice(page)).toBeHidden();
+});

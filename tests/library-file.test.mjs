@@ -223,3 +223,22 @@ describe('serializeLibraryFile: 項目の足りない本', () => {
         assert.deepEqual(JSON.parse(JSON.stringify(fileBook)), { title: '題だけの本', productImage: '', memo: '' });
     });
 });
+
+describe('蔵書ファイル: Amazon が漫画としているかの値（R-決まり-7）', () => {
+    test('値を持つ本は、書き出して読み込むと、同じ値を持つ。値のない本は、項目を持たない', () => {
+        const content = {
+            ...createFullContent(),
+            books: [createBook('B000000001', { mangaOrComic: true }), createBook('-DFzEAAAQBAJ', { mangaOrComic: false }), createBook('B000000003')],
+            bookOrder: {},
+            bookshelfAutoAssign: { rules: [], assignments: {}, exclusions: {} }
+        };
+
+        const fileData = JSON.parse(JSON.stringify(serializeLibraryFile(content, EXPORTED_AT)));
+        const parsedBooks = new Map(parseLibraryFile(fileData).books.map(book => [book.bookId, book]));
+
+        assert.equal(parsedBooks.get('B000000001').mangaOrComic, true);
+        assert.equal(parsedBooks.get('-DFzEAAAQBAJ').mangaOrComic, false);
+        assert.equal(Object.hasOwn(fileData.books.B000000003, 'mangaOrComic'), false);
+        assert.equal(Object.hasOwn(parsedBooks.get('B000000003'), 'mangaOrComic'), false);
+    });
+});

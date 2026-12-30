@@ -146,6 +146,9 @@ function serializeFileBook(book, note) {
     if (book.updatedBookId) {
         fileBook.updatedBookId = book.updatedBookId;
     }
+    if (book.mangaOrComic !== undefined) {
+        fileBook.mangaOrComic = book.mangaOrComic;
+    }
     return fileBook;
 }
 

@@ -100,7 +100,8 @@ class KindleAutoImportView {
      * 最後に取得を試みた結果を読む。
      * @returns {Promise<{statusOrNull: import('../domain/kindle-fetch-status.js').KindleFetchStatus|null, messages: string[]}>}
      *     statusOrNull は、一度も試みていないときと、記録を読めなかったときに null。
-     *     messages は、取得が失敗していたときと、記録を読めなかったときに、そのことを知らせる文
+     *     messages は、取得が失敗していたとき、成功した取得の中でできなかったことがあるとき、記録を読めなかったときに、
+     *     そのことを知らせる文
      */
     async readFetchStatus() {
         let status;
@@ -113,8 +114,11 @@ class KindleAutoImportView {
             // 記録を読めないと、取得が失敗していても気づけないので、読めなかったことを画面に出す
             return { statusOrNull: null, messages: [`⚠️ Kindle の本の一覧を取得した結果の記録を読めません: ${error.message}`] };
         }
-        if (status === null || status.succeeded) {
-            return { statusOrNull: status, messages: [] };
+        if (status === null) {
+            return { statusOrNull: null, messages: [] };
+        }
+        if (status.succeeded) {
+            return { statusOrNull: status, messages: status.notices.map(notice => `⚠️ ${notice}（${formatAttemptedAt(status)}）`) };
         }
         return {
             statusOrNull: status,
@@ -153,11 +157,19 @@ class KindleAutoImportView {
 
         const messages = [];
         const stores = { session: this.session, knownBooksStore: this.knownBooksStore };
-        const { addedBooks, assignedCount } = await autoImportKindleBooks(stores, kindleBooks, this.getNow().getTime());
+        const { addedBooks, assignedCount, mangaOrComicUpdatedCount } = await autoImportKindleBooks(
+            stores, kindleBooks, this.getNow().getTime()
+        );
         if (addedBooks.length > 0) {
             this.onImported();
             const assignedNote = assignedCount > 0 ? `（うち ${assignedCount} 冊を本棚に入れました）` : '';
             messages.push(`📥 Kindle から新しい本を ${addedBooks.length} 冊取り込みました${assignedNote}`);
+        }
+        if (mangaOrComicUpdatedCount > 0) {
+            messages.push(
+                `🏷️ Amazon が漫画としているかの値を、蔵書の ${mangaOrComicUpdatedCount} 冊に写しました。`
+                + '本棚に入れるには、「本棚管理」→「自動の振り分け」で「いまある本を振り分ける」を実行してください'
+            );
         }
         if (succeededStatusOrNull !== null && succeededStatusOrNull.bookCount !== kindleBooks.length) {
             messages.push(

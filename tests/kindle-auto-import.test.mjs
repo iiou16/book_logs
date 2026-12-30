@@ -297,6 +297,60 @@ describe('autoImportKindleBooks', () => {
     });
 });
 
+describe('Amazon が漫画としているかの値を、蔵書の本に写す（R-決まり-7）', () => {
+    test('planKindleAutoImport は、蔵書にもうある本のうち、一覧の値と違う本を、蔵書の順に選ぶ', () => {
+        const libraryBooks = [
+            createLibraryBook('NO_VALUE', OLD_TIME),
+            { ...createLibraryBook('SAME', OLD_TIME), mangaOrComic: true },
+            { ...createLibraryBook('CHANGED', OLD_TIME), mangaOrComic: true },
+            { ...createLibraryBook('NOT_LISTED_VALUE', OLD_TIME), mangaOrComic: true }
+        ];
+        const kindleBooks = [
+            { ...createKindleBook('CHANGED', OLD_TIME), mangaOrComic: false },
+            { ...createKindleBook('SAME', OLD_TIME), mangaOrComic: true },
+            { ...createKindleBook('NO_VALUE', OLD_TIME), mangaOrComic: true },
+            createKindleBook('NOT_LISTED_VALUE', OLD_TIME)
+        ];
+
+        const plan = planKindleAutoImport(kindleBooks, libraryBooks, ['NO_VALUE', 'SAME', 'CHANGED', 'NOT_LISTED_VALUE']);
+
+        assert.deepEqual(plan.mangaOrComicUpdates, [
+            { bookId: 'NO_VALUE', mangaOrComic: true }, { bookId: 'CHANGED', mangaOrComic: false }
+        ]);
+    });
+
+    test('autoImportKindleBooks は、前からある本に値を写し、写した冊数を返す。本のほかの項目と、ユーザーデータは変えない', async () => {
+        const libraryBook = createLibraryBook('A', OLD_TIME);
+        const stores = createStores([libraryBook], ['A']);
+        const userDataBefore = stores.session.userData;
+        const listedBook = { ...createKindleBook('A', OLD_TIME), title: '一覧では違う題名', mangaOrComic: true };
+
+        const result = await autoImportKindleBooks(stores, [listedBook], IMPORTED_AT);
+
+        assert.equal(result.mangaOrComicUpdatedCount, 1);
+        assert.deepEqual(result.addedBooks, []);
+        assert.deepEqual(stores.session.books.find(book => book.bookId === 'A'), { ...libraryBook, mangaOrComic: true });
+        assert.equal(stores.session.userData, userDataBefore);
+    });
+
+    test('autoImportKindleBooks で足す本は、一覧の値を持って蔵書に入る', async () => {
+        const stores = createStores([createLibraryBook('A', OLD_TIME)], ['A']);
+
+        await autoImportKindleBooks(stores, [{ ...createKindleBook('NEW', NEW_TIME), mangaOrComic: true }], IMPORTED_AT);
+
+        assert.equal(stores.session.books.find(book => book.bookId === 'NEW').mangaOrComic, true);
+    });
+
+    test('写す値がもう同じなら、蔵書を保存しない', async () => {
+        const stores = createStores([{ ...createLibraryBook('A', OLD_TIME), mangaOrComic: true }], ['A']);
+
+        const result = await autoImportKindleBooks(stores, [{ ...createKindleBook('A', OLD_TIME), mangaOrComic: true }], IMPORTED_AT);
+
+        assert.equal(result.mangaOrComicUpdatedCount, 0);
+        assert.equal(stores.repository.saved.every(({ snapshot, previous }) => snapshot.library === previous.library), true);
+    });
+});
+
 describe('KnownKindleBooksStore', () => {
     const API_PATH = 'api/known-kindle-book-ids';
 
