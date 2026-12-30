@@ -492,6 +492,84 @@ describe('runReadingFetch', () => {
         ]);
     });
 
+    test('控えと、成功の記録は、後の問い合わせ（並びの取り直し、読んだ日）より前に書く。後の問い合わせの途中で止まっても、その日の位置が残る（R-控え-2）', async t => {
+        const root = createTemporaryDir(t);
+        const amazon = threeBooks();
+        const { options, environment } = createRun(root, amazon);
+        const seenDuringFollowup = [];
+        const observe = () => seenDuringFollowup.push({
+            snapshotCount: readCaptures(options.readingLogDir, 'snapshot').length, succeeded: readStatus(options).succeeded
+        });
+        const { requestRecencyList, readDaysReadValue } = amazon.reader;
+        amazon.reader.requestRecencyList = async timeoutMs => {
+            if (amazon.recencyRequestCount >= 1) {
+                observe();
+            }
+            return requestRecencyList(timeoutMs);
+        };
+        amazon.reader.readDaysReadValue = async () => { observe(); return readDaysReadValue(); };
+
+        await runReadingFetch(options, environment);
+
+        assert.deepEqual(seenDuringFollowup, [{ snapshotCount: 1, succeeded: true }, { snapshotCount: 1, succeeded: true }]);
+    });
+
+    test('前の控えに、形の違うもの（知らない版など）が 1 つあっても、取得を続けて、ファイルの名前を知らせる（R-控え-7）', async t => {
+        const root = createTemporaryDir(t);
+        const amazon = threeBooks();
+        const { options, environment } = createRun(root, amazon);
+        fs.mkdirSync(options.readingLogDir, { recursive: true });
+        fs.writeFileSync(path.join(options.readingLogDir, '20261228T153002Z-aaaaaaaa.snapshot.json'), JSON.stringify({ formatVersion: 2, captureId: 'aaaaaaaa' }));
+
+        await runReadingFetch(options, environment);
+
+        const status = readStatus(options);
+        assert.equal(status.succeeded, true);
+        assert.match(status.notices.join('\n'), /読めないものがあります.*20261228T153002Z-aaaaaaaa\.snapshot\.json/);
+    });
+
+    test('控えの positionsReadAt は、取得を始めた日時ではなく、最後の本の位置を受け取った日時', async t => {
+        const root = createTemporaryDir(t);
+        const amazon = threeBooks();
+        const { options, environment } = createRun(root, amazon);
+        const { requestBookHtml } = amazon.reader;
+        let lastBookReceivedAt = null;
+        amazon.reader.requestBookHtml = async request => {
+            const result = await requestBookHtml(request);
+            lastBookReceivedAt = environment.now();
+            return result;
+        };
+
+        await runReadingFetch(options, environment);
+
+        const [snapshot] = readCaptures(options.readingLogDir, 'snapshot');
+        assert.equal(snapshot.fetchedAt, FIRST_DAY.toISOString());
+        assert.ok(lastBookReceivedAt.getTime() > FIRST_DAY.getTime());
+        assert.equal(snapshot.positionsReadAt, lastBookReceivedAt.toISOString());
+    });
+
+    test('本の画面の HTML と、その中のトークンは、書いたファイルにも、表示にも出さない（R-データ-2）', async t => {
+        const root = createTemporaryDir(t);
+        const amazon = createFakeAmazon([
+            { asin: 'B0NOVEL', html: novelHtml(117730, 118391) },
+            { asin: 'B0BROKEN', html: String.raw`<html><script>var m = JSON.parse('{\x22token\x22:\x22secret\x22}');</script></html>` }
+        ]);
+        const { options, environment } = createRun(root, amazon);
+        const shown = [];
+        for (const method of ['log', 'error', 'warn']) {
+            t.mock.method(console, method, (...values) => shown.push(values.join(' ')));
+        }
+
+        await runReadingFetch(options, environment);
+
+        const written = fs.readdirSync(root, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
+            .map(entry => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8'));
+        assert.ok(written.length >= 3, '控え、取得の後の記録、結果の記録を書いている');
+        for (const text of [...written, ...shown]) {
+            assert.doesNotMatch(text, /secret|<script|x22/);
+        }
+    });
+
     test('位置の取得の途中で、ブラウザの画面を使えなくなったら、後の本を問い合わせずに、それまでに読めた位置を控える', async t => {
         const root = createTemporaryDir(t);
         const amazon = threeBooks();

@@ -5,6 +5,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { parseKindleFetchStatus } from '../js/domain/kindle-fetch-status.js';
@@ -470,6 +471,21 @@ describe('scripts/fetch-kindle-library.sh: fetch-reading', () => {
         assert.doesNotMatch(calls[1].split(' url=')[0], /hooks\.slack\.com/);
     });
 
+    test('入口が自分で記録した失敗（設定の誤り）も、終わりに、Slack へ送る呼び出しをする', t => {
+        const root = createScriptCopy(t);
+        const { nodeBin, callsFile } = createCallRecordingNode(root, 0);
+
+        const result = runShellEntry(root, ['fetch-reading'], {
+            KINDLE_NODE_BIN: nodeBin, KINDLE_READING_SLACK_WEBHOOK_URL: WEBHOOK_URL, KINDLE_READING_BOOK_COUNT: '0'
+        });
+
+        assert.equal(result.status, 1);
+        assert.equal(readReadingStatus(root).succeeded, false);
+        const calls = fs.readFileSync(callsFile, 'utf8').trimEnd().split('\n');
+        assert.match(calls.at(-1), /^scripts\/kindle-fetch\/notify-reading-fetch\.mjs .* --deliver /);
+        assert.equal(calls.some(call => call.startsWith('scripts/kindle-fetch/main.mjs')), false);
+    });
+
     test('Slack の送り先がなければ、知らせのスクリプトを呼ばない', t => {
         const root = createScriptCopy(t);
         const { nodeBin, callsFile } = createCallRecordingNode(root, 0);
@@ -594,6 +610,72 @@ describe('scripts/kindle-fetch/main.mjs', () => {
         assert.deepEqual(fs.readdirSync(path.join(root, 'data', 'reading-log')), []);
     });
 
+    /**
+     * 写したフォルダの、ブラウザを起動する部品を、起動の引数と開いた画面を書き出して、作り物の画面を渡すものに置き換える。
+     * 作り物の画面は、「最近の順」に漫画 1 冊と小説 1 冊を返し、本の画面と、読んだ日を返す。
+     * @param {string} root - 写したフォルダ
+     * @returns {string} 起動の引数と、開いた画面の URL を、JSON で書き出すファイル
+     */
+    function replaceBrowserWithRecordingOne(root) {
+        const recordFile = path.join(root, 'browser-record.json');
+        fs.writeFileSync(path.join(root, 'scripts', 'kindle-fetch', 'browser.mjs'), String.raw`
+import fs from 'node:fs';
+async function withBrowserPage(launch, usePage) {
+    const record = { launch, openedUrls: [], requestedUrls: [] };
+    let currentUrl = 'about:blank';
+    const page = {
+        goto: async url => { currentUrl = url; record.openedUrls.push(url); },
+        url: () => currentUrl,
+        evaluate: async (pageFunction, argument) => {
+            if (argument === undefined) {
+                return ['2026-12-28', '2026-12-29'];
+            }
+            record.requestedUrls.push(argument.target);
+            if (argument.target.includes('sortType=recency')) {
+                const itemsList = [{ asin: 'B0MANGA', mangaOrComicAsin: true }, { asin: 'B0NOVEL', mangaOrComicAsin: false }];
+                return { outcome: 'ok', status: 200, text: JSON.stringify({ itemsList }) };
+            }
+            const text = argument.target.includes('/manga/') ? '{"mrpr":461}' : '{\\x22mostRecentPositionRead\\x22:117730}{\\x22endReadingPosition\\x22:118391}';
+            return { outcome: 'ok', status: 200, text };
+        }
+    };
+    try {
+        return await usePage(page);
+    } finally {
+        fs.writeFileSync(${JSON.stringify(recordFile)}, JSON.stringify(record));
+    }
+}
+export { withBrowserPage };
+`);
+        return recordFile;
+    }
+
+    test('fetch-reading は、画面を出すブラウザで、Kindle for Web の一覧と本の画面、Amazon の読書インサイトを使い、控えを書く', t => {
+        const root = createScriptCopy(t);
+        const recordFile = replaceBrowserWithRecordingOne(root);
+        const readingLogDir = path.join(root, 'data', 'reading-log');
+
+        const result = runMain(root, [
+            'fetch-reading', '--profile-dir', path.join(root, 'profile'), '--books-file', path.join(root, 'data', 'kindle.json'),
+            '--status-file', path.join(root, READING_STATUS_FILE), '--time-limit-seconds', '600',
+            '--reading-log-dir', readingLogDir, '--reading-book-count', '50'
+        ]);
+
+        assert.equal(result.status, 0, result.stderr);
+        const record = JSON.parse(fs.readFileSync(recordFile, 'utf8'));
+        // 画面なしのブラウザでは、漫画の位置を受け取れない
+        assert.deepEqual(record.launch, { profileDir: path.join(root, 'profile'), headless: false });
+        assert.deepEqual(record.openedUrls, ['https://read.amazon.co.jp/kindle-library', 'https://www.amazon.co.jp/kindle/reading/insights']);
+        assert.deepEqual(record.requestedUrls.slice(1, 3), ['https://read.amazon.co.jp/manga/B0MANGA', 'https://read.amazon.co.jp/?asin=B0NOVEL']);
+        const status = parseReadingFetchStatus(JSON.parse(fs.readFileSync(path.join(root, READING_STATUS_FILE), 'utf8')));
+        assert.equal(status.succeeded, true);
+        assert.equal(status.bookCount, 2);
+        const names = fs.readdirSync(readingLogDir).sort();
+        assert.equal(names.length, 2);
+        const followup = JSON.parse(fs.readFileSync(path.join(readingLogDir, names.find(name => name.endsWith('.followup.json'))), 'utf8'));
+        assert.deepEqual(followup.daysRead.days, ['2026-12-28', '2026-12-29']);
+    });
+
     test('引数が誤っていれば、何が正しくないかを表示して、終了コード 2 で終わる', t => {
         const root = createScriptCopy(t);
 
@@ -601,5 +683,65 @@ describe('scripts/kindle-fetch/main.mjs', () => {
 
         assert.equal(result.status, 2);
         assert.match(result.stderr, /login・fetch・fetch-reading のどれか 1 つ/);
+    });
+});
+
+describe('scripts/kindle-fetch/notify-reading-fetch.mjs', () => {
+    /**
+     * 知らせのスクリプトを、本物の node で起動して、終わるのを待つ。
+     * 送り先のサーバーが、このプロセスの中にあるので、終わるまで止まって待つ起動のしかたは使えない。
+     * @param {string} root - 写したフォルダ
+     * @param {string[]} scriptArguments
+     * @param {string} webhookUrl - 環境変数で渡す送り先
+     * @returns {Promise<{status: number|null, output: string}>}
+     */
+    function runNotify(root, scriptArguments, webhookUrl) {
+        return new Promise((resolve, reject) => {
+            const child = spawn(process.execPath, [path.join(root, 'scripts', 'kindle-fetch', 'notify-reading-fetch.mjs'), ...scriptArguments], {
+                cwd: root, env: { PATH: process.env.PATH, KINDLE_READING_SLACK_WEBHOOK_URL: webhookUrl }
+            });
+            let output = '';
+            child.stdout.on('data', chunk => { output += chunk; });
+            child.stderr.on('data', chunk => { output += chunk; });
+            child.on('error', reject);
+            child.on('close', status => resolve({ status, output }));
+        });
+    }
+
+    test('失敗の記録を、環境変数の送り先へ、1 件送り、次の呼び出しでは、同じ失敗を送らない。送り先は表示しない', async t => {
+        const root = createScriptCopy(t);
+        const received = [];
+        const server = http.createServer((request, response) => {
+            let body = '';
+            request.on('data', chunk => { body += chunk; });
+            request.on('end', () => { received.push({ path: request.url, body: JSON.parse(body) }); response.end('ok'); });
+        });
+        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+        t.after(() => server.close());
+        const webhookUrl = `http://127.0.0.1:${server.address().port}/services/T000/B000/secret`;
+        fs.writeFileSync(path.join(root, READING_STATUS_FILE), JSON.stringify({
+            attemptedAt: '2026-12-29T15:30:02.000Z', captureId: null, succeeded: false, bookCount: null,
+            errorMessage: 'Amazon にサインインしていません', notices: []
+        }));
+        const scriptArguments = ['--status-file', READING_STATUS_FILE, '--state-file', path.join('data', 'reading-fetch-notify-state.json'), '--deliver'];
+
+        const first = await runNotify(root, scriptArguments, webhookUrl);
+        const second = await runNotify(root, scriptArguments, webhookUrl);
+
+        assert.equal(first.status, 0, first.output);
+        assert.equal(second.status, 0, second.output);
+        assert.equal(received.length, 1);
+        assert.equal(received[0].path, '/services/T000/B000/secret');
+        assert.match(received[0].body.text, /Amazon にサインインしていません/);
+        assert.doesNotMatch(first.output + second.output, /127\.0\.0\.1|secret/);
+    });
+
+    test('送り先がなければ、理由を表示して、終了コード 1 で終わる', async t => {
+        const root = createScriptCopy(t);
+
+        const result = await runNotify(root, ['--status-file', READING_STATUS_FILE, '--state-file', path.join('data', 'state.json')], '');
+
+        assert.equal(result.status, 1);
+        assert.match(result.output, /KINDLE_READING_SLACK_WEBHOOK_URL が要ります/);
     });
 });
