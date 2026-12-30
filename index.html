@@ -191,11 +191,15 @@
                         <span class="cal__month" id="calendar-month"></span>
                         <button type="button" id="calendar-next" class="btn btn-small" aria-label="次の月">→</button>
                         <button type="button" id="calendar-today" class="btn btn-small">今月</button>
+                        <div class="summary-toggle" id="calendar-subject" role="group" aria-label="カレンダーに出すもの">
+                            <button type="button" class="summary-toggle__seg" data-subject="read" aria-pressed="true">読んだ本</button>
+                            <button type="button" class="summary-toggle__seg" data-subject="bought" aria-pressed="false">買った本</button>
+                        </div>
                         <label class="cal__filter">本棚
                             <select id="calendar-bookshelf"></select>
                         </label>
                     </div>
-                    <p class="cal__summary" id="calendar-summary"></p>
+                    <p class="cal__summary"><span id="calendar-summary"></span><span id="calendar-purchase-summary"></span></p>
                     <div class="cal__review" id="calendar-review"></div>
                     <div id="calendar-grid"></div>
                     <p class="cal__empty" id="calendar-empty" hidden>この月の記録はありません</p>
@@ -209,6 +213,10 @@
     <main class="summary-view" id="summary-view" data-view-panel="summary" hidden>
         <div class="container">
             <div class="summary" id="summary" data-loaded="false">
+                <div class="summary-toggle" id="summary-subject" role="group" aria-label="集計するもの">
+                    <button type="button" class="summary-toggle__seg" data-subject="read" aria-pressed="true">読んだ本</button>
+                    <button type="button" class="summary-toggle__seg" data-subject="bought" aria-pressed="false">買った本</button>
+                </div>
                 <div class="summary-period" role="group" aria-label="集計する期間">
                     <button type="button" id="summary-prev-year" class="btn btn-small" aria-label="前の年" disabled>←</button>
                     <select id="summary-year" aria-label="集計する年" disabled></select>
@@ -217,7 +225,7 @@
                 </div>
                 <p class="cal-status" id="summary-status" hidden></p>
                 <div class="summary-review" id="summary-review"></div>
-                <p class="summary__empty" id="summary-empty" hidden>この期間の読書の記録はありません</p>
+                <p class="summary__empty" id="summary-empty" hidden></p>
                 <div class="summary__content" id="summary-content" hidden></div>
             </div>
         </div>

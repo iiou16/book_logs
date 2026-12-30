@@ -1,19 +1,25 @@
 /**
- * 読書の履歴を集計して、振り返る画面。集計する期間（年か、全期間）は、URL の `?year=` に持つ。
+ * 読書の履歴か、買った本を集計して、振り返る画面。集計する期間（年か、全期間）は、URL の `?year=` に、集計する記録の種類は、`?records=` に持つ。
  * 履歴を直す操作は置かない。確かめるものが残っていることを知らせて、カレンダーへ送る。
+ * 買った本は、蔵書の本の購入日から集計するので、読書の控えを読めなくても出せる（積読だけは、読書の履歴を使う）。
  */
 import { DataFileReadError, KindleFileFormatError } from '../adapters/errors.js';
 import { monthOfDate } from '../domain/calendar-grid.js';
+import { RECORD_SUBJECT } from '../domain/record-subject.js';
 import { clampYear, parseYearParam } from '../domain/summary-params.js';
+import { summarizePurchases } from '../usecases/purchase-summary.js';
 import { assembleReadingHistoryWithoutLog } from '../usecases/reading-history.js';
 import { summarizeReading } from '../usecases/reading-summary.js';
 import { html, setHtml } from './html.js';
+import { renderPurchaseSummary } from './purchase-summary-html.js';
 import { formatMissingBookTitle } from './reading-calendar-html.js';
 import { renderReadingSummary, renderReview } from './reading-summary-html.js';
+import { RecordSubjectToggle } from './record-subject-toggle.js';
 import { readUrlParam, writeUrlParam } from './url-params.js';
 
 const YEAR_PARAM = 'year';
 const LOADING_MESSAGE = '⏳ 読書の履歴を読み込んでいます…';
+const NO_LOG_BACKLOG_CAVEAT = 'ℹ️ 読書の記録を、まだ取得していないので、Kindle の読書の状態だけで数えています';
 const NO_LOG_MESSAGE = 'ℹ️ 読書の記録を、まだ取得していません。蔵書のタブの「📖 読書の記録を今すぐ取得」で取得すると、ここに集計が出ます';
 
 /** 控えや、本の一覧のファイルを読めなかったときの例外。読めない理由をメッセージに持つ */
@@ -55,6 +61,9 @@ class ReadingSummaryView {
         this.prevButton = document.getElementById('summary-prev-year');
         this.nextButton = document.getElementById('summary-next-year');
         this.allTimeButton = document.getElementById('summary-all-time');
+        this.subjectToggle = new RecordSubjectToggle({
+            element: document.getElementById('summary-subject'), onChanged: () => this.resetGranularityAndRender()
+        });
         /** @type {LoadedRecords} */
         this.records = { isLoaded: false, log: null, history: null, problem: null };
         /** 読み込みを始めた回数。後から始めた読み込みの結果を、先に始めた読み込みの結果で書きつぶさないために数える */
@@ -65,8 +74,9 @@ class ReadingSummaryView {
         this.displayYear = null;
     }
 
-    /** 期間の切り替え、推移のまとめ方の切り替え、カレンダーへの入口の操作を登録する。起動時に 1 度だけ呼ぶ。 */
+    /** 集計する記録の種類と期間の切り替え、推移のまとめ方の切り替え、カレンダーへの入口の操作を登録する。起動時に 1 度だけ呼ぶ。 */
     bindControls() {
+        this.subjectToggle.bindControls();
         this.prevButton.addEventListener('click', () => this.selectYear(clampYear(this.displayYear - 1)));
         this.nextButton.addEventListener('click', () => this.selectYear(clampYear(this.displayYear + 1)));
         this.yearSelect.addEventListener('change', () => this.selectYear(Number(this.yearSelect.value)));
@@ -126,6 +136,11 @@ class ReadingSummaryView {
      */
     selectYear(year) {
         writeUrlParam(YEAR_PARAM, year === null ? null : String(year), { addHistory: false });
+        this.resetGranularityAndRender();
+    }
+
+    /** 推移のまとめ方を、期間に合わせた既定に戻して、描き直す。期間か、集計する記録の種類を変えたときに呼ぶ。 */
+    resetGranularityAndRender() {
         this.granularity = null;
         this.render();
     }
@@ -151,34 +166,101 @@ class ReadingSummaryView {
         if (this.records.history === null) {
             return null;
         }
-        const library = { bookshelves: this.session.userData.bookshelves, describeBook: bookId => this.describeBook(bookId) };
-        return summarizeReading(this.records, library, { year, today: this.toLocalDay(this.getNow()), toLocalDay: this.toLocalDay });
+        return summarizeReading(this.records, this.describeLibrary(), { year, today: this.toLocalDay(this.getNow()), toLocalDay: this.toLocalDay });
+    }
+
+    /** @returns {import('../usecases/reading-summary.js').ReadingSummaryLibrary} 集計に使う、今の本棚と、本の題名とシリーズの引き方 */
+    describeLibrary() {
+        return { bookshelves: this.session.userData.bookshelves, describeBook: bookId => this.describeBook(bookId) };
     }
 
     /** 画面の全体を、今のデータで描き直す。 */
     render() {
         const year = this.currentYear();
-        const reading = this.summarizeOrNull(year);
         // 履歴を読み終えたかを、要素に残す。読み終える前の、空の画面と見分けられるようにする
         this.root.dataset.loaded = String(this.records.isLoaded);
+        this.subjectToggle.render();
+        if (this.subjectToggle.subject === RECORD_SUBJECT.bought) {
+            this.renderPurchases(year);
+        } else {
+            this.renderReading(year);
+        }
+    }
+
+    /**
+     * 読書の履歴の集計を描く。
+     * @param {number|null} year - 選んでいる年。全期間なら null
+     */
+    renderReading(year) {
+        const reading = this.summarizeOrNull(year);
         this.renderPeriod(year, reading);
-        this.renderStatus();
+        this.renderStatus(this.describeUnavailableReasonOrNull() ?? (this.records.log === null ? NO_LOG_MESSAGE : null));
         setHtml(document.getElementById('summary-review'), reading === null ? html`` : renderReview(reading.figures));
         // 本ごとの記録がなくても、読書インサイトの読んだ日があれば、読んだ日数とヒートマップを出す
         const hasRecord = reading !== null && (reading.summary.overview.totalCount > 0 || reading.figures.readDayCount > 0);
         // 控えがないときは、まだ取得していないことを出しているので、重ねて出さない
-        document.getElementById('summary-empty').hidden = reading === null || hasRecord || this.records.log === null;
-        const content = document.getElementById('summary-content');
-        content.hidden = !hasRecord;
-        if (hasRecord) {
-            setHtml(content, renderReadingSummary(reading, { year, granularity: this.granularity, bookshelves: this.session.userData.bookshelves }));
+        const emptyText = reading === null || hasRecord || this.records.log === null ? null : 'この期間の読書の記録はありません';
+        this.renderContent(emptyText, hasRecord
+            ? renderReadingSummary(reading, { year, granularity: this.granularity, bookshelves: this.session.userData.bookshelves })
+            : null);
+    }
+
+    /**
+     * 買った本の集計を描く。蔵書の本から集計するので、読書の履歴を読めていなくても出す。積読だけは、履歴を読めていなければ、その理由を出す。
+     * @param {number|null} year - 選んでいる年。全期間なら null
+     */
+    renderPurchases(year) {
+        const purchase = summarizePurchases(
+            { books: this.session.books, history: this.records.history }, this.describeLibrary(), { year, toLocalDay: this.toLocalDay }
+        );
+        this.renderPeriod(year, purchase);
+        this.renderStatus(null);
+        setHtml(document.getElementById('summary-review'), html``);
+        if (purchase.summary.overview.totalCount === 0) {
+            const undatedNote = purchase.undatedBookCount === 0 ? '' : `（購入日の分からない本が ${purchase.undatedBookCount} 冊あります）`;
+            this.renderContent(`この期間に買った本はありません${undatedNote}`, null);
+            return;
         }
+        const unavailableReason = this.describeUnavailableReasonOrNull();
+        const caveat = unavailableReason === null && this.records.log === null ? NO_LOG_BACKLOG_CAVEAT : null;
+        this.renderContent(null, renderPurchaseSummary(purchase, {
+            year, granularity: this.granularity, bookshelves: this.session.userData.bookshelves,
+            backlogNotice: { unavailableReason, caveat }
+        }));
+    }
+
+    /**
+     * 記録がないことの知らせと、集計のまとまりを、出すか隠す。
+     * @param {string|null} emptyText - 記録がないことを知らせる文。知らせないなら null
+     * @param {import('./html.js').SafeHtml|null} contentHtml - 集計のまとまり。出さないなら null
+     */
+    renderContent(emptyText, contentHtml) {
+        const empty = document.getElementById('summary-empty');
+        empty.hidden = emptyText === null;
+        empty.textContent = emptyText ?? '';
+        const content = document.getElementById('summary-content');
+        content.hidden = contentHtml === null;
+        if (contentHtml !== null) {
+            setHtml(content, contentHtml);
+        }
+    }
+
+    /**
+     * @returns {string|null} 読書の履歴を出せない理由（読み込みの途中か、読み込みや組み立てに失敗した）。出せるときは null。
+     *     控えがまだないときは、空の履歴を出せるので、null
+     */
+    describeUnavailableReasonOrNull() {
+        if (!this.records.isLoaded) {
+            return LOADING_MESSAGE;
+        }
+        return this.records.problem === null ? null : `⚠️ 読書の履歴を組み立てられません: ${this.records.problem}`;
     }
 
     /**
      * 期間の切り替えを、今の期間と、選べる年に合わせる。
      * @param {number|null} year - 選んでいる年。全期間なら null
-     * @param {import('../usecases/reading-summary.js').ReadingSummary|null} reading
+     * @param {{availableYears: number[], heatmapYear: number|null}|null} reading - 集計が決めた、選べる年と、ヒートマップの年。
+     *     集計できていなければ null
      */
     renderPeriod(year, reading) {
         const availableYears = reading === null ? [] : reading.availableYears;
@@ -197,17 +279,12 @@ class ReadingSummaryView {
         this.allTimeButton.setAttribute('aria-pressed', String(year === null));
     }
 
-    /** 読み込みの途中であること、控えがないこと、読めなかった理由を出す。知らせることがなければ、隠す。 */
-    renderStatus() {
+    /**
+     * 読み込みの途中であること、控えがないこと、読めなかった理由を出す。
+     * @param {string|null} message - 知らせる文。知らせることがなければ null で、欄を隠す
+     */
+    renderStatus(message) {
         const status = document.getElementById('summary-status');
-        let message = null;
-        if (!this.records.isLoaded) {
-            message = LOADING_MESSAGE;
-        } else if (this.records.problem !== null) {
-            message = `⚠️ 読書の履歴を組み立てられません: ${this.records.problem}`;
-        } else if (this.records.log === null) {
-            message = NO_LOG_MESSAGE;
-        }
         status.hidden = message === null;
         status.textContent = message ?? '';
     }

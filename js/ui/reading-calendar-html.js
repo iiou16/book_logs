@@ -1,5 +1,5 @@
 /**
- * 読書のカレンダーの、本のアプリに固有の HTML（マスの印、月の見出しの数、内訳のカード、読書中の本、本 1 冊の出し方、読了の印）。
+ * 読書と購入のカレンダーの、本のアプリに固有の HTML（マスの印、月の見出しの数、内訳のカード、読書中の本、本 1 冊の出し方、読了の印）。
  */
 import { formatDayLabel } from '../domain/calendar-grid.js';
 import { html, safeUrlOrNull } from './html.js';
@@ -82,12 +82,20 @@ function renderDayMarksOrNull(dayReading, isUnknownReadDay) {
 
 /**
  * @param {import('../domain/reading-calendar.js').MonthSummary} summary
- * @returns {import('./html.js').SafeHtml} 月の見出しに出す、読んだ日数、読んだ冊数、読み終えた冊数
+ * @returns {import('./html.js').SafeHtml} 月の見出しに出す、読んだ日数、読んだ冊数、読み終えた冊数。後ろに、買った冊数を続けられるように、区切りで終える
  */
 function renderMonthSummary(summary) {
     return html`読んだ日 <strong data-summary="read-days">${summary.readDayCount}</strong> 日 ・
         読んだ本 <strong data-summary="read-books">${summary.readBookCount}</strong> 冊 ・
-        読み終えた本 <strong data-summary="finished-books">${summary.finishedBookCount}</strong> 冊`;
+        読み終えた本 <strong data-summary="finished-books">${summary.finishedBookCount}</strong> 冊 ・ `;
+}
+
+/**
+ * @param {import('../domain/purchase-history.js').PurchaseMonthSummary} summary
+ * @returns {import('./html.js').SafeHtml} 月の見出しに出す、買った冊数
+ */
+function renderPurchaseMonthSummary(summary) {
+    return html`買った本 <strong data-summary="bought-books">${summary.boughtBookCount}</strong> 冊`;
 }
 
 /**
@@ -116,6 +124,17 @@ function renderHoverCard(date, dayReading, describeBook) {
 }
 
 /**
+ * 「買った本」を出しているときの、その日の内訳のカードの中身。読むだけで、操作はできない。
+ * @param {string} date - YYYY-MM-DD
+ * @param {readonly BookDescription[]} books - その日に買った本
+ * @returns {import('./html.js').SafeHtml}
+ */
+function renderPurchaseHoverCard(date, books) {
+    return html`<div class="cal__hovercard-title">${formatDayLabel(date)}に買った本</div>
+        <ul class="cal__hovercard-list">${books.map(book => html`<li class="cal__hovercard-item reading-book">${renderBookSummary(book)}</li>`)}</ul>`;
+}
+
+/**
  * 読んでいる途中の本の並び。
  * @param {readonly import('../domain/reading-history.js').ReadingEntry[]} entries - 本ごとの、いちばん新しい「読んだ」履歴
  * @param {function(string): BookDescription} describeBook
@@ -132,5 +151,6 @@ function renderReadingNow(entries, describeBook) {
 }
 
 export {
-    OPENED_LABEL, formatMissingBookTitle, renderBookSummary, renderFinishedBadgeOrNull, renderDayMarksOrNull, renderMonthSummary, renderHoverCard, renderReadingNow
+    OPENED_LABEL, formatMissingBookTitle, renderBookSummary, renderFinishedBadgeOrNull, renderDayMarksOrNull, renderMonthSummary,
+    renderPurchaseMonthSummary, renderHoverCard, renderPurchaseHoverCard, renderReadingNow
 };

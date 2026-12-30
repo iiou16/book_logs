@@ -145,9 +145,9 @@ function renderReadingSummary(reading, { year, granularity, bookshelves }) {
             note: '※ 複数の本棚に入っている本は、それぞれの本棚で数えています（合計は、延べの冊数と一致しません）'
         })}
         ${renderRanking({
-            title: 'よく読んだ本', unit: UNIT, items: summary.ranking.items,
+            name: 'ranking', title: 'よく読んだ本', unit: UNIT, items: summary.ranking.items,
             notes: [`集計期間: ${period ?? '—'}`, '※ 延べの冊数の多い順です。シリーズは、巻をまとめて数えています']
         })}`;
 }
 
-export { renderReadingSummary, renderReview };
+export { describeBreakdownRows, renderReadingSummary, renderReview };

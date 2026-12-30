@@ -524,3 +524,25 @@
         display: none;
     }
 }
+
+/* 積読の、買ったまま読んでいない本の冊数 */
+.summary-backlog__figure {
+    margin-bottom: 0.75rem;
+    font-size: 0.95rem;
+}
+
+.summary-backlog__figure strong {
+    font-size: 1.4rem;
+    font-variant-numeric: tabular-nums;
+}
+
+/* 積読の行は、右端に「読んだ本 / 買った本（割合）」を出すので、件数だけの行より、右の欄を広く取る */
+.summary-bars--backlog .summary-bars__row {
+    grid-template-columns: minmax(8rem, 16rem) 1fr 11rem;
+}
+
+@media (max-width: 768px) {
+    .summary-bars--backlog .summary-bars__row {
+        grid-template-columns: 1fr 11rem;
+    }
+}

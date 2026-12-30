@@ -80,13 +80,14 @@ function renderBreakdown({ title, note, unit, rows }) {
 
 /**
  * ランキングのまとまりを組み立てる。棒の長さは、1 位に対する割合。
- * @param {{title: string, notes: readonly string[], unit: string,
- *     items: readonly import('../domain/summary-stats.js').SummaryRankingItem[]}} content - notes は、見出しの下に添える文
+ * @param {{name: string, title: string, notes: readonly string[], unit: string,
+ *     items: readonly import('../domain/summary-stats.js').SummaryRankingItem[]}} content - name は、まとまりを見分ける名前で、data-block に持たせる
+ *     （1 つの画面に、ランキングを 2 つ以上並べられるようにする）。notes は、見出しの下に添える文
  * @returns {import('./html.js').SafeHtml}
  */
-function renderRanking({ title, notes, unit, items }) {
+function renderRanking({ name, title, notes, unit, items }) {
     const max = maxCount(items);
-    return html`<section class="summary-block" data-block="ranking" aria-label="${title}">
+    return html`<section class="summary-block" data-block="${name}" aria-label="${title}">
         <h2 class="summary-block__heading">${title}</h2>
         ${notes.map(note => html`<p class="summary-block__note">${note}</p>`)}
         ${items.length === 0 ? renderBlockEmpty('この期間の、ランキングのデータはありません') : html`<ol class="summary-bars summary-bars--ranking">
