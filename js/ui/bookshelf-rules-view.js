@@ -2,7 +2,7 @@
  * 本棚への自動の振り分けの画面。決まりを足す・直す・消す・並べ替える操作と、いまある本をまとめて振り分ける操作を受ける。
  */
 import { getAutoAssign } from '../domain/bookshelf-auto-assign.js';
-import { RULE_CLUES, createBookshelfRule } from '../domain/bookshelf-rules.js';
+import { RULE_CLUES, createBookshelfRule, needsKeyword } from '../domain/bookshelf-rules.js';
 import { BookshelfRuleNotFoundError, InvalidBookshelfRuleError } from '../domain/errors.js';
 import {
     StaleAssignmentPreviewError, applyBulkAssignment, planBulkAssignment
@@ -106,11 +106,11 @@ class BookshelfRulesView {
         this.hidePreview();
     }
 
-    /** 「レーベルがない」の決まりは言葉を持たないので、選ばれている間は、言葉の欄を使えなくする。 */
+    /** 言葉を持たない手がかり（「レーベルがない」など）が選ばれている間は、言葉の欄を使えなくする。 */
     updateKeywordInput() {
-        const needsKeyword = this.clueSelect.value !== RULE_CLUES.NO_LABEL;
-        this.keywordInput.disabled = !needsKeyword;
-        if (!needsKeyword) {
+        const usesKeyword = needsKeyword(this.clueSelect.value);
+        this.keywordInput.disabled = !usesKeyword;
+        if (!usesKeyword) {
             this.keywordInput.value = '';
         }
     }

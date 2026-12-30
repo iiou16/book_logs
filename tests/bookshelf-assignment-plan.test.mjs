@@ -297,3 +297,33 @@ describe('applyAssignmentPlan: 計画を当てはめる', () => {
         assert.throws(() => applyAssignmentPlan(userData, plan), BookshelfNotFoundError);
     });
 });
+
+describe('planBookshelfAssignment: Amazon が漫画とした本の決まり（R-決まり-7）', () => {
+    const AMAZON_MANGA_RULE = Object.freeze({ id: 'rule_amazon', bookshelfId: 'manga', clue: 'amazon-manga' });
+    const NO_LABEL_RULE = Object.freeze({ id: 'rule_no_label', bookshelfId: 'novel', clue: 'no-label' });
+
+    test('レーベルのない漫画を、「レーベルがない」の決まりより先に、漫画の本棚に入れる', () => {
+        const books = [{ ...MANGA_3, mangaOrComic: true }, { ...OTHER, mangaOrComic: false }];
+        const userData = createUserData({ rules: [NO_LABEL_RULE, AMAZON_MANGA_RULE] });
+
+        const plan = planBookshelfAssignment({ books, seriesGroups: [], userData, targetBookIds: null, removesStale: true });
+
+        assert.deepEqual(plan.additions, [
+            { bookId: 'M3', bookshelfId: 'manga', reason: 'rule', ruleId: 'rule_amazon' },
+            { bookId: 'X1', bookshelfId: 'novel', reason: 'rule', ruleId: 'rule_no_label' }
+        ]);
+    });
+
+    test('値を受け取れていない巻は、同じシリーズの、Amazon が漫画とした巻に合わせる', () => {
+        const books = [{ ...MANGA_1, mangaOrComic: true }, { ...MANGA_2, mangaOrComic: true }, MANGA_3];
+        const userData = createUserData({ rules: [AMAZON_MANGA_RULE] });
+
+        const plan = planBookshelfAssignment({
+            books, seriesGroups: [ADVENTURE_SERIES], userData, targetBookIds: null, removesStale: true
+        });
+
+        assert.deepEqual(plan.additions.find(addition => addition.bookId === 'M3'), {
+            bookId: 'M3', bookshelfId: 'manga', reason: 'series'
+        });
+    });
+});

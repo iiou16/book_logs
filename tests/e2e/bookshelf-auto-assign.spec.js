@@ -495,3 +495,42 @@ test.describe('本を足したときの振り分け', () => {
         expect((await readShelvedBooks(page))['shelf-manga']).toEqual(['B00000M005']);
     });
 });
+
+test.describe('Amazon が漫画とした本の決まり（R-決まり-7）', () => {
+    /** レーベルのない「冒険 3」を、Amazon が漫画とし、「入門 Python」を、漫画でないとした蔵書 */
+    const BOOKS_WITH_AMAZON_VALUES = {
+        ...BOOKS,
+        B00000M003: { ...BOOKS.B00000M003, mangaOrComic: true },
+        B00000X001: { ...BOOKS.B00000X001, mangaOrComic: false }
+    };
+
+    test('手がかりに選ぶと、言葉の欄は使えなくなり、言葉なしの決まりとして保存される', async ({ page }) => {
+        await openWith(page, { books: BOOKS_WITH_AMAZON_VALUES });
+        await openRules(page);
+
+        await page.locator('#bookshelf-rule-clue').selectOption('amazon-manga');
+        await expect(page.locator('#bookshelf-rule-keyword')).toBeDisabled();
+        await submitRule(page, { clue: 'amazon-manga', bookshelfId: 'shelf-manga' });
+
+        await expect(ruleTexts(page)).toHaveText(['Amazon が漫画とした本 → 🎨 漫画']);
+        const { rules } = (await readStoredUserData(page)).bookshelfAutoAssign;
+        expect(rules).toEqual([{ id: rules[0].id, bookshelfId: 'shelf-manga', clue: 'amazon-manga' }]);
+    });
+
+    test('まとめての振り分けで、レーベルのない漫画が本棚に入り、漫画でない本は入らない。本の詳細に、決まりが出る', async ({ page }) => {
+        const amazonRule = { id: 'rule_amazon', bookshelfId: 'shelf-manga', clue: 'amazon-manga' };
+        await openWith(page, {
+            books: BOOKS_WITH_AMAZON_VALUES, bookshelfAutoAssign: { rules: [amazonRule], assignments: {}, exclusions: {} }
+        });
+        await openRules(page);
+
+        await runBulkAssignment(page);
+
+        const shelved = await readShelvedBooks(page);
+        expect(shelved['shelf-manga']).toContain('B00000M003');
+        expect(shelved['shelf-manga']).not.toContain('B00000X001');
+        expect(shelved['shelf-novel']).toEqual([]);
+        await openBookDetailForEdit(page, 'B00000M003');
+        await expect(page.locator('#modal-body')).toContainText('「漫画」には、決まりで入りました（いまの決まり: Amazon が漫画とした本）');
+    });
+});

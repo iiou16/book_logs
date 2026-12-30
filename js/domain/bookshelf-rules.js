@@ -11,8 +11,13 @@ const RULE_CLUES = Object.freeze({
     /** 著者に、言葉を含む */
     AUTHORS: 'authors',
     /** タイトルの終わりに、レーベルがない */
-    NO_LABEL: 'no-label'
+    NO_LABEL: 'no-label',
+    /** Amazon が、漫画としている */
+    AMAZON_MANGA: 'amazon-manga'
 });
+
+/** 探す言葉を持つ手がかり。このほかの手がかりの決まりは、言葉を持たない */
+const KEYWORD_CLUES = Object.freeze([RULE_CLUES.LABEL, RULE_CLUES.TITLE, RULE_CLUES.AUTHORS]);
 
 /**
  * 「この手がかりに当たる本は、この本棚へ」という決まり 1 つ。
@@ -20,7 +25,7 @@ const RULE_CLUES = Object.freeze({
  * @property {string} id - 決まりを見分ける ID
  * @property {string} bookshelfId - 当たった本を入れる本棚
  * @property {string} clue - 本のどこを見るか。RULE_CLUES の値
- * @property {string} [keyword] - 探す言葉。前後に空白のない、空でない文字列。clue が NO_LABEL の決まりは持たない
+ * @property {string} [keyword] - 探す言葉。前後に空白のない、空でない文字列。clue が KEYWORD_CLUES にない決まりは持たない
  */
 
 /** タイトルの終わりにある、括弧のまとまり 1 つ。全角と半角の括弧を、どちらも受ける */
@@ -87,8 +92,17 @@ function isNonEmptyString(value) {
 }
 
 /**
+ * 手がかりが、探す言葉を持つかを返す。
+ * @param {string} clue - RULE_CLUES の値
+ * @returns {boolean}
+ */
+function needsKeyword(clue) {
+    return KEYWORD_CLUES.includes(clue);
+}
+
+/**
  * 決まりを作る。言葉の前後の空白は取り除く。
- * @param {{id: string, bookshelfId: string, clue: string, keyword?: string}} fields - keyword は、clue が NO_LABEL なら使わない
+ * @param {{id: string, bookshelfId: string, clue: string, keyword?: string}} fields - keyword は、言葉を持たない手がかりなら使わない
  * @returns {BookshelfRule}
  * @throws {InvalidBookshelfRuleError} fields がオブジェクトでないとき、ID か本棚の ID が空のとき、clue が RULE_CLUES の値でないとき、
  *     言葉が要る clue なのに、言葉が空か、文字列でないとき
@@ -107,7 +121,7 @@ function createBookshelfRule(fields) {
     if (!Object.values(RULE_CLUES).includes(clue)) {
         throw new InvalidBookshelfRuleError(`決まりの手がかり（clue）が、決められた値ではありません: ${JSON.stringify(clue)}`);
     }
-    if (clue === RULE_CLUES.NO_LABEL) {
+    if (!needsKeyword(clue)) {
         return { id, bookshelfId, clue };
     }
     if (typeof keyword !== 'string' || keyword.trim() === '') {
@@ -132,6 +146,9 @@ function matchesRule(book, rule) {
             return containsKeyword(book.authors, rule.keyword);
         case RULE_CLUES.NO_LABEL:
             return findLabelOrNull(book.title) === null;
+        case RULE_CLUES.AMAZON_MANGA:
+            // 値を受け取れていない本は、漫画かどうかが分からないので、当たらないとする
+            return book.mangaOrComic === true;
         default:
             throw new InvalidBookshelfRuleError(`決まりの手がかり（clue）が、決められた値ではありません: ${JSON.stringify(rule.clue)}`);
     }
@@ -147,4 +164,4 @@ function findMatchingRuleOrNull(book, rules) {
     return rules.find(rule => matchesRule(book, rule)) ?? null;
 }
 
-export { RULE_CLUES, findLabelOrNull, createBookshelfRule, findMatchingRuleOrNull };
+export { RULE_CLUES, findLabelOrNull, needsKeyword, createBookshelfRule, findMatchingRuleOrNull };
