@@ -274,7 +274,7 @@ Issue #56 が「設計で決める」とした項目と、設計の途中で決�
   "succeeded": true,
   "bookCount": 2,
   "errorMessage": null,
-  "notices": ["1 冊の読んだ位置を読めませんでした。読んだ位置の項目が見つかりません（asin: B0CCCCCCCC）。本の種類に対応していないか、画面の作りが変わった可能性があります"]
+  "notices": ["1 冊の読んだ位置を読めませんでした。読んだ位置の項目が見つかりません。本の種類に対応していないか、画面の作りが変わった可能性があります（asin: B0CCCCCCCC）"]
 }
 ```
 
@@ -303,18 +303,18 @@ Issue #56 が「設計で決める」とした項目と、設計の途中で決�
 | ファイル | 変更 | 受け持つこと |
 | --- | --- | --- |
 | `scripts/fetch-kindle-library.sh` | 変更 | `fetch-reading` を受け付ける。控えのフォルダ、保存先の写しのフォルダ、記録のファイルの場所、冊数を決めて渡す。冊数の値を確かめる。取得とサインインのロックを取り、取れなければ終了コード 75 で終わる（3.3） |
-| `scripts/kindle-fetch/main.mjs` | 変更 | 入口に `fetch-reading` を足す。制限時間までの残りを数える |
-| `scripts/kindle-fetch/reading-fetch.mjs` | 新規 | 取得の流れ（3.1 の順）。写し合い、位置の取得、控えの書き出し、取得の後の記録を、順に動かす。ブラウザ、時計、待ち方は、引数で受け取る |
+| `scripts/kindle-fetch/main.mjs` | 変更 | 入口に `fetch-reading` を足す。ブラウザ、時計、待ち方を作って、取得の流れに渡す |
+| `scripts/kindle-fetch/reading-fetch.mjs` | 新規 | 取得の流れ（3.1 の順）。写し合い、位置の取得、控えの書き出し、取得の後の記録を、順に動かす。制限時間までの残りを数える。ブラウザ、時計、待ち方は、引数で受け取る |
 | `scripts/kindle-fetch/options.mjs` | 変更 | `fetch-reading` と、その引数（`--reading-log-dir`、`--reading-log-mirror-dir`、`--reading-book-count`）を読む |
 | `scripts/kindle-fetch/reading-page.mjs` | 新規 | Kindle for Web の一覧を開く、サインインを見分ける、「最近の順」と本の画面の HTML を画面の中から受け取る、読書インサイトの読んだ日を読む。ページと、開く先のサイトを受け取る |
 | `scripts/kindle-fetch/reading-data.mjs` | 新規 | 「最近の順」の応答の読み取り、HTML からの位置の読み取り、読んだ日の読み取り。ブラウザは使わない |
 | `scripts/kindle-fetch/reading-record.mjs` | 新規 | 前の控えから、本ごとの、いちばん新しい位置を読む、取得の ID を作る、控えと、取得の後の記録を書く、全期間の読んだ日を書くかを決める、結果を記録する |
 | `scripts/kindle-fetch/reading-log-mirror.mjs` | 新規 | この PC の中の控えのフォルダと、保存先の写しを比べて、片方にしかないファイルを写す |
 | `scripts/kindle-fetch/json-file.mjs` | 変更 | 同じ名前のファイルがあれば書かない書き出しを足す |
-| `scripts/kindle-fetch/errors.mjs` | 変更 | 同じ名前の控えがもうある失敗を表す例外を足す |
+| `scripts/kindle-fetch/errors.mjs` | 変更 | 同じ名前の控えがもうある失敗、どの本の位置も読めなかった失敗、Slack へ送れなかった失敗を表す例外を足す |
 | `js/domain/reading-log.js` | 新規 | 控えと、取得の後の記録の形。位置を取得するのを、どの本でやめるかの決まり。読んで確かめる、ファイルの名前と、日時・取得の ID を対応させる、控えを並べる、読んだ日の範囲を決める |
 | `js/domain/reading-fetch-status.js` | 新規 | 取得の結果の記録の形 |
-| `js/domain/errors.js` | 変更 | 控え・取得の後の記録・取得の結果の記録の、形の誤りを表す例外を足す |
+| `js/domain/errors.js` | 変更 | 控え・取得の後の記録・取得の結果の記録・知らせの控えの、形の誤りを表す例外を足す |
 | `.gitignore`、`.env.example` | 変更 | `data/reading-log`、`data/reading-fetch-status.json`、`data/kindle-fetch.lock` を管理外にする。`KINDLE_READING_BOOK_COUNT` を足す |
 
 `KINDLE_READING_BOOK_COUNT` は、`.env.example` のほかに、README の設定の説明と、`scripts/fetch-kindle-library.sh` の先頭の説明にも書く。
