@@ -83,6 +83,7 @@ Cookie をスクリプトの側に取り出さない（R-秘密-2）。問い合
 | `kindle-fetch/errors.mjs` | 失敗を表す例外 | 使わない |
 | `kindle-fetch/ownership-data.mjs` | 問い合わせの内容、応答の読み取り、ページ送り | 使わない |
 | `kindle-fetch/fetch-record.mjs` | 一覧の書き出しと、成功・失敗の記録 | 使わない |
+| `kindle-fetch/manga-flags.mjs` | Amazon が漫画としているかの値を、Kindle for Web の本の一覧から集めて、書き出す本に付ける（[bookshelf-auto-assign の設計](../bookshelf-auto-assign/design.md) の 9） | 問い合わせの関数を受け取る |
 | `kindle-fetch/json-file.mjs` | JSON のファイルの書き出し（別名で書いてから置き換える） | 使わない |
 | `kindle-fetch/time-limit.mjs` | 終わらないかもしれない処理に、制限時間を付ける | 使わない |
 | `kindle-fetch/sign-in-on-demand.mjs` | サインインが要ると分かったときに、サインインを待ってから、取得をやり直す | 取得とサインインの関数を受け取る |
@@ -116,8 +117,12 @@ E2E テストでは、この PC に立てた代わりのサーバーを渡して
 Node.js のスクリプトが書くときも、アプリが読むときも、同じモジュールを使う。
 
 ```json
-{ "attemptedAt": "2026-12-24T04:00:00.000Z", "succeeded": false, "bookCount": null, "errorMessage": "…" }
+{ "attemptedAt": "2026-12-24T04:00:00.000Z", "succeeded": false, "bookCount": null, "errorMessage": "…", "notices": [] }
 ```
+
+`notices` は、成功した取得の中で、できなかったことの知らせである（Amazon が漫画としているかの値を、受け取れなかったとき。
+[bookshelf-auto-assign の設計](../bookshelf-auto-assign/design.md) の 9）。アプリは、成功の記録の知らせも、画面の上の知らせに出す。
+`notices` のない記録は、知らせなしとして読む。
 
 記録は取得のたびに書き換わり、残す価値がないので、同期フォルダではなく `data/` に置く。
 Node.js の側で記録を書けない失敗（`node` や `timeout` コマンドが見つからない、`node` が古い、引数の誤り、制限時間の設定の誤り、
@@ -173,6 +178,9 @@ Node.js の側で記録を書けない失敗（`node` や `timeout` コマンド
 記録の冊数と読んだ一覧の冊数が違う（古いファイルを読んでいる）ときも、知らせに出す（R-失敗-4）。
 取得は成功し続けるのに、新しい本がいつまでも入らない、という状態に気づけるようにするためである。
 冊数が同じ古い一覧は、見分けられない。
+
+蔵書にもうある本は、一覧から書き換えない。ただし、Amazon が漫画としているかの値（`mangaOrComic`）だけは、一覧の値と違えば書き換え、
+写した冊数を知らせに出す（[bookshelf-auto-assign の設計](../bookshelf-auto-assign/design.md) の 9）。
 
 ## 4. 今すぐ取得
 
