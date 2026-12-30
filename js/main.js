@@ -176,7 +176,8 @@ function createBookViews(parts) {
 }
 
 /**
- * 本棚の管理画面、自動の振り分けの画面、本棚の一覧、本棚の選択欄、本棚への追加と削除を作り、本棚や蔵書が変わったら選択欄を作り直すようにする。
+ * 本棚の管理画面、自動の振り分けの画面、本棚の一覧、本棚の選択欄、本棚への追加と削除を作り、本棚や蔵書が変わったら選択欄を作り直し、
+ * どの本棚にも入っていない本の一覧を出していれば、本棚の変化を一覧に反映するようにする。
  * 前提: createBookViews を呼び終えていること。
  * @param {AppParts} parts
  */
@@ -222,7 +223,7 @@ function createBookshelfViews(parts) {
         if (isBookshelvesChanged || snapshot.library !== previous.library) {
             parts.bookshelfSelectorView.render();
         }
-        // 本棚に入れた本を、その場で一覧から消す。続けて次の本を分けられるように、ページは変えない
+        // 本棚の中身の変化を、その場で一覧に反映する（入れた本は消え、外した本は出る）。続けて次の本を分けられるように、ページは変えない
         if (isBookshelvesChanged && parts.bookListView.currentBookshelfId === UNSHELVED_BOOKS_BOOKSHELF_ID) {
             parts.bookListView.refreshKeepingPage();
         }

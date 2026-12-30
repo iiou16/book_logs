@@ -332,7 +332,7 @@ function moveBookInOrder(order, bookId, targetBookId) {
 /**
  * 本棚の、手で並べた順を書き換える。
  * @param {UserData} userData
- * @param {string} bookshelfId - 本棚の ID。全ての本の並び順なら 'all'
+ * @param {string} bookshelfId - 本棚の ID。全ての本の並び順なら 'all'、どの本棚にも入っていない本の並び順なら 'unshelved'
  * @param {string[]} order - 新しい並び順
  * @returns {UserData}
  */
