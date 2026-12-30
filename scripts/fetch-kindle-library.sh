@@ -1,7 +1,7 @@
 #!/bin/bash
 # Kindle の購入済みの本の一覧を Amazon から取得し、kindle.json として保存する。
 # アプリは起動時に data/kindle.json を読み、新しい本を蔵書に足す。
-# fetch-reading は、Kindle の読んだ位置を取得し、控えを data/reading-log/ に足す。毎日 1 回動かして、読書の履歴の元にする。
+# fetch-reading は、Kindle の読んだ位置を取得し、控えを data/reading-log/ に足す。毎日 1 回動かすことを想定していて、控えが、読書の履歴の元になる。
 # 画面の「Kindle を今すぐ取得」のボタンが押されたときは、ローカルサーバーが fetch --sign-in-if-needed で呼ぶ。
 #
 # 使い方:
@@ -21,10 +21,12 @@
 #
 # fetch は、全体（ブラウザの起動から終了まで。サインインを待つ時間も含む）が KINDLE_FETCH_TIME_LIMIT_SECONDS 秒のうちに
 # 終わらなければ、失敗を記録し、起動したブラウザを止めて、終了コード 1 で終わる。fetch-reading にも、同じ制限時間がかかる
-# （位置の控えを書いた後に時間が足りなくなったときは、失敗にしない）。login には、この制限時間はかからない
+# （位置の控えを書いた後に時間が足りなくなったときは、失敗にしない。ただし、下の、外から止めたときは、控えを保存できていても、失敗を記録する）。
+# fetch-reading は、70 秒より短いと、1 冊も問い合わせずに時間切れになる。login には、この制限時間はかからない
 # （値が正しいかは、設定の誤りに早く気づけるように、login でも確かめる）。
 # 取得のプロセスそのものが固まって、自分では終われないとき（同期フォルダの読み書きが返らない、など）は、
-# 制限時間の少し後に、このスクリプトが外から止めて、失敗を記録する
+# 制限時間の少し後に、このスクリプトが外から止めて、失敗を記録する。
+# 取得のプロセスが、結果を記録せずに失敗で終わったとき（途中で落ちた、など）も、このスクリプトが失敗を記録する
 #
 # 保存するもの:
 #   kindle.json                     本の一覧。BOOKSHELF_DATA_DIR があればその中、なければ data/ に書く
@@ -33,7 +35,7 @@
 #                                   BOOKSHELF_DATA_DIR があれば、その中の reading-log/ にも、同じファイルを写す
 #   data/reading-fetch-status.json  読んだ位置の取得の結果
 #   data/reading-fetch-notify-state.json
-#                                   Slack へ送った知らせの控え（KINDLE_READING_SLACK_WEBHOOK_URL があるときだけ）
+#                                   失敗と、直ったことを、Slack へ知らせるための控え。まだ送れていない知らせも持つ（KINDLE_READING_SLACK_WEBHOOK_URL が正しいときだけ）
 #
 # .env の項目（環境変数で指定すれば .env より優先される）:
 #   BOOKSHELF_DATA_DIR   個人データの保存先
@@ -110,10 +112,13 @@ if ! command -v flock >/dev/null 2>&1; then
     echo "❌ flock コマンドが見つかりません。util-linux を入れてください" >&2
     exit "$EXIT_CODE_LOCK_UNAVAILABLE"
 fi
-mkdir -p data
 # ロックのファイルは、開いたまま、この後に起動する node に引き継ぐ。このシェルだけが止められて、node が残ったときに、
-# 次の取得が始まって、残ったほうと記録を書き合わないようにするためである。node が起動するブラウザには、引き継がれない
-exec 9>"$LOCK_FILE"
+# 次の取得が始まって、残ったほうと記録を書き合わないようにするためである。node が起動するブラウザには、引き継がれない。
+# 開けないときも、ロックを持たないので、何も記録せずに終わる
+if ! mkdir -p data || ! { exec 9>"$LOCK_FILE"; } 2>/dev/null; then
+    echo "❌ $LOCK_FILE を開けません。data フォルダに書き込めるかと、同じ名前のフォルダがないかを確かめてください" >&2
+    exit "$EXIT_CODE_LOCK_UNAVAILABLE"
+fi
 LOCK_STATUS=0
 flock --nonblock --conflict-exit-code "$EXIT_CODE_BUSY" 9 || LOCK_STATUS=$?
 if [ "$LOCK_STATUS" -eq "$EXIT_CODE_BUSY" ]; then
@@ -133,12 +138,14 @@ notify_reading_fetch() {
     if [ "$NOTIFY_ENABLED" = true ] && command -v "$NODE_BIN" >/dev/null 2>&1; then
         KINDLE_READING_SLACK_WEBHOOK_URL="$SLACK_WEBHOOK_URL" "$NODE_BIN" scripts/kindle-fetch/notify-reading-fetch.mjs \
             --status-file "$STATUS_FILE" --state-file "$NOTIFY_STATE_FILE" "$@" || true
+    else
+        echo "⚠️ node が見つからないので、Slack へ知らせられません" >&2
     fi
 }
 if [ "$IS_READING" = true ] && [[ "$SLACK_WEBHOOK_URL" =~ $SLACK_WEBHOOK_URL_PATTERN ]]; then
     NOTIFY_ENABLED=true
     # 前の取得が、結果を記録した後、知らせの控えに足す前に止まっていたら、今回の取得が記録を書き換える前に、ここで足す。
-    # ここでは送らない。今回の結果が出る前に送ると、前の失敗だけを見て「続いている」を送ることになる
+    # ここでは送らない。今回の結果が出る前に送ると、今回で直っているかもしれない、前の失敗を知らせることになる
     notify_reading_fetch
     trap 'EXIT_STATUS=$?; notify_reading_fetch --deliver; exit "$EXIT_STATUS"' EXIT
 fi
@@ -214,6 +221,14 @@ if [ "$IS_READING" = true ]; then
     fi
 fi
 
+# 結果の記録の中身の目印。node が記録を書いたかを、起動の前後で比べるのに使う（記録は、取得を始めた日時を持つので、書けば変わる）
+status_fingerprint() {
+    if [ -f "$STATUS_FILE" ]; then
+        cksum < "$STATUS_FILE"
+    fi
+}
+STATUS_FINGERPRINT_BEFORE="$(status_fingerprint)"
+
 EXIT_CODE=0
 if [ "$IS_LOGIN" = true ]; then
     "$NODE_BIN" "${NODE_ARGUMENTS[@]}" || EXIT_CODE=$?
@@ -239,5 +254,9 @@ fi
 # 引数の誤りは、node の側では記録の場所が分からないことがあるので、ここで記録する
 if [ "$EXIT_CODE" -eq "$EXIT_CODE_INVALID_ARGUMENTS" ]; then
     record_failure "スクリプトの引数が正しくありません。login・fetch・fetch-reading のどれかを指定しているかを確かめてください"
+elif [ "$EXIT_CODE" -ne 0 ] && [ "$(status_fingerprint)" = "$STATUS_FINGERPRINT_BEFORE" ]; then
+    # node が、結果を記録せずに終わった（途中で落ちた、モジュールを読み込めない、記録を書けない、など）。
+    # 前の取得の成功の記録が残ったままだと、失敗に気づけず、知らせも送られないので、ここで記録する
+    record_failure "${FETCH_LABEL}のスクリプトが、結果を記録せずに、失敗で終わりました。サーバーかタイマーの表示（journalctl など）で、理由を確かめてください"
 fi
 exit "$EXIT_CODE"

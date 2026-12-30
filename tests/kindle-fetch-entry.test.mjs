@@ -216,9 +216,37 @@ describe('scripts/fetch-kindle-library.sh', () => {
 
     test('スクリプトが引数の誤り以外で失敗したら、同じ終了コードで終わり、スクリプトが書いた記録を書き換えない', t => {
         const root = createScriptCopy(t);
-        const { nodeBin } = createFakeNode(root, { versionCheckExitCode: 0, exitCode: 1 });
+        const nodeBin = path.join(root, 'recording-then-failing-node');
+        const writtenStatus = '{"attemptedAt":"2026-12-30T15:30:02.000Z","succeeded":false,"bookCount":null,"errorMessage":"スクリプトが書いた理由"}';
+        fs.writeFileSync(nodeBin, `#!/bin/bash\nif [ "$1" = "-e" ]; then exit 0; fi\nprintf '%s' '${writtenStatus}' > ${STATUS_FILE}\nexit 1\n`, { mode: 0o755 });
 
         const result = runShellEntry(root, ['fetch'], { KINDLE_NODE_BIN: nodeBin });
+
+        assert.equal(result.status, 1);
+        assert.equal(fs.readFileSync(path.join(root, STATUS_FILE), 'utf8'), writtenStatus);
+    });
+
+    for (const [command, statusFile] of [['fetch', STATUS_FILE], ['fetch-reading', READING_STATUS_FILE]]) {
+        test(`${command} のスクリプトが、結果を記録せずに失敗で終わったら（途中で落ちた、など）、前の成功の記録を残さずに、失敗を記録する`, t => {
+            const root = createScriptCopy(t);
+            fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+            fs.writeFileSync(path.join(root, statusFile), '{"attemptedAt":"2026-12-29T15:30:02.000Z","captureId":"3f9a1c2e","succeeded":true,"bookCount":2,"errorMessage":null,"notices":[]}');
+            const { nodeBin } = createFakeNode(root, { versionCheckExitCode: 0, exitCode: 134 });
+
+            const result = runShellEntry(root, [command], { KINDLE_NODE_BIN: nodeBin });
+
+            assert.equal(result.status, 134);
+            const status = JSON.parse(fs.readFileSync(path.join(root, statusFile), 'utf8'));
+            assert.equal(status.succeeded, false);
+            assert.match(status.errorMessage, /結果を記録せずに、失敗で終わりました/);
+        });
+    }
+
+    test('login のスクリプトが失敗で終わっても、取得の記録は書かない', t => {
+        const root = createScriptCopy(t);
+        const { nodeBin } = createFakeNode(root, { versionCheckExitCode: 0, exitCode: 1 });
+
+        const result = runShellEntry(root, ['login'], { KINDLE_NODE_BIN: nodeBin });
 
         assert.equal(result.status, 1);
         assert.equal(fs.existsSync(path.join(root, STATUS_FILE)), false);
@@ -300,6 +328,18 @@ describe('scripts/fetch-kindle-library.sh: 取得とサインインのロック'
         assert.equal(result.status, EXIT_CODE_LOCK_UNAVAILABLE);
         assert.match(result.stderr, /ロックできません（flock の終了コード 1）/);
         assert.doesNotMatch(result.stderr, /ほかの取得かサインインの途中/);
+        assert.equal(fs.existsSync(path.join(root, READING_STATUS_FILE)), false);
+    });
+
+    test('ロックのファイルを開けなければ、何も記録せずに、終了コード 69 で終わる', t => {
+        const root = createScriptCopy(t);
+        // ロックのファイルのはずの場所に、フォルダがある
+        fs.mkdirSync(path.join(root, LOCK_FILE), { recursive: true });
+
+        const result = runShellEntry(root, ['fetch-reading'], { KINDLE_NODE_BIN: '/nonexistent/node' });
+
+        assert.equal(result.status, EXIT_CODE_LOCK_UNAVAILABLE);
+        assert.match(result.stderr, /kindle-fetch\.lock を開けません/);
         assert.equal(fs.existsSync(path.join(root, READING_STATUS_FILE)), false);
     });
 
