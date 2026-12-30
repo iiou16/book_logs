@@ -1,8 +1,9 @@
-// サーバーに、Kindle の購入済みの本の一覧を取得させる
+// サーバーに、Kindle の購入済みの本の一覧か、読書の記録（読んだ位置の控え）を取得させる
 import { KindleFetchRequestError, ServerRequestError } from './errors.js';
 import { requestServerApi } from './server-api.js';
 
 const KINDLE_FETCH_API_PATH = 'api/kindle-fetch';
+const READING_FETCH_API_PATH = 'api/reading-fetch';
 
 /**
  * サーバーが取得を終えた結果。
@@ -23,11 +24,35 @@ const KINDLE_FETCH_API_PATH = 'api/kindle-fetch';
  *     ほかの端末からの求め）、取得のスクリプトを起動できなかったとき、応答を受け取れないか、読める形でないとき。理由をメッセージに持つ。
  *     応答を受け取れなかったときは、サーバーの側で取得が始まっていることもある
  */
-async function requestKindleFetch(fetchFunction) {
+function requestKindleFetch(fetchFunction) {
+    return requestFetch(fetchFunction, KINDLE_FETCH_API_PATH);
+}
+
+/**
+ * サーバーに読書の記録（読んだ位置の控え）を取得させ、取得が終わるまで待つ。
+ *
+ * 控え（data/reading-log/）と、成功か失敗かの記録（data/reading-fetch-status.json）は、サーバーの側がファイルに書く。
+ *
+ * @param {(url: string, init: RequestInit) => Promise<Response>} fetchFunction - 要求を送る関数。ブラウザでは fetch を包んで渡す
+ * @returns {Promise<KindleFetchOutcome>} サーバーが取得を終えた結果
+ * @throws {KindleFetchRequestError} requestKindleFetch と同じ
+ */
+function requestReadingFetch(fetchFunction) {
+    return requestFetch(fetchFunction, READING_FETCH_API_PATH);
+}
+
+/**
+ * サーバーに取得させ、終わるまで待って、答えを読む。
+ * @param {(url: string, init: RequestInit) => Promise<Response>} fetchFunction
+ * @param {string} path - 取得を始める API の場所
+ * @returns {Promise<KindleFetchOutcome>}
+ * @throws {KindleFetchRequestError} requestKindleFetch と同じ
+ */
+async function requestFetch(fetchFunction, path) {
     let payload;
     try {
         // 本文は空のオブジェクトにする。サーバーは、ほかのサイトのページが送れない、JSON の本文を持つ要求だけを受け付ける
-        payload = await requestServerApi(fetchFunction, { method: 'POST', path: KINDLE_FETCH_API_PATH, body: {} });
+        payload = await requestServerApi(fetchFunction, { method: 'POST', path, body: {} });
     } catch (error) {
         if (!(error instanceof ServerRequestError)) {
             throw error;
@@ -44,4 +69,4 @@ async function requestKindleFetch(fetchFunction) {
     return { succeeded: payload.succeeded, startedAt };
 }
 
-export { requestKindleFetch };
+export { requestKindleFetch, requestReadingFetch };

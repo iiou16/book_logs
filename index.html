@@ -113,6 +113,7 @@
                             <button id="add-book-manually" class="btn btn-secondary">➕ 手動追加</button>
                             <button id="import-kindle" class="btn btn-secondary">📥 Kindleインポート</button>
                             <button id="fetch-kindle-now" class="btn btn-secondary" disabled>🔄 Kindle を今すぐ取得</button>
+                            <button id="fetch-reading-now" class="btn btn-secondary" disabled>📖 読書の記録を今すぐ取得</button>
                             <button id="export-unified" class="btn btn-secondary">💾 データエクスポート</button>
                             <button id="export-settings" class="btn btn-secondary">⚙️ 設定エクスポート</button>
                             <button id="sync-from-server" class="btn btn-secondary">🔄 サーバーデータを適用</button>
@@ -134,6 +135,11 @@
                 <div class="notice-banner" id="kindle-auto-import-notice" style="display: none;">
                     <ul id="kindle-auto-import-messages"></ul>
                     <button id="kindle-auto-import-notice-close" class="btn btn-secondary" aria-label="知らせを閉じる">✕</button>
+                </div>
+
+                <div class="notice-banner" id="reading-fetch-notice" style="display: none;">
+                    <ul id="reading-fetch-messages"></ul>
+                    <button id="reading-fetch-notice-close" class="btn btn-secondary" aria-label="読書の記録の知らせを閉じる">✕</button>
                 </div>
 
                 <div class="loading" id="loading">
