@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBookUpdates, findBookEditProblemOrNull } from '../js/ui/book-edit-form.js';
+import { buildBookUpdates, findBookEditProblemOrNull, toDateInputValue } from '../js/ui/book-edit-form.js';
 
 const CURRENT_BOOK_ID = 'B000000001';
 /** 2020-01-02 の、0 時ちょうどでない時刻（UTC） */
@@ -44,7 +44,31 @@ describe('findBookEditProblemOrNull', () => {
     }
 });
 
+describe('toDateInputValue', () => {
+    test('購入日を、UTC での日付にする', () => {
+        assert.equal(toDateInputValue(CURRENT_ACQUIRED_TIME), '2020-01-02');
+    });
+
+    test('購入日を持たない本と、日時にできない数は、欄を空にする', () => {
+        assert.equal(toDateInputValue(undefined), '');
+        assert.equal(toDateInputValue(null), '');
+        assert.equal(toDateInputValue(1e16), '');
+    });
+});
+
 describe('buildBookUpdates', () => {
+    test('購入日を持たない本に、購入日を入れると、その日付を UTC の 0 時として含める', () => {
+        const updates = buildBookUpdates(createValues({ acquiredDate: '2021-03-04' }), { bookId: CURRENT_BOOK_ID, acquiredTime: undefined });
+
+        assert.equal(updates.acquiredTime, Date.UTC(2021, 2, 4));
+    });
+
+    test('購入日を持たない本の、購入日の欄が空のままなら、購入日を含めない', () => {
+        const updates = buildBookUpdates(createValues({ acquiredDate: '' }), { bookId: CURRENT_BOOK_ID, acquiredTime: undefined });
+
+        assert.equal('acquiredTime' in updates, false);
+    });
+
     test('商品コードを変えないときは、bookId を含めず、表紙をオリジナル商品コードの画像にする', () => {
         assert.deepEqual(buildBookUpdates(createValues(), CURRENT_BOOK), {
             title: '本',

@@ -1,10 +1,7 @@
 /**
  * 本の詳細画面の、本の情報を書き換える欄の読み取りと確かめ。
  */
-import { buildAmazonCoverImageUrl } from '../domain/book.js';
-
-/** 著者の欄を空にして保存したときに入れる著者 */
-const UNKNOWN_AUTHORS_LABEL = '著者未設定';
+import { UNSET_AUTHORS, buildAmazonCoverImageUrl } from '../domain/book.js';
 
 /**
  * 編集欄に入っている値。どれも前後の空白を除いてある。
@@ -18,11 +15,13 @@ const UNKNOWN_AUTHORS_LABEL = '著者未設定';
 
 /**
  * 時刻を、購入日の入力欄（type="date"）に入れる形にする。
- * @param {number} time - 1970 年からのミリ秒
- * @returns {string} UTC での日付。YYYY-MM-DD
+ * @param {number|null|undefined} time - 1970 年からのミリ秒。購入日を持たない本は、有限の数でない値（undefined や null）
+ * @returns {string} UTC での日付。YYYY-MM-DD。購入日を持たないか、日時にできない数のときは、欄を空にする空文字列
  */
 function toDateInputValue(time) {
-    return new Date(time).toISOString().split('T')[0];
+    const date = new Date(time);
+    // 購入日を持たない本も、詳細を開いて、購入日を入れられるようにする
+    return !Number.isFinite(time) || Number.isNaN(date.getTime()) ? '' : date.toISOString().split('T')[0];
 }
 
 /**
@@ -75,13 +74,13 @@ function findBookEditProblemOrNull(values, { currentBookId, isValidBookId, hasBo
  * 変えていないのに書き換えると、取り込んだときの時刻が失われるためである。
  *
  * @param {BookEditValues} values - findBookEditProblemOrNull が null を返した値
- * @param {{bookId: string, acquiredTime: number}} currentBook - 書き換える前の本
+ * @param {{bookId: string, acquiredTime: number|null|undefined}} currentBook - 書き換える前の本
  * @returns {Object} LibrarySession.updateBook に渡す項目。updatedBookId が undefined なら、その項目を消す
  */
 function buildBookUpdates(values, currentBook) {
     const updates = {
         title: values.title,
-        authors: values.authors === '' ? UNKNOWN_AUTHORS_LABEL : values.authors,
+        authors: values.authors === '' ? UNSET_AUTHORS : values.authors,
         updatedBookId: values.updatedBookId === '' ? undefined : values.updatedBookId,
         productImage: buildAmazonCoverImageUrl(values.updatedBookId === '' ? values.bookId : values.updatedBookId)
     };
