@@ -53,7 +53,7 @@ class KindleAutoImportView {
     }
 
     /**
-     * 新しい本を蔵書に足し、取り込んだ冊数と、取得や読み込みの失敗を知らせる。知らせることがなければ、何も出さない。
+     * 新しい本を蔵書に足し、取り込んだ冊数、漫画かどうかの値を写した冊数、取得や読み込みの失敗を知らせる。知らせることがなければ、何も出さない。
      * 終わったら、成功でも失敗でも、知らせの欄の data-auto-import を done にする。
      * @param {Date|null} failedFetchStartedAtOrNull - 直前の取得が失敗したと分かっているときに、その取得を始めた時刻
      *     （取得の記録を書く PC の時計で測ったもの）。記録がその失敗のものでなければ、理由が記録されていないことも知らせる。
@@ -133,7 +133,7 @@ class KindleAutoImportView {
      * 取得した一覧がアプリに届いていないと、取得は成功し続けるのに、新しい本がいつまでも入らないためである。
      *
      * @param {import('../domain/kindle-fetch-status.js').KindleFetchStatus|null} statusOrNull - 最後に取得を試みた結果。なければ null
-     * @returns {Promise<string[]>} 知らせる文。足した本がなく、知らせる失敗もなければ空
+     * @returns {Promise<string[]>} 知らせる文。足した本も、漫画かどうかの値を写した本もなく、知らせる失敗もなければ空
      */
     async importNewBooks(statusOrNull) {
         const succeededStatusOrNull = statusOrNull !== null && statusOrNull.succeeded ? statusOrNull : null;

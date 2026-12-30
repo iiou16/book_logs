@@ -18,7 +18,7 @@ const KINDLE_IMPORT_SOURCE = 'kindle_import';
  * 蔵書の本は、足した後は一覧から書き換えないので、足した後に一覧に入った値は、ここで選ばないと届かない。
  * 一覧に値のない本（Amazon から値を受け取れていない本）は、蔵書の値を残す。
  *
- * @param {readonly import('./book.js').BookRecord[]} kindleBooks - 取得した一覧の本。同じ ID の本が重なっていれば、先のものを使う
+ * @param {readonly import('./book.js').BookRecord[]} kindleBooks - 取得した一覧の本。同じ ID の本が重なっていれば、値を持つもののうち、先のものを使う
  * @param {readonly import('./book.js').BookRecord[]} libraryBooks
  * @returns {{bookId: string, mangaOrComic: boolean}[]}
  */

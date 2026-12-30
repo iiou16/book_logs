@@ -1,4 +1,4 @@
-// 本 1 冊のデータの形。本の項目は、このファイルの BOOK_FIELDS にだけ並べる
+// 本 1 冊のデータの形。どの本も持つ項目は、このファイルの BOOK_FIELDS にだけ並べる。あるときだけ付く項目（updatedBookId、mangaOrComic）は、個別に扱う
 import { InvalidBookRecordError } from './errors.js';
 
 /**
@@ -15,7 +15,7 @@ import { InvalidBookRecordError } from './errors.js';
  * @property {boolean} [mangaOrComic] - Amazon が、漫画としている本か。Amazon から値を受け取れた本にだけ付く
  */
 
-/** bookId と updatedBookId のほかに、本が持つ項目。値はそのまま写す */
+/** bookId、updatedBookId、mangaOrComic のほかに、本が持つ項目。値はそのまま写す */
 const BOOK_FIELDS = Object.freeze([
     'title',
     'authors',
@@ -32,11 +32,11 @@ const TEXT_FIELDS = Object.freeze(['title', 'authors']);
 /**
  * 保存済みのデータや取り込んだデータから、本 1 冊のデータを作る。
  *
- * BOOK_FIELDS にない項目は写さない。古い形式の項目名（asin、updatedAsin）は、今の項目名に読み替える。
+ * BOOK_FIELDS と、updatedBookId、mangaOrComic のほかの項目は写さない。古い形式の項目名（asin、updatedAsin）は、今の項目名に読み替える。
  * 元のデータにない項目は undefined のままにする。項目の値は、画面に文字として出すタイトルと著者と、
  * 振り分けの決まりが真偽として読む mangaOrComic だけを確かめる。
  *
- * @param {Object} source - 本のデータ。bookId（古い形式では asin）のほか、BOOK_FIELDS の項目を持つ
+ * @param {Object} source - 本のデータ。bookId（古い形式では asin）のほか、BOOK_FIELDS の項目と、あれば updatedBookId、mangaOrComic を持つ
  * @param {string|null} fallbackBookId - source に bookId も asin もないときに使う ID。
  *     蔵書ファイルのように、本の ID をキーにして本を持つ形式のためにある。使わないなら null
  * @returns {BookRecord}

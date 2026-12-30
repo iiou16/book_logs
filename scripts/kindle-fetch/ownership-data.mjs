@@ -5,7 +5,7 @@ import { KindleResponseFormatError } from './errors.mjs';
 const BATCH_SIZE = 100;
 
 /**
- * 書き出すファイル（kindle.json）の本 1 冊。Kindle Bookshelf Exporter が書き出す JSON と同じ項目にして、
+ * 書き出すファイル（kindle.json）の本 1 冊。Kindle Bookshelf Exporter が書き出す JSON の項目に、mangaOrComic を足した形にして、
  * アプリの「Kindleインポート」でも読めるようにする。
  * @typedef {Object} KindleFileEntry
  * @property {string} title
@@ -15,7 +15,7 @@ const BATCH_SIZE = 100;
  * @property {string} asin
  * @property {*} productImage - Amazon が返した表紙画像の URL。そのまま写す
  * @property {boolean|null} [mangaOrComic] - Amazon が、漫画としている本か。Kindle for Web の本の一覧から受け取って、後から付ける
- *     （manga-flags.mjs）。その一覧になかった本は null。まだ探していない本は、項目を持たない
+ *     （manga-flags.mjs）。その一覧になかった本は null。まだ探していない本と、途中で失敗して探し終えられなかった本は、項目を持たない
  */
 
 /**

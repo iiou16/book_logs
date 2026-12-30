@@ -25,7 +25,7 @@ const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 /**
  * 「最近の順」の問い合わせの応答を、JSON として読み、本の並びを確かめる。
  * @param {string} responseText - 応答の本文
- * @returns {{itemsList: {asin: string}[], paginationToken?: *}} 応答のオブジェクト
+ * @returns {{itemsList: {asin: string, mangaOrComicAsin?: *}[], paginationToken?: *}} 応答のオブジェクト
  * @throws {KindleResponseFormatError} JSON として読めないとき、itemsList が配列でないとき、asin のない本があるとき。
  *     応答の本文は、メッセージに入れない
  */
