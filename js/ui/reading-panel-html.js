@@ -1,5 +1,5 @@
 /**
- * カレンダーの横のパネルの HTML。その日の一覧と、履歴を直す操作（日付を決める、読了を付ける・外す、取り消す・戻す、直しを消す）を出す。
+ * カレンダーの横のパネルの HTML。その日の一覧（読書の履歴と、買った本）と、履歴を直す操作（日付を決める、読了を付ける・外す、取り消す・戻す、直しを消す）を出す。
  * 履歴を一から足す操作は、置かない。
  */
 import { formatDayLabel } from '../domain/calendar-grid.js';
@@ -15,6 +15,15 @@ import { OPENED_LABEL, renderBookSummary, renderFinishedBadgeOrNull } from './re
  * @property {string[]} periodDays - 読んだ日付に選べる日（履歴の期間にかかる日付。古い順）
  * @property {boolean} isCorrected - 手での直しが、保存されているか（日付が期間にかからなくなって、履歴に重なっていない直しも含む）
  * @property {boolean} isDismissed - 取り消した履歴か
+ */
+
+/**
+ * パネルに出すもの。
+ * @typedef {Object} PanelContent
+ * @property {string} title
+ * @property {string} emptyText - sections のどのまとまりにも項目がないときに出す文
+ * @property {PanelSection[]} sections - 主なまとまり
+ * @property {PanelSection[]} supplements - 主なまとまりの後に添えるまとまり。項目があっても、emptyText は消えない
  */
 
 /**
@@ -99,6 +108,15 @@ function renderEntryItem(panelEntry) {
 }
 
 /**
+ * その日に買った本 1 冊を組み立てる。直す操作は、ない。
+ * @param {import('./reading-calendar-html.js').BookDescription} book
+ * @returns {import('./html.js').SafeHtml} li 要素
+ */
+function renderPurchaseItem(book) {
+    return html`<li class="daypanel__item" data-purchased-book-id="${book.bookId}">${renderPanelBook(book)}</li>`;
+}
+
+/**
  * @param {import('../domain/reading-corrections.js').ReadingCorrection} correction
  * @returns {string} 直しの中身の説明
  */
@@ -135,21 +153,21 @@ function renderUnmatchedItem({ entryId, correction }, book) {
 
 /**
  * パネルの全体を組み立てる。
- * @param {{title: string, errorMessage: string|null, emptyText: string, sections: PanelSection[]}} content -
- *     errorMessage は、直しを保存できなかった理由。なければ null。emptyText は、どのまとまりにも項目がないときに出す文
+ * @param {PanelContent & {errorMessage: string|null}} content - errorMessage は、直しを保存できなかった理由。なければ null
  * @returns {import('./html.js').SafeHtml}
  */
-function renderPanel({ title, errorMessage, emptyText, sections }) {
-    const filled = sections.filter(section => section.items.length > 0);
+function renderPanel({ title, errorMessage, emptyText, sections, supplements }) {
+    const isFilled = section => section.items.length > 0;
+    const filled = sections.filter(isFilled);
     return html`<div class="daypanel__header">
             <h3 class="daypanel__title">${title}</h3>
             <button type="button" class="btn btn-small" data-action="close-panel" aria-label="閉じる">✕</button>
         </div>
         ${errorMessage === null ? null : html`<p class="daypanel__error" role="alert">⚠️ ${errorMessage}</p>`}
         ${filled.length === 0 ? html`<p class="daypanel__empty">${emptyText}</p>` : null}
-        ${filled.map(section => html`
+        ${[...filled, ...supplements.filter(isFilled)].map(section => html`
             ${section.heading === null ? null : html`<h4 class="daypanel__heading">${section.heading}</h4>`}
             <ul class="daypanel__list">${section.items}</ul>`)}`;
 }
 
-export { renderEntryItem, renderUnmatchedItem, renderPanel };
+export { renderEntryItem, renderPurchaseItem, renderUnmatchedItem, renderPanel };

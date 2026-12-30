@@ -1,17 +1,18 @@
 /**
- * カレンダーの横のパネル。選んだ日の一覧か、月ごとの確かめるもの（日付が決まっていない履歴、取り消した履歴、当てはまらなくなった直し）を出し、
- * 履歴を直す操作を受けて、保存する。
+ * カレンダーの横のパネル。選んだ日の一覧（読書の履歴と、その日に買った本）か、月ごとの確かめるもの
+ * （日付が決まっていない履歴、取り消した履歴、当てはまらなくなった直し）を出し、履歴を直す操作を受けて、保存する。
  */
 import { StoredDataWriteError } from '../adapters/errors.js';
 import { formatDayLabel } from '../domain/calendar-grid.js';
 import { InvalidReadingCorrectionError, ReadingDayOutOfPeriodError } from '../domain/errors.js';
 import { listPeriodDays, readBookIdOfEntryId } from '../domain/reading-history.js';
+import { RECORD_SUBJECT } from '../domain/record-subject.js';
 import { getReadingCorrections } from '../domain/user-data.js';
 import { correctReadingEntry } from '../usecases/reading-history.js';
 import { showMessage } from './dialogs.js';
 import { setHtml } from './html.js';
 import { OPENED_LABEL } from './reading-calendar-html.js';
-import { renderEntryItem, renderPanel, renderUnmatchedItem } from './reading-panel-html.js';
+import { renderEntryItem, renderPanel, renderPurchaseItem, renderUnmatchedItem } from './reading-panel-html.js';
 
 /** 直しを保存できなかったことを表す例外。理由を、パネルに出す */
 const CORRECTION_ERRORS = [ReadingDayOutOfPeriodError, InvalidReadingCorrectionError, StoredDataWriteError];
@@ -31,12 +32,15 @@ const CHANGES_BY_ACTION = Object.freeze({
 /**
  * パネルが描くのに使う、カレンダーのデータ。
  * @typedef {Object} PanelSource
+ * @property {string} subject - カレンダーに出している記録の種類（RECORD_SUBJECT のどれか）
  * @property {ReadonlyMap<string, import('../domain/reading-calendar.js').DayReading>} dayReadings - 日ごとの内訳
+ * @property {ReadonlyMap<string, readonly import('../domain/book.js').BookRecord[]>} dayPurchases - 日ごとの、買った本
  * @property {ReadonlySet<string>} unknownReadDays - どの本かが分からない、読んだ日
  * @property {import('../domain/reading-history.js').ReadingEntry[]} pending - 表示している月の、日付が決まっていない履歴
  * @property {import('../domain/reading-history.js').ReadingEntry[]} dismissed - 表示している月の、取り消した履歴
  * @property {{entryId: string, correction: import('../domain/reading-corrections.js').ReadingCorrection}[]} unmatched - 当てはまらなくなった直し
- * @property {string|null} unavailableReason - 履歴を読めていない理由（読み込みの途中か、読めなかった）。読めていれば null
+ * @property {string|null} unavailableReason - 履歴を読めていない理由（読み込みの途中か、読めなかった）。読めていれば null。
+ *     「買った本」を出しているときは、履歴に頼らないので、いつも null
  */
 
 /**
@@ -124,9 +128,9 @@ class ReadingPanelView {
         const focusedEntryId = focused?.closest('[data-entry-id]')?.dataset.entryId ?? null;
         this.shownEntries = new Map();
         const described = this.describeContent(source);
-        // 履歴を読めていないときに、「記録はありません」と言い切らない
+        // 履歴を読めていないときに、「記録はありません」と言い切らない。買った本は、履歴に頼らないので、そのまま出す
         const content = source.unavailableReason === null
-            ? described : { title: described.title, emptyText: source.unavailableReason, sections: [] };
+            ? described : { ...described, emptyText: source.unavailableReason, sections: [] };
         this.panel.setAttribute('aria-label', content.title);
         setHtml(this.panel, renderPanel({ ...content, errorMessage: this.errorMessage }));
         if (focused !== null) {
@@ -151,14 +155,20 @@ class ReadingPanelView {
 
     /**
      * @param {PanelSource} source
-     * @returns {{title: string, emptyText: string, sections: import('./reading-panel-html.js').PanelSection[]}} 今の種類のパネルに出すもの。
-     *     出す履歴を、shownEntries に控える
+     * @returns {import('./reading-panel-html.js').PanelContent} 今の種類のパネルに出すもの。出す履歴を、shownEntries に控える
      * @throws {Error} パネルの種類が、決めた 4 つのどれでもないとき
      */
     describeContent(source) {
         const items = (entries, isDismissed) => entries.map(entry => this.renderEntry(entry, isDismissed));
         if (this.mode.kind === 'day') {
             const { date } = this.mode;
+            const purchased = (source.dayPurchases.get(date) ?? []).map(book => renderPurchaseItem(this.describeBook(book.bookId)));
+            if (source.subject === RECORD_SUBJECT.bought) {
+                return {
+                    title: `${formatDayLabel(date)}に買った本`, emptyText: 'この日に買った本はありません',
+                    sections: [{ heading: null, items: purchased }], supplements: []
+                };
+            }
             const dayReading = source.dayReadings.get(date) ?? { read: [], opened: [], pending: [] };
             return {
                 title: `${formatDayLabel(date)}の読書`,
@@ -168,19 +178,20 @@ class ReadingPanelView {
                     { heading: null, items: items(dayReading.read, false) },
                     { heading: OPENED_LABEL, items: items(dayReading.opened, false) },
                     { heading: '日付が決まっていない履歴（この日かもしれない）', items: items(dayReading.pending, false) }
-                ]
+                ],
+                supplements: [{ heading: '🛒 この日に買った本', items: purchased }]
             };
         }
         if (this.mode.kind === 'pending') {
             return {
                 title: '日付が決まっていない履歴', emptyText: 'この月に、日付が決まっていない履歴はありません',
-                sections: [{ heading: null, items: items(source.pending, false) }]
+                sections: [{ heading: null, items: items(source.pending, false) }], supplements: []
             };
         }
         if (this.mode.kind === 'dismissed') {
             return {
                 title: '取り消した履歴', emptyText: 'この月に、取り消した履歴はありません',
-                sections: [{ heading: null, items: items(source.dismissed, true) }]
+                sections: [{ heading: null, items: items(source.dismissed, true) }], supplements: []
             };
         }
         if (this.mode.kind === 'unmatched') {
@@ -190,7 +201,8 @@ class ReadingPanelView {
                     heading: null,
                     items: source.unmatched.map(unmatched =>
                         renderUnmatchedItem(unmatched, this.describeBook(readBookIdOfEntryId(unmatched.entryId))))
-                }]
+                }],
+                supplements: []
             };
         }
         throw new Error(`パネルに出すものの種類を、知りません: ${this.mode.kind}`);

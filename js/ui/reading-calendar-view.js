@@ -1,6 +1,7 @@
 /**
- * 読書の履歴を、月のカレンダーで見せる画面。表示している月は、URL の `?month=YYYY-MM` に持つ。
+ * 読書の履歴か、買った本を、月のカレンダーで見せる画面。表示している月は、URL の `?month=YYYY-MM` に、出す記録の種類は、`?records=` に持つ。
  * 本棚の絞り込みは、マスの件数、内訳のカード、横のパネル、月の見出し、読書中の本に、同じように効かせる。当てはまらなくなった直しだけは、絞り込まない。
+ * 買った本は、蔵書の本の購入日から出すので、読書の控えを読めなくても出せる。
  */
 import { DataFileReadError, KindleFileFormatError } from '../adapters/errors.js';
 import {
@@ -11,15 +12,19 @@ import {
     listUnknownReadDays, selectEntriesInMonth, summarizeReadingMonth
 } from '../domain/reading-calendar.js';
 import { BookNotFoundError } from '../domain/errors.js';
+import { groupPurchasesByDay, listPurchases, summarizePurchaseMonth } from '../domain/purchase-history.js';
 import { listInsightReadDays } from '../domain/reading-history.js';
+import { RECORD_SUBJECT } from '../domain/record-subject.js';
 import { assembleReadingHistoryWithoutLog } from '../usecases/reading-history.js';
 import { formatBookshelfLabel } from './bookshelf-label.js';
 import { renderCalendarGrid } from './calendar-grid-html.js';
 import { html, setHtml } from './html.js';
 import {
-    formatMissingBookTitle, renderDayMarksOrNull, renderHoverCard, renderMonthSummary, renderReadingNow
+    formatMissingBookTitle, renderDayMarksOrNull, renderHoverCard, renderMonthSummary, renderPurchaseHoverCard, renderPurchaseMonthSummary,
+    renderReadingNow
 } from './reading-calendar-html.js';
 import { ReadingPanelView } from './reading-panel-view.js';
+import { RecordSubjectToggle } from './record-subject-toggle.js';
 import { readUrlParam, writeUrlParam } from './url-params.js';
 
 const MONTH_PARAM = 'month';
@@ -57,6 +62,14 @@ const UNREADABLE_FILE_ERRORS = [DataFileReadError, KindleFileFormatError];
  * @property {string|null} problem - 控えの読み込みか、履歴の組み立てに失敗した理由。失敗していなければ null
  */
 
+/**
+ * 表示する月と絞り込みに合わせてまとめた、カレンダーに描くもの。
+ * @typedef {import('./reading-panel-view.js').PanelSource & {
+ *     summary: import('../domain/reading-calendar.js').MonthSummary,
+ *     purchaseSummary: import('../domain/purchase-history.js').PurchaseMonthSummary,
+ *     inProgress: import('../domain/reading-history.js').ReadingEntry[]}} CalendarModel
+ */
+
 class ReadingCalendarView {
     /** @param {ReadingCalendarViewDependencies} dependencies */
     constructor(dependencies) {
@@ -83,6 +96,9 @@ class ReadingCalendarView {
             onShowBook: bookId => this.showBook(bookId),
             onChanged: () => this.render()
         });
+        this.subjectToggle = new RecordSubjectToggle({
+            element: document.getElementById('calendar-subject'), onChanged: () => this.renderWithPanelClosed()
+        });
         this.session.subscribe((snapshot, previous) => {
             const isHistoryInputChanged = snapshot.library !== previous.library
                 || snapshot.userData.seriesOverrides !== previous.userData.seriesOverrides
@@ -102,6 +118,7 @@ class ReadingCalendarView {
         document.getElementById('calendar-prev').addEventListener('click', () => this.showMonth(addMonths(this.currentMonth(), -1)));
         document.getElementById('calendar-next').addEventListener('click', () => this.showMonth(addMonths(this.currentMonth(), 1)));
         document.getElementById('calendar-today').addEventListener('click', () => this.showMonth(monthOfDate(this.today())));
+        this.subjectToggle.bindControls();
         this.bookshelfSelect.addEventListener('change', () => this.render());
         this.grid.addEventListener('click', event => {
             const cell = event.target.closest('.cal__cell[data-date]');
@@ -188,9 +205,15 @@ class ReadingCalendarView {
      */
     showMonth(month) {
         writeUrlParam(MONTH_PARAM, formatMonthParam(month), { addHistory: false });
+        this.renderWithPanelClosed();
+    }
+
+    /** 横のパネルを、開いていれば閉じて、描き直す。月か、出す記録の種類を変えると、パネルに出していたものが、合わなくなるためである。 */
+    renderWithPanelClosed() {
         if (this.panelView.mode === null) {
             this.render();
         } else {
+            // 閉じると、パネルの知らせで、描き直される
             this.panelView.close();
         }
     }
@@ -262,14 +285,16 @@ class ReadingCalendarView {
     }
 
     /**
-     * 履歴を、表示する月と絞り込みに合わせて、描くための形にまとめる。
-     * @param {{month: import('../domain/calendar-grid.js').YearMonth, today: string, selection: string}} view -
-     *     表示する月、今日の日付、選んでいる絞り込み
-     * @returns {import('./reading-panel-view.js').PanelSource & {summary: import('../domain/reading-calendar.js').MonthSummary,
-     *     inProgress: import('../domain/reading-history.js').ReadingEntry[]}}
+     * 履歴と、買った本を、表示する月と絞り込みに合わせて、描くための形にまとめる。
+     * @param {{month: import('../domain/calendar-grid.js').YearMonth, today: string, selection: string, subject: string}} view -
+     *     表示する月、今日の日付、選んでいる絞り込み、出す記録の種類
+     * @returns {CalendarModel}
      */
-    buildModel({ month, today, selection }) {
+    buildModel({ month, today, selection, subject }) {
         const matchesBookshelf = createBookshelfMatcher(selection, this.session.userData.bookshelves);
+        const dayPurchases = groupPurchasesByDay(
+            listPurchases(this.session.books, this.toLocalDay).purchases.filter(purchase => matchesBookshelf(purchase.book.bookId))
+        );
         const history = this.records.history ?? { entries: [], dismissedEntries: [], unmatchedCorrections: [] };
         const entries = history.entries.filter(entry => matchesBookshelf(entry.asin));
         const range = monthRange(month);
@@ -279,13 +304,17 @@ class ReadingCalendarView {
             ? listInsightReadDays(this.records.log.followups) : [];
         const unknownReadDays = listUnknownReadDays(insightReadDays, history.entries);
         return {
+            subject,
             dayReadings,
+            dayPurchases,
             unknownReadDays: new Set(unknownReadDays),
             summary: summarizeReadingMonth(dayReadings, unknownReadDays, range),
+            purchaseSummary: summarizePurchaseMonth(dayPurchases, range),
             pending: selectEntriesInMonth(entries.filter(entry => entry.day === null), range),
             dismissed: selectEntriesInMonth(history.dismissedEntries.filter(entry => matchesBookshelf(entry.asin)), range),
             unmatched: history.unmatchedCorrections,
-            unavailableReason: this.describeUnavailableReasonOrNull(),
+            // 買った本は、蔵書の本から出すので、履歴を読めていなくても出せる
+            unavailableReason: subject === RECORD_SUBJECT.bought ? null : this.describeUnavailableReasonOrNull(),
             inProgress: listBooksInProgress(entries, today)
         };
     }
@@ -302,32 +331,46 @@ class ReadingCalendarView {
             return;
         }
         this.renderBookshelfOptions();
-        const model = this.buildModel({ month, today, selection: this.bookshelfSelect.value });
+        this.subjectToggle.render();
+        const model = this.buildModel({ month, today, selection: this.bookshelfSelect.value, subject: this.subjectToggle.subject });
+        const isReading = model.subject === RECORD_SUBJECT.read;
         this.model = model;
         this.hideHoverCard();
         // 控えを読み終えたかを、要素に残す。読み終える前の、空の格子と見分けられるようにする
         this.calendar.dataset.loaded = String(this.records.isLoaded);
         document.getElementById('calendar-month').textContent = formatMonthLabel(month);
         // 履歴を読めていないときに、「0 冊」と言い切らない
-        document.getElementById('calendar-summary').hidden = model.unavailableReason !== null;
+        document.getElementById('calendar-summary').hidden = !isReading || model.unavailableReason !== null;
         setHtml(document.getElementById('calendar-summary'), renderMonthSummary(model.summary));
+        setHtml(document.getElementById('calendar-purchase-summary'), renderPurchaseMonthSummary(model.purchaseSummary));
         setHtml(this.grid, renderCalendarGrid({
             month, today, selectedDay: this.panelView.selectedDay, describeDay: date => this.describeDay(date, model)
         }));
-        this.renderStatus();
-        document.getElementById('calendar-empty').hidden = model.unavailableReason !== null || model.summary.hasAnyRecord;
+        this.renderStatus(isReading);
+        const hasAnyRecord = isReading ? model.summary.hasAnyRecord : model.purchaseSummary.boughtBookCount > 0;
+        document.getElementById('calendar-empty').hidden = model.unavailableReason !== null || hasAnyRecord;
+        document.getElementById('calendar-review').hidden = !isReading;
         this.renderReview(model);
-        this.readingNow.hidden = model.inProgress.length === 0;
+        this.readingNow.hidden = !isReading || model.inProgress.length === 0;
         setHtml(document.getElementById('reading-now-list'), renderReadingNow(model.inProgress, bookId => this.describeBook(bookId)));
         this.panelView.render(model);
     }
 
     /**
      * @param {string} date - YYYY-MM-DD
-     * @param {import('./reading-panel-view.js').PanelSource & {summary: import('../domain/reading-calendar.js').MonthSummary}} model
-     * @returns {import('./calendar-grid-html.js').CalendarDayContent}
+     * @param {CalendarModel} model
+     * @returns {import('./calendar-grid-html.js').CalendarDayContent} 「買った本」を出しているときは、件数と濃さが、その日に買った冊数になる
      */
     describeDay(date, model) {
+        if (model.subject === RECORD_SUBJECT.bought) {
+            const boughtCount = (model.dayPurchases.get(date) ?? []).length;
+            return {
+                count: boughtCount,
+                level: intensityLevel(boughtCount, model.purchaseSummary.maxDayCount),
+                label: `${date} 買った本 ${boughtCount}冊`,
+                marks: null
+            };
+        }
         const dayReading = model.dayReadings.get(date) ?? null;
         const count = dayReading === null ? 0 : countBooks(dayReading.read);
         return {
@@ -338,10 +381,13 @@ class ReadingCalendarView {
         };
     }
 
-    /** 読み込みの途中であること、控えがないこと、読めなかった理由を出す。知らせることがなければ、隠す。 */
-    renderStatus() {
+    /**
+     * 読み込みの途中であること、控えがないこと、読めなかった理由を出す。知らせることがなければ、隠す。
+     * @param {boolean} isReading - 読書の履歴を出しているか。買った本を出しているときは、控えに頼らないので、何も知らせない
+     */
+    renderStatus(isReading) {
         const status = document.getElementById('calendar-status');
-        const message = this.describeUnavailableReasonOrNull() ?? (this.records.log === null ? NO_LOG_MESSAGE : null);
+        const message = isReading ? this.describeUnavailableReasonOrNull() ?? (this.records.log === null ? NO_LOG_MESSAGE : null) : null;
         status.hidden = message === null;
         status.textContent = message ?? '';
     }
@@ -373,7 +419,9 @@ class ReadingCalendarView {
             return;
         }
         this.hoverDate = cell.dataset.date;
-        setHtml(this.hoverCard, renderHoverCard(this.hoverDate, this.model.dayReadings.get(this.hoverDate), bookId => this.describeBook(bookId)));
+        setHtml(this.hoverCard, this.model.subject === RECORD_SUBJECT.bought
+            ? renderPurchaseHoverCard(this.hoverDate, this.model.dayPurchases.get(this.hoverDate).map(book => this.describeBook(book.bookId)))
+            : renderHoverCard(this.hoverDate, this.model.dayReadings.get(this.hoverDate), bookId => this.describeBook(bookId)));
         const cellRect = cell.getBoundingClientRect();
         const calendarRect = this.calendar.getBoundingClientRect();
         // 右端のマスで、カードが枠からはみ出さないように、左の位置を抑える
