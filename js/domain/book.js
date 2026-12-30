@@ -92,6 +92,7 @@ function buildAmazonCoverImageUrl(bookId) {
 const AMAZON_PRODUCT_CODE_PATTERN = /^[A-Z0-9]{10}$/;
 /** Google Books のボリューム ID の形。多くは 12 文字だが、長さに幅があるため、5〜20 文字を認める */
 const GOOGLE_VOLUME_ID_PATTERN = /^[A-Za-z0-9_-]{5,20}$/;
+/** 利用者が著者を入れずに足した本の、著者名の代わりに持つ文 */
 const UNSET_AUTHORS = '著者未設定';
 
 /**
@@ -166,6 +167,6 @@ function createKindleImportRecord(book, importedAt) {
 }
 
 export {
-    BOOK_FIELDS, createBookRecord, buildAmazonCoverImageUrl, isAmazonProductCode, isGoogleVolumeId,
+    BOOK_FIELDS, UNSET_AUTHORS, createBookRecord, buildAmazonCoverImageUrl, isAmazonProductCode, isGoogleVolumeId,
     createManualBookRecord, createGoogleBookRecord, createKindleImportRecord
 };
