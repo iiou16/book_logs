@@ -276,6 +276,15 @@ test.describe('カレンダーへの入口（R-読書集計-8、R-読書集計-9
         writeReadingLog(appServer.readingLogDirectory);
     });
 
+    test('確かめるものがない期間では、入口の欄を出さない', async ({ page, appServer }) => {
+        writeEarlierReadDays(appServer.readingLogDirectory);
+
+        await open(page, '/?view=summary&year=2025');
+
+        await expect(figure(page, 'read-days')).toHaveText('2');
+        await expect(page.locator('#summary-review')).toBeHidden();
+    });
+
     test('日付が決まっていない履歴の件数が出て、その月のカレンダーへ移れる', async ({ page }) => {
         await open(page, '/?view=summary');
         await expect(review(page, 'pending').locator('[data-summary="pending-count"]')).toHaveText('1');

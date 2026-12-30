@@ -125,11 +125,24 @@ function monthFullLabel(month) {
 
 /**
  * @param {string} month - YYYY-MM
- * @returns {number|null} 年。YYYY-MM の形でなければ null
+ * @returns {number} 年
+ * @throws {RangeError} month が YYYY-MM の形でないとき
  */
 function monthYear(month) {
     const match = MONTH_PATTERN.exec(month);
-    return match === null ? null : Number(match[1]);
+    if (match === null) {
+        throw new RangeError(`月が YYYY-MM の形ではありません: ${month}`);
+    }
+    return Number(match[1]);
+}
+
+/**
+ * @template T
+ * @param {readonly T[]} buckets - 古い順に並んだ、月ごとや週ごとの件数
+ * @returns {T[]} 末尾の TREND_RECENT_WINDOW 件。それより少なければ、すべて
+ */
+function takeRecentBuckets(buckets) {
+    return buckets.slice(-TREND_RECENT_WINDOW);
 }
 
 /**
@@ -143,9 +156,6 @@ function yearlyBuckets(monthly) {
     const sums = new Map();
     for (const { month, count } of monthly) {
         const year = monthYear(month);
-        if (year === null) {
-            throw new RangeError(`月が YYYY-MM の形ではありません: ${month}`);
-        }
         sums.set(year, (sums.get(year) ?? 0) + count);
     }
     if (sums.size === 0) {
@@ -229,14 +239,18 @@ function monthDayLabel(date) {
 
 /**
  * @param {string} date - YYYY-MM-DD
- * @returns {string|null} その日の入っている月（YYYY-MM）。YYYY-MM-DD の形でなければ null
+ * @returns {string} その日の入っている月（YYYY-MM）
+ * @throws {RangeError} date が YYYY-MM-DD の形でないとき
  */
 function dateYearMonth(date) {
     const match = DATE_PATTERN.exec(date);
-    return match === null ? null : `${match[1]}-${match[2]}`;
+    if (match === null) {
+        throw new RangeError(`日付が YYYY-MM-DD の形ではありません: ${date}`);
+    }
+    return `${match[1]}-${match[2]}`;
 }
 
 export {
-    TREND_RECENT_WINDOW, maxCount, barLengthPercent, trendAxis, monthShortLabel, monthFullLabel, monthYear, yearlyBuckets,
+    TREND_RECENT_WINDOW, maxCount, barLengthPercent, trendAxis, monthShortLabel, monthFullLabel, monthYear, takeRecentBuckets, yearlyBuckets,
     heatmapMonths, dailyCountMap, isoWeekStart, weeklyBuckets, weekdayTotals, monthDayLabel, dateYearMonth
 };

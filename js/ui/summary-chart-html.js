@@ -5,7 +5,7 @@
 import { WEEKDAY_LABELS, buildCalendarGrid, intensityLevel } from '../domain/calendar-grid.js';
 import {
     TREND_RECENT_WINDOW, barLengthPercent, dailyCountMap, dateYearMonth, heatmapMonths, maxCount, monthDayLabel, monthFullLabel,
-    monthShortLabel, monthYear, trendAxis, weekdayTotals, weeklyBuckets, yearlyBuckets
+    monthShortLabel, monthYear, takeRecentBuckets, trendAxis, weekdayTotals, weeklyBuckets, yearlyBuckets
 } from '../domain/summary-chart.js';
 import { html } from './html.js';
 
@@ -144,7 +144,7 @@ function renderYearlyTrend(monthly, unit) {
  * @returns {import('./html.js').SafeHtml} 月別の棒グラフ。直近の TREND_RECENT_WINDOW か月。年が変わる月に、年を添える
  */
 function renderMonthlyTrend(monthly, unit) {
-    const recent = monthly.slice(-TREND_RECENT_WINDOW);
+    const recent = takeRecentBuckets(monthly);
     if (recent.length === 0) {
         return renderBlockEmpty('この期間の、月別のデータはありません');
     }
@@ -166,7 +166,7 @@ function renderMonthlyTrend(monthly, unit) {
  * @returns {import('./html.js').SafeHtml} 週別の棒グラフ。直近の TREND_RECENT_WINDOW 週。月が変わる週に、月を添える
  */
 function renderWeeklyTrend(daily, unit) {
-    const weeks = weeklyBuckets(daily).slice(-TREND_RECENT_WINDOW);
+    const weeks = takeRecentBuckets(weeklyBuckets(daily));
     if (weeks.length === 0) {
         return renderBlockEmpty('この期間の、週別のデータはありません');
     }

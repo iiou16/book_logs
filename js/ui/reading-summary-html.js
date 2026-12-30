@@ -95,12 +95,16 @@ function renderReviewMonthsOrNull(label, months, kind) {
  * @returns {import('./html.js').SafeHtml}
  */
 function renderReview(figures) {
-    return html`${renderReviewMonthsOrNull('❓ 日付が決まっていない履歴', figures.pendingMonths, 'pending')}
-        ${renderReviewMonthsOrNull('≈ 推定の読了', figures.estimatedMonths, 'estimated')}
-        ${figures.unmatchedCount === 0 ? null : html`<div class="summary-review__item" data-review="unmatched">
+    // 出すものがないときに、要素を空にする（空白だけでも残すと、CSS の :empty で隠せない）
+    const items = [
+        renderReviewMonthsOrNull('❓ 日付が決まっていない履歴', figures.pendingMonths, 'pending'),
+        renderReviewMonthsOrNull('≈ 推定の読了', figures.estimatedMonths, 'estimated'),
+        figures.unmatchedCount === 0 ? null : html`<div class="summary-review__item" data-review="unmatched">
             <span>⚠️ 当てはまらなくなった直し <strong data-summary="unmatched-count">${figures.unmatchedCount}</strong> 件</span>
             <button type="button" class="btn btn-small" data-action="open-calendar" data-month="">カレンダーで確かめる</button>
-        </div>`}`;
+        </div>`
+    ].filter(item => item !== null);
+    return html`${items}`;
 }
 
 /**

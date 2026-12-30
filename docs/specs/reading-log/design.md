@@ -916,7 +916,7 @@ WSL では、起動した直後に、同期フォルダ（Windows のドライ�
 | ファイル | 層 | 共通 | 受け持つこと |
 | --- | --- | --- | --- |
 | `js/domain/summary-stats.js` | Entities | ○ | 記録の並びと期間を受け取り、集計の結果を返す `summarizeRecords`。ランキングの件数の上限（`DEFAULT_RANKING_LIMIT`） |
-| `js/domain/summary-chart.js` | Entities | ○ | `maxCount`・`barLengthPercent`・`trendAxis`・`monthShortLabel`・`monthFullLabel`・`monthYear`・`yearlyBuckets`・`heatmapMonths`・`dailyCountMap`・`isoWeekStart`・`weeklyBuckets`・`weekdayTotals`・`monthDayLabel`・`dateYearMonth`・`TREND_RECENT_WINDOW` |
+| `js/domain/summary-chart.js` | Entities | ○ | `maxCount`・`barLengthPercent`・`trendAxis`・`monthShortLabel`・`monthFullLabel`・`monthYear`・`yearlyBuckets`・`heatmapMonths`・`dailyCountMap`・`isoWeekStart`・`weeklyBuckets`・`weekdayTotals`・`monthDayLabel`・`dateYearMonth`・`TREND_RECENT_WINDOW`・`takeRecentBuckets`（直近の件数に絞る。視聴履歴のアプリでは、画面の部品の中にある） |
 | `js/domain/summary-params.js` | Entities | ○ | `?year=` の読み方（`parseYearParam`・`clampYear`） |
 | `js/domain/summary-period.js` | Entities | ○ | 集計した期間の出し方（`formatTrackingPeriod`） |
 | `js/domain/reading-summary.js` | Entities | | 履歴から、「1 冊を、ある日に読んだ」記録を選ぶ。本のアプリに固有の数（読んだ日数、読了、読書中、確かめるものの件数）。選べる年、ヒートマップの年、数え始めた日 |
@@ -938,7 +938,7 @@ WSL では、起動した直後に、同期フォルダ（Windows のドライ�
 | 結果の項目の名前 | `total_episodes`・`unique_works`・`watched_on`・`genre_breakdown` など、視聴の言葉 | `totalCount`・`uniqueItems`・`date`・`categoryBreakdown` など、何の記録かを言わない言葉 | 読んだ記録にも、買った記録にも使えるようにする。構造（概況・推移・ランキング・繰り返しのランキング・内訳・選べる年）は、同じ |
 | 日付のない記録 | ない（どの記録にも、日付がある） | 記録は、月（必ず持つ）と、日付（なければ `null`）を持つ | 日付が決まっていない履歴を、月と年にだけ入れる（R-読書集計-6） |
 | 繰り返しの単位 | 作品と話数の組 | 記録が、繰り返しを数える単位の ID（`repeatUnitId`）を持つ。本のアプリは、どの記録も `null` にする | 再読の見分け方が、決まっていない。集計の形は持つが、画面には出さない（R-読書集計-5） |
-| 形の合わない値 | 月や日付のまとめで、読み飛ばす | 集計と、年ごと・週ごと・曜日ごとのまとめは、`RangeError` を投げる。ラベルだけは、そのまま返す（`formatDayLabel` と同じ） | 入力の誤りを、黙って数から落とさない |
+| 形の合わない値 | 月や日付のまとめで、読み飛ばす | 集計と、年ごと・週ごと・曜日ごとのまとめ、年や月を取り出す関数（`monthYear`・`dateYearMonth`）は、`RangeError` を投げる。ラベルだけは、そのまま返す（`formatDayLabel` と同じ） | 入力の誤りを、黙って数から落とさない |
 | 画面の部品 | React のコンポーネント。期間の切り替えも、部品が描く | HTML を返す関数。期間の切り替えは、`index.html` に置いた要素を、画面が書き換える | ビルドの工程を持たない。`html` は、属性の有無（`disabled`）を、値で切り替えられない |
 
 ### 8.2 集計の入力と、結果
@@ -1052,3 +1052,5 @@ WSL では、起動した直後に、同期フォルダ（Windows のドライ�
 - **サマリーの、日付が決まっていない履歴**: 候補のいちばん後の日の月と年に入る。候補が、月や年をまたぐと、実際に読んだ月と違う月に入ることがある。日付を決めると、その日に入る
 - **サマリーの、延べの冊数**: 同じ本を何日かに分けて読むと、その日数だけ増える。読んだ本の冊数ではない（読んだ本の冊数は、概況の「読んだ本」に出る）
 - **サマリーを開いたまま、ほかのタブで蔵書や直しを変えたとき**: サマリーを開き直すまで、反映されない
+- **サマリーの、「開いた」だけの履歴しかない日と年**: その日は、読書インサイトの読んだ日でも、読んだ日数にも、ヒートマップの印にも入らない（カレンダーと同じ。7.3）。「開いた」だけの履歴しかない年を選ぶと、記録がないことだけが出て、入れなかった件数は出ない
+- **サマリーの、URL の年が、選べる年の外のとき**: 前の年・次の年は、選べる年の端へ飛ばずに、1 年ずつ動く

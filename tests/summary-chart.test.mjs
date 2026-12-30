@@ -3,7 +3,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     TREND_RECENT_WINDOW, barLengthPercent, dailyCountMap, dateYearMonth, heatmapMonths, isoWeekStart, maxCount, monthDayLabel,
-    monthFullLabel, monthShortLabel, monthYear, trendAxis, weekdayTotals, weeklyBuckets, yearlyBuckets
+    monthFullLabel, monthShortLabel, monthYear, takeRecentBuckets, trendAxis, weekdayTotals, weeklyBuckets, yearlyBuckets
 } from '../js/domain/summary-chart.js';
 import { MAX_YEAR, MIN_YEAR, clampYear, parseYearParam } from '../js/domain/summary-params.js';
 import { formatTrackingPeriod } from '../js/domain/summary-period.js';
@@ -59,12 +59,15 @@ describe('月と日付のラベル', () => {
         assert.equal(dateYearMonth('2026-03-09'), '2026-03');
     });
 
-    test('決められた形でない値は、別の月や日に読み替えない', () => {
+    test('ラベルは、決められた形でない値を、別の月や日に読み替えずに、そのまま返す', () => {
         assert.equal(monthShortLabel('2026/03'), '2026/03');
         assert.equal(monthFullLabel('3月'), '3月');
-        assert.equal(monthYear('2026'), null);
         assert.equal(monthDayLabel('2026-3-9'), '2026-3-9');
-        assert.equal(dateYearMonth('2026-03'), null);
+    });
+
+    test('年や月を取り出す関数は、決められた形でない値を、RangeError にする', () => {
+        assert.throws(() => monthYear('2026'), RangeError);
+        assert.throws(() => dateYearMonth('2026-03'), RangeError);
     });
 });
 
@@ -121,17 +124,22 @@ describe('週の始まり（月曜始まり）', () => {
 });
 
 describe('直近の件数に絞る', () => {
-    test('月別と週別は、末尾の 24 件に絞れる', () => {
+    test('30 件あれば、末尾の 24 件に絞る', () => {
         const monthly = Array.from({ length: 30 }, (_, index) => ({
             month: `${2024 + Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`, count: 1
         }));
 
-        const recent = monthly.slice(-TREND_RECENT_WINDOW);
+        const recent = takeRecentBuckets(monthly);
 
-        assert.equal(TREND_RECENT_WINDOW, 24);
-        assert.equal(recent.length, 24);
+        assert.equal(recent.length, TREND_RECENT_WINDOW);
         assert.equal(recent.at(0).month, '2024-07');
         assert.equal(recent.at(-1).month, '2026-06');
+    });
+
+    test('24 件に満たなければ、すべて返す', () => {
+        const weekly = [{ weekStart: '2026-03-02', count: 2 }, { weekStart: '2026-03-09', count: 1 }];
+
+        assert.deepEqual(takeRecentBuckets(weekly), weekly);
     });
 });
 
