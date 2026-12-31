@@ -24,7 +24,7 @@ const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
  * @property {import('./reading-history.js').ReadingEntry[]} entries - 直しを重ねた履歴。取り消した履歴は入らない
  * @property {import('./reading-history.js').ReadingEntry[]} dismissedEntries - 取り消した履歴（取り消しを戻せるように返す）
  * @property {{entryId: string, correction: ReadingCorrection}[]} unmatchedCorrections - 当てはまらなくなった直し
- *     （指す履歴がない。決めた日付が、履歴の期間に入っていない）。entryId の順
+ *     （指す履歴がない。決めた日付が、その履歴の日付として選べる日付でない）。entryId の順
  */
 
 /**
@@ -90,7 +90,7 @@ function findCorrectionProblemOrNull(entryId, correction) {
  *     day に null を渡すと、決まりで決めた日付に戻す。finished に null を渡すと、決まりと推定で決めた読了に戻す
  * @param {{updatedAt: Date, toLocalDay: function(Date): string}} context - 直した日時と、履歴を組み立てたときと同じ、日付への変換
  * @returns {ReadingCorrection} 今の直しの日付が、もう期間にかからなくなっているときは、今の直しを、ないものとして作る
- * @throws {ReadingDayOutOfPeriodError} changes の day が、履歴の期間にかかる日付でないとき
+ * @throws {ReadingDayOutOfPeriodError} changes の day が、その履歴の日付として選べる日付（控えからの履歴は、期間にかかる日付。セッションからの履歴は、その日だけ）でないとき
  */
 function reviseReadingCorrection(entry, current, changes, { updatedAt, toLocalDay }) {
     // 日付が期間にかからなくなった直しは、どの項目も、履歴に重なっていない。画面に出ていない読了や取り消しを、次の直しで、黙って効かせない。

@@ -5,7 +5,7 @@ import { DataFileReadError, ServerRequestError } from './errors.js';
 import { requestServerApi } from './server-api.js';
 
 const READING_LOG_API_PATH = 'api/reading-log';
-/** サーバーが、控えのフォルダがないとき（1 度も取得していないとき）に返す、失敗の種類 */
+/** サーバーが、控えのフォルダがないとき（取得も、過去の記録の取り込みも、1 度もしていないとき）に返す、失敗の種類 */
 const FOLDER_NOT_FOUND_CODE = 'reading_log_not_found';
 
 /**
@@ -26,7 +26,7 @@ function isReadingLogPayload(payload) {
  *
  * @param {(url: string, init: RequestInit) => Promise<Response>} fetchFunction - 要求を送る関数。ブラウザでは fetch を包んで渡す
  * @returns {Promise<import('../usecases/reading-history.js').ReadingLog|null>} 控え（位置の控え、取得の後の記録、読書のセッションの記録は、それぞれ、ファイルの名前の順）。
- *     控えのフォルダがなければ（1 度も取得していなければ）null
+ *     控えのフォルダがなければ（取得も、過去の記録の取り込みも、1 度もしていないなら）null
  * @throws {DataFileReadError} サーバーに届かないとき、サーバーが失敗を返したとき、応答が決められた形でないとき、
  *     読めないファイルがあるとき（メッセージに、読めないファイルの名前をすべて持つ）
  */

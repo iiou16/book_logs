@@ -20,8 +20,8 @@ import { DEFAULT_RANKING_LIMIT, summarizeRecords } from '../domain/summary-stats
  * @property {import('../domain/reading-summary.js').ReadingFigures} figures - 本のアプリに固有の数
  * @property {number[]} availableYears - 期間に選べる年。読書インサイトの読んだ日しかない年も入る
  * @property {number|null} heatmapYear - ヒートマップに出す年。出せる年がなければ null
- * @property {string|null} trackingStartDay - 読んだ位置を控え始めた日付（いちばん古い控えの日付）。読了と、読書中の本は、この日からの分。控えがなければ null
- * @property {string|null} sessionStartDay - 取り込んだ読書のセッションの記録の、いちばん古い日付。取り込んでいなければ null
+ * @property {string|null} trackingStartDay - 読んだ位置を控え始めた日付（いちばん古い控えの日付）。読書中の本と、手で付けていない読了は、この日からの分。控えがなければ null
+ * @property {string|null} sessionStartDay - 取り込んだ読書のセッションの記録の、いちばん古い日付。取り込んだセッションが 1 つもなければ null
  */
 
 /**

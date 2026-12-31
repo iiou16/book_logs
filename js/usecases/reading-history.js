@@ -95,7 +95,7 @@ function assembleReadingHistoryWithoutLog(session, toLocalDay) {
  * @param {import('../domain/reading-history.js').ReadingEntry} entry - 直す履歴
  * @param {{day?: string|null, finished?: boolean|null, dismissed?: boolean}} changes - 変える項目だけを持つ
  * @param {{updatedAt: Date, toLocalDay: function(Date): string}} context - 直した日時と、履歴を組み立てたときと同じ、日付への変換
- * @returns {Promise<void>} 選んだ日付が、履歴の期間にかからなければ ReadingDayOutOfPeriodError、直しが決められた形でなければ
+ * @returns {Promise<void>} 選んだ日付が、その履歴の日付として選べる日付でなければ ReadingDayOutOfPeriodError、直しが決められた形でなければ
  *     InvalidReadingCorrectionError で拒否する。そのとき状態は変わらない。保存できなかったときは、保存先の例外で拒否する
  */
 function correctReadingEntry(session, entry, changes, context) {

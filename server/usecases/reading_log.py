@@ -38,7 +38,7 @@ class ReadingLogService:
             `.` で始まる名前は、どちらにも入れない。フォルダが空なら、どちらも空。
 
         Raises:
-            ReadingLogFolderNotFoundError: フォルダがないとき（1 度も取得していない）。
+            ReadingLogFolderNotFoundError: フォルダがないとき（取得も、過去の記録の取り込みも、1 度もしていない）。
             ReadingLogAccessError: フォルダか、形に合う名前のファイルを読めないとき、中身が UTF-8 の文字列でないとき。
                 読めたファイルだけを返すことはしない。控えが欠けたまま、履歴が組み立てられるのを防ぐためである。
         """

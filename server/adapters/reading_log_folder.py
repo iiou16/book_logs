@@ -13,7 +13,7 @@ class FileSystemReadingLogFolder:
         """フォルダの場所を受け取る。
 
         Args:
-            directory: 控えのフォルダ。まだなくてもよい（1 度も取得していないとき）。
+            directory: 控えのフォルダ。まだなくてもよい（取得も、過去の記録の取り込みも、1 度もしていないとき）。
         """
         self._directory = directory
 

@@ -12,7 +12,7 @@ import { OPENED_LABEL, renderBookSummary, renderFinishedBadgeOrNull, renderSessi
  * @typedef {Object} PanelEntry
  * @property {import('../domain/reading-history.js').ReadingEntry} entry
  * @property {import('./reading-calendar-html.js').BookDescription} book
- * @property {string[]} periodDays - 読んだ日付に選べる日（履歴の期間にかかる日付。古い順）
+ * @property {string[]} periodDays - 読んだ日付に選べる日（控えからの履歴は、期間にかかる日付。セッションからの履歴は、その日だけ。古い順）
  * @property {boolean} isCorrected - 手での直しが、保存されているか（日付が期間にかからなくなって、履歴に重なっていない直しも含む）
  * @property {boolean} isDismissed - 取り消した履歴か
  */
@@ -64,7 +64,7 @@ function renderEntryBadges({ entry, isDismissed }) {
 }
 
 /**
- * 読んだ日付を選ぶ欄。選べるのは、履歴の期間にかかる日付だけにする。
+ * 読んだ日付を選ぶ欄。選べるのは、periodDays の日付だけにする。
  * 今の値は data-value に持たせる。描いた後に、呼び出し元が、選択欄の値に合わせる。
  * @param {PanelEntry} panelEntry
  * @returns {import('./html.js').SafeHtml|null} 期間が 1 日だけで、選ぶ余地がなければ null

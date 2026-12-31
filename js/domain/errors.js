@@ -230,7 +230,7 @@ class InvalidReadingCorrectionError extends Error {
 }
 
 /**
- * 読んだ日付として、履歴の期間にかからない日付を選んだことを表す。
+ * 読んだ日付として、その履歴の日付には選べない日付（控えからの履歴では、期間にかからない日付）を選んだことを表す。
  */
 class ReadingDayOutOfPeriodError extends Error {
     /**
