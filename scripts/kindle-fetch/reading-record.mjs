@@ -4,9 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { InvalidReadingLogFileError } from '../../js/domain/errors.js';
 import { createFailedReadingFetchStatus, createSucceededReadingFetchStatus } from '../../js/domain/reading-fetch-status.js';
-import {
-    buildReadingLogFileName, findReadingLogFileKindOrNull, parseReadingFollowup, parseReadingSnapshot
-} from '../../js/domain/reading-log.js';
+import { parseReadingLogFile } from '../../js/domain/reading-log-file.js';
+import { buildReadingLogFileName, findReadingLogFileKindOrNull } from '../../js/domain/reading-log.js';
 import { KindleFetchRecordError } from './errors.mjs';
 import { writeJsonFile, writeNewJsonFile } from './json-file.mjs';
 
@@ -22,7 +21,7 @@ function createCaptureId() {
 }
 
 /**
- * この PC の中の控えのフォルダから、控えと、取得の後の記録を、すべて読む。
+ * この PC の中の控えのフォルダから、控えと、取得の後の記録を、すべて読む。読書のセッションの記録は、読めるかだけを確かめる。
  * @param {string} localDir - 控えのフォルダ。なければ、何もないものとして扱う
  * @returns {{snapshots: import('../../js/domain/reading-log.js').ReadingSnapshot[],
  *     followups: import('../../js/domain/reading-log.js').ReadingFollowup[], unreadableNames: string[]}}
@@ -35,16 +34,16 @@ function readLocalReadingLog(localDir) {
     const unreadableNames = [];
     const names = fs.existsSync(localDir) ? fs.readdirSync(localDir).sort() : [];
     for (const name of names) {
-        const kind = findReadingLogFileKindOrNull(name);
-        if (kind === null) {
+        if (findReadingLogFileKindOrNull(name) === null) {
             continue;
         }
         try {
-            const value = JSON.parse(fs.readFileSync(path.join(localDir, name), 'utf8'));
-            if (kind === 'snapshot') {
-                snapshots.push(parseReadingSnapshot(value, name));
-            } else {
-                followups.push(parseReadingFollowup(value, name));
+            const file = parseReadingLogFile(JSON.parse(fs.readFileSync(path.join(localDir, name), 'utf8')), name);
+            // 読書のセッションの記録は、位置の取得には使わない。読めるかだけを確かめる
+            if (file.kind === 'snapshot') {
+                snapshots.push(file.content);
+            } else if (file.kind === 'followup') {
+                followups.push(file.content);
             }
         } catch (error) {
             // 読めない控えが 1 つあっても、今日の位置は、今日しか取れないので、ないものとして数えて、取得を続ける
