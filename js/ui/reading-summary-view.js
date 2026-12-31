@@ -6,6 +6,7 @@
 import { DataFileReadError, KindleFileFormatError } from '../adapters/errors.js';
 import { monthOfDate } from '../domain/calendar-grid.js';
 import { RECORD_SUBJECT } from '../domain/record-subject.js';
+import { findSessionTitleOrNull } from '../domain/session-history.js';
 import { clampYear, parseYearParam } from '../domain/summary-params.js';
 import { summarizePurchases } from '../usecases/purchase-summary.js';
 import { assembleReadingHistoryWithoutLog } from '../usecases/reading-history.js';
@@ -152,8 +153,10 @@ class ReadingSummaryView {
     describeBook(bookId) {
         const book = this.session.books.find(candidate => candidate.bookId === bookId);
         const series = this.findSeriesOfBookOrNull(bookId);
+        const importedTitle = book !== undefined || this.records.log === null
+            ? null : findSessionTitleOrNull(this.records.log.sessionImports, bookId);
         return {
-            title: book === undefined ? formatMissingBookTitle(bookId) : book.title,
+            title: book === undefined ? formatMissingBookTitle(bookId, importedTitle) : book.title,
             series: series === null ? null : { id: series.seriesId, title: series.seriesName }
         };
     }

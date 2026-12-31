@@ -77,6 +77,28 @@ function writeReadingLog(directory) {
         days: ['2026-12-20', '2026-12-26', '2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30'] });
 }
 
+/**
+ * 読書のセッションの記録（Amazon のエクスポートから取り込んだもの）を、サーバーの読むフォルダに書く。
+ * @param {string} directory
+ * @param {{captureId: string, fetchedAt: string, titles?: Object<string, string>,
+ *     sessions: {asin: string, day: string, minutes: number|null, deviceId: string}[]}} sessionImport -
+ *     sessions の day は、日本時間の日付。21 時 30 分に終わるセッションにする。minutes が null なら、読んだ時間と、始まりの日時の記録がない
+ */
+function writeSessionImport(directory, { captureId, fetchedAt, titles = {}, sessions }) {
+    fs.mkdirSync(directory, { recursive: true });
+    const stamp = fetchedAt.replace(/[-:]|\.\d+/g, '');
+    fs.writeFileSync(path.join(directory, `${stamp}-${captureId}.sessions.json`), JSON.stringify({
+        formatVersion: 1, captureId, fetchedAt, titles,
+        sessions: sessions.map(({ asin, day, minutes, deviceId }) => ({
+            asin, deviceId, deviceFamily: 'Kindle for PC',
+            startedAt: minutes === null ? null : new Date(`${day}T21:00:00+09:00`).toISOString(),
+            endedAt: new Date(`${day}T21:30:00+09:00`).toISOString(),
+            readingMillis: minutes === null ? null : minutes * 60 * 1000
+        }))
+    }));
+}
+
 module.exports = {
-    MANGA_BOOKSHELF, NOVEL, NOW, OPENED, SINGLE, UNDECIDED, VOLUME_1, VOLUME_2, writeFollowup, writeReadingLog, writeSnapshot
+    MANGA_BOOKSHELF, NOVEL, NOW, OPENED, SINGLE, UNDECIDED, VOLUME_1, VOLUME_2, writeFollowup, writeReadingLog, writeSessionImport,
+    writeSnapshot
 };

@@ -5,7 +5,7 @@
 import { formatDayLabel } from '../domain/calendar-grid.js';
 import { isReadEntry } from '../domain/reading-calendar.js';
 import { html } from './html.js';
-import { OPENED_LABEL, renderBookSummary, renderFinishedBadgeOrNull } from './reading-calendar-html.js';
+import { OPENED_LABEL, renderBookSummary, renderFinishedBadgeOrNull, renderSessionBadgeOrNull } from './reading-calendar-html.js';
 
 /**
  * パネルに出す、履歴 1 件。
@@ -47,7 +47,7 @@ function renderPanelBook(book) {
 
 /**
  * @param {PanelEntry} panelEntry
- * @returns {import('./html.js').SafeHtml} 履歴の種類（読んだ、開いた、日付が決まっていない、取り消した）と、読了、手で直した値の印
+ * @returns {import('./html.js').SafeHtml} 履歴の種類（読んだ、開いた、日付が決まっていない、取り消した）と、取り込んだ記録からの履歴であること、読了、手で直した値の印
  */
 function renderEntryBadges({ entry, isDismissed }) {
     const dayBadge = entry.day === null
@@ -59,6 +59,7 @@ function renderEntryBadges({ entry, isDismissed }) {
         ${isReadEntry(entry)
         ? html`<span class="reading-badge reading-badge--read">読んだ</span>`
         : html`<span class="reading-badge reading-badge--opened">${OPENED_LABEL}</span>`}
+        ${renderSessionBadgeOrNull(entry)}
         ${renderFinishedBadgeOrNull(entry)}`;
 }
 

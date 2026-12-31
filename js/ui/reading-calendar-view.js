@@ -14,6 +14,7 @@ import {
 import { BookNotFoundError } from '../domain/errors.js';
 import { groupPurchasesByDay, listPurchases, summarizePurchaseMonth } from '../domain/purchase-history.js';
 import { listInsightReadDays } from '../domain/reading-history.js';
+import { findSessionTitleOrNull } from '../domain/session-history.js';
 import { RECORD_SUBJECT } from '../domain/record-subject.js';
 import { assembleReadingHistoryWithoutLog } from '../usecases/reading-history.js';
 import { formatBookshelfLabel } from './bookshelf-label.js';
@@ -234,7 +235,8 @@ class ReadingCalendarView {
     describeBook(bookId) {
         const book = this.session.books.find(candidate => candidate.bookId === bookId);
         if (book === undefined) {
-            return { bookId, title: formatMissingBookTitle(bookId), seriesName: null, coverImageUrl: null, isInLibrary: false };
+            const importedTitle = this.records.log === null ? null : findSessionTitleOrNull(this.records.log.sessionImports, bookId);
+            return { bookId, title: formatMissingBookTitle(bookId, importedTitle), seriesName: null, coverImageUrl: null, isInLibrary: false };
         }
         return {
             bookId,

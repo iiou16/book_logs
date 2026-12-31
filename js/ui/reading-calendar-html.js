@@ -24,10 +24,39 @@ const OPENED_LABEL = '開いた（読み進めたかは分からない）';
 
 /**
  * @param {string} bookId
- * @returns {string} 蔵書にない本（一覧を取得し直していない本、蔵書から消した本）の、題名の代わりに出す文
+ * @param {string|null} importedTitle - 取り込んだ読書の記録にあった題名。なければ null
+ * @returns {string} 蔵書にない本（借りて返した本、一覧を取得し直していない本、蔵書から消した本）の、題名として出す文
  */
-function formatMissingBookTitle(bookId) {
-    return `蔵書にない本（${bookId}）`;
+function formatMissingBookTitle(bookId, importedTitle) {
+    return importedTitle === null ? `蔵書にない本（${bookId}）` : `${importedTitle}（蔵書にない本）`;
+}
+
+const MILLISECONDS_PER_MINUTE = 60 * 1000;
+const MINUTES_PER_HOUR = 60;
+
+/**
+ * @param {number} millis - 読んだ時間（ミリ秒）
+ * @returns {string} 「25 分」「1 時間 5 分」の形。1 分に満たなければ「1 分未満」
+ */
+function formatReadingTime(millis) {
+    const minutes = Math.round(millis / MILLISECONDS_PER_MINUTE);
+    if (minutes < 1) {
+        return '1 分未満';
+    }
+    const hours = Math.floor(minutes / MINUTES_PER_HOUR);
+    return hours === 0 ? `${minutes} 分` : `${hours} 時間 ${minutes % MINUTES_PER_HOUR} 分`;
+}
+
+/**
+ * @param {import('../domain/reading-history.js').ReadingEntry} entry
+ * @returns {import('./html.js').SafeHtml|null} 取り込んだ読書の記録からの履歴であることと、読んだ時間を伝える印。控えからの履歴なら null
+ */
+function renderSessionBadgeOrNull(entry) {
+    if (entry.basis !== 'sessions') {
+        return null;
+    }
+    const time = entry.readingMillis === null ? '読んだ時間の記録なし' : `読んだ時間 ${formatReadingTime(entry.readingMillis)}`;
+    return html`<span class="reading-badge reading-badge--session" data-basis="sessions">取り込んだ記録（${time}）</span>`;
 }
 
 /**
@@ -151,6 +180,6 @@ function renderReadingNow(entries, describeBook) {
 }
 
 export {
-    OPENED_LABEL, formatMissingBookTitle, renderBookSummary, renderFinishedBadgeOrNull, renderDayMarksOrNull, renderMonthSummary,
+    OPENED_LABEL, formatMissingBookTitle, formatReadingTime, renderBookSummary, renderFinishedBadgeOrNull, renderSessionBadgeOrNull, renderDayMarksOrNull, renderMonthSummary,
     renderPurchaseMonthSummary, renderHoverCard, renderPurchaseHoverCard, renderReadingNow
 };
