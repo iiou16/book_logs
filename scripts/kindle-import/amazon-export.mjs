@@ -16,6 +16,8 @@ const COLUMNS = Object.freeze({
 const NOT_AVAILABLE = 'Not Available';
 /** エクスポートの日時の形（協定世界時）。小数の秒は、あってもなくてもよい */
 const TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+/** 日時の値の、日付の部分（YYYY-MM-DD）の長さ */
+const DATE_LENGTH = 10;
 const MILLIS_PATTERN = /^\d+$/;
 /** 端末を見分ける名前の長さ（16 進数の桁）。端末の番号の代わりに、これだけを記録に残す */
 const DEVICE_ID_LENGTH = 12;
@@ -51,10 +53,12 @@ function readTimestampOrNull(value, where) {
     if (value === null) {
         return null;
     }
-    if (!TIMESTAMP_PATTERN.test(value) || Number.isNaN(Date.parse(value))) {
+    const timestamp = TIMESTAMP_PATTERN.test(value) ? Date.parse(value) : NaN;
+    // 2 月 30 日のような、ない日付は、次の月の日付として読めてしまうので、読んだ結果の日付が、元の値と同じかを確かめる
+    if (Number.isNaN(timestamp) || !new Date(timestamp).toISOString().startsWith(value.slice(0, DATE_LENGTH))) {
         throw new KindleExportFormatError(`${where} が、日時として読めません: ${JSON.stringify(value)}`);
     }
-    return new Date(value).toISOString();
+    return new Date(timestamp).toISOString();
 }
 
 /**
@@ -65,7 +69,8 @@ function readTimestampOrNull(value, where) {
  * @param {string} csvText - Kindle.Devices.ReadingSession.csv の中身
  * @returns {{sessions: import('../../js/domain/reading-sessions.js').ReadingSession[], skippedRowCount: number}}
  *     sessions は、ファイルにあった順。skippedRowCount は、本の ID がなくて飛ばした行の数
- * @throws {KindleExportFormatError} 引用符が閉じていないとき、列がないとき、終わりの日時がない行があるとき、日時か読んだ時間を読めない行があるとき
+ * @throws {KindleExportFormatError} 引用符が閉じていないとき、列がないとき、欄の数が見出しと合わない行があるとき、終わりの日時がない行があるとき、
+ *     日時か読んだ時間を読めない行があるとき
  */
 function readExportSessions(csvText) {
     const [header, ...rows] = parseCsv(csvText, SESSIONS_FILE);
@@ -81,8 +86,13 @@ function readExportSessions(csvText) {
     let skippedRowCount = 0;
     rows.forEach((row, rowIndex) => {
         // 見出しの行が 1 行目なので、データの行は 2 行目から
-        const where = column => `${SESSIONS_FILE} の ${rowIndex + 2} 行目の ${column}`;
-        const read = key => presentOrNull(row[indexes[key]] ?? '');
+        const rowLabel = `${SESSIONS_FILE} の ${rowIndex + 2} 行目`;
+        // 欄の足りない行（途中で切れた行）を、値のない欄として読むと、読んだ時間のないセッションと見分けられない
+        if (row.length !== header.length) {
+            throw new KindleExportFormatError(`${rowLabel}の欄の数（${row.length}）が、見出し（${header.length}）と合いません`);
+        }
+        const where = column => `${rowLabel}の ${column}`;
+        const read = key => presentOrNull(row[indexes[key]]);
         const asin = read('asin');
         if (asin === null) {
             skippedRowCount += 1;

@@ -111,8 +111,10 @@ describe('readExportSessions（R-過去-1、R-過去-3）', () => {
     const invalidCases = [
         ['中身が空', '', /中身が空/],
         ['列がない', [HEADER.replace('total_reading_millis', 'reading'), TIMED_ROW].join('\n'), /列がありません: total_reading_millis/],
+        ['欄の数が見出しと合わない行がある', [HEADER, TIMED_ROW, 'Not Available,2019-05-03T12:30:00Z,B0OLD'].join('\n'), /3 行目の欄の数（3）が、見出し（11）と合いません/],
         ['終わりの日時がない行がある', [HEADER, TIMED_ROW, TIMED_ROW.replace('2026-12-01T12:30:00Z', 'Not Available')].join('\n'), /3 行目の end_timestamp が、空/],
         ['日時として読めない行がある', [HEADER, TIMED_ROW.replace('2026-12-01T12:30:00Z', '2026/12/01 12:30')].join('\n'), /2 行目の end_timestamp が、日時として読めません/],
+        ['ない日付の行がある', [HEADER, TIMED_ROW.replace('2026-12-01T12:30:00Z', '2026-02-30T12:30:00Z')].join('\n'), /2 行目の end_timestamp が、日時として読めません/],
         ['読んだ時間が数でない行がある', [HEADER, TIMED_ROW.replace('1500000', '25min')].join('\n'), /2 行目の total_reading_millis/]
     ];
     for (const [label, csv, pattern] of invalidCases) {
