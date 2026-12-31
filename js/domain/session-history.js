@@ -46,7 +46,8 @@ function findFirstTimedAtByDevice(sessions) {
  *
  * @param {import('./reading-sessions.js').ReadingSession} session
  * @param {ReadonlyMap<string, number>} firstTimedAtByDevice - findFirstTimedAtByDevice の結果
- * @returns {boolean} 読んだ時間があるか、その端末が、まだ読んだ時間を記録していなかった頃のセッションなら true
+ * @returns {boolean} 読んだ時間が 0 より大きければ true、0 なら false。記録がなければ、その端末が、まだ読んだ時間を記録していなかった頃の
+ *     セッションか、端末が分からないセッションなら true
  */
 function isReadSession(session, firstTimedAtByDevice) {
     if (session.readingMillis !== null) {

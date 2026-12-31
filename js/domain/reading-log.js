@@ -94,9 +94,10 @@ function findReadingLogFileKindOrNull(fileName) {
 }
 
 /**
- * @param {string} fileName
- * @param {string} problem
- * @returns {InvalidReadingLogFileError}
+ * 控えのフォルダのファイルが、決められた形でないことを表す例外を作る。
+ * @param {string} fileName - 例外の文の頭に出す、ファイルの名前
+ * @param {string} problem - 形のどこが合わないか
+ * @returns {InvalidReadingLogFileError} 投げずに返す。呼び出し元が throw する
  */
 function invalidFile(fileName, problem) {
     return new InvalidReadingLogFileError(`${fileName}: ${problem}`);
@@ -232,9 +233,9 @@ function createReadingFollowup({ captureId, fetchedAt }, orderAfterFetch, daysRe
 }
 
 /**
- * 控えを、取得を始めた日時の古い順に並べる。日時が同じなら、取得の ID の順にする。
+ * 控えのフォルダの記録を、取得（取り込み）を始めた日時の古い順に並べる。日時が同じなら、取得の ID の順にする。
  * @template {{fetchedAt: string, captureId: string}} T
- * @param {readonly T[]} captures - 控えか、取得の後の記録
+ * @param {readonly T[]} captures - 控え、取得の後の記録、読書のセッションの記録のどれか
  * @returns {T[]} 並べ替えた新しい配列
  */
 function sortByCapture(captures) {

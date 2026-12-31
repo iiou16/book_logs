@@ -178,7 +178,7 @@ class InvalidBookshelfRuleError extends Error {
 }
 
 /**
- * 読んだ位置の控えか、取得の後の記録のファイルが、決められた形でないことを表す。
+ * 控えのフォルダのファイル（読んだ位置の控え、取得の後の記録、読書のセッションの記録）が、決められた形でないことを表す。
  */
 class InvalidReadingLogFileError extends Error {
     /**

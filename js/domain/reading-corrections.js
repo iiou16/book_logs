@@ -2,10 +2,11 @@
 // 直しは、控えのファイルを書き換えずに、ユーザーデータに持ち、組み立てた履歴の後から重ねる
 import { InvalidReadingCorrectionError, ReadingDayOutOfPeriodError } from './errors.js';
 import { isPlainObject } from './plain-object.js';
-import { listPeriodDays } from './reading-history.js';
+import { listCorrectableDays } from './reading-history.js';
+import { SESSION_ENTRY_MARK } from './session-history.js';
 
-/** 履歴の ID の形。控えからの履歴（取得の ID が 2 つ）か、セッションからの履歴（`day` と日付）*/
-const ENTRY_ID_PATTERN = /^[^:]+:(?:[0-9a-f]{8}:[0-9a-f]{8}|day:\d{4}-\d{2}-\d{2})$/;
+/** 履歴の ID の形。控えからの履歴（取得の ID が 2 つ）か、セッションからの履歴（印と日付）*/
+const ENTRY_ID_PATTERN = new RegExp(`^[^:]+:(?:[0-9a-f]{8}:[0-9a-f]{8}|${SESSION_ENTRY_MARK}:\\d{4}-\\d{2}-\\d{2})$`);
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
@@ -100,7 +101,7 @@ function reviseReadingCorrection(entry, current, changes, { updatedAt, toLocalDa
         updatedAt: updatedAt.toISOString()
     };
     if (revised.day !== null && !isDayInPeriod(entry, revised.day, toLocalDay)) {
-        const periodDays = listPeriodDays(entry.periodStartedAt, entry.periodEndedAt, toLocalDay);
+        const periodDays = listCorrectableDays(entry, toLocalDay);
         throw new ReadingDayOutOfPeriodError(
             `${revised.day} は、この履歴の期間（${periodDays[0]}〜${periodDays.at(-1)}）に入っていないので、読んだ日付にできません`
         );
@@ -112,10 +113,10 @@ function reviseReadingCorrection(entry, current, changes, { updatedAt, toLocalDa
  * @param {import('./reading-history.js').ReadingEntry} entry
  * @param {string} day
  * @param {function(Date): string} toLocalDay
- * @returns {boolean} day が、履歴の期間にかかる日付か
+ * @returns {boolean} day が、この履歴の日付として選べる日付か（控えからの履歴は、期間にかかる日付。セッションからの履歴は、その日だけ）
  */
 function isDayInPeriod(entry, day, toLocalDay) {
-    return listPeriodDays(entry.periodStartedAt, entry.periodEndedAt, toLocalDay).includes(day);
+    return listCorrectableDays(entry, toLocalDay).includes(day);
 }
 
 /**

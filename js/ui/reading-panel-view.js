@@ -5,7 +5,7 @@
 import { StoredDataWriteError } from '../adapters/errors.js';
 import { formatDayLabel } from '../domain/calendar-grid.js';
 import { InvalidReadingCorrectionError, ReadingDayOutOfPeriodError } from '../domain/errors.js';
-import { listPeriodDays, readBookIdOfEntryId } from '../domain/reading-history.js';
+import { listCorrectableDays, readBookIdOfEntryId } from '../domain/reading-history.js';
 import { RECORD_SUBJECT } from '../domain/record-subject.js';
 import { getReadingCorrections } from '../domain/user-data.js';
 import { correctReadingEntry } from '../usecases/reading-history.js';
@@ -218,7 +218,7 @@ class ReadingPanelView {
         return renderEntryItem({
             entry,
             book: this.describeBook(entry.asin),
-            periodDays: listPeriodDays(entry.periodStartedAt, entry.periodEndedAt, this.toLocalDay),
+            periodDays: listCorrectableDays(entry, this.toLocalDay),
             isCorrected: Object.hasOwn(getReadingCorrections(this.session.userData), entry.entryId),
             isDismissed
         });

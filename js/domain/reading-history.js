@@ -37,7 +37,7 @@ const ENTRY_ID_SEPARATOR = ':';
  * @property {'auto'|'manual'} daySource - 日付を、決まりで決めたか、手で決めたか。組み立てる部品が返すのは、いつも 'auto'
  * @property {number|null} fromPosition - 前の位置。分からなければ null。セッションからの履歴は、いつも null
  * @property {number|null} toPosition - 今回の位置。セッションからの履歴は null
- * @property {number|null} readingMillis - 読んだ時間（ミリ秒）。控えからの履歴と、端末が時間を記録していないセッションからの履歴は null
+ * @property {number|null} readingMillis - 読んだ時間（ミリ秒）。0 より大きい。控えからの履歴と、0 より大きい読んだ時間の記録が 1 つもないセッションからの履歴は null
  * @property {'reached-end'|'estimated'|'manual'|null} finished - この読書で読み終えたか。'estimated' は推定。
  *     組み立てる部品が 'manual' を返すことはない
  */
@@ -248,6 +248,20 @@ function listPeriodDays(startedAt, endedAt, toLocalDay) {
 }
 
 /**
+ * 履歴の日付として、手で選べる日付を並べる。
+ *
+ * 控えからの履歴は、期間のどこで読んだかが分からないので、期間にかかる日付のどれでも選べる。
+ * セッションからの履歴は、日付が履歴の ID に入っていて、同じ本の隣の日の履歴と重なるので、その日だけにする。
+ *
+ * @param {ReadingEntry} entry
+ * @param {function(Date): string} toLocalDay
+ * @returns {string[]} 古い順。1 つ以上
+ */
+function listCorrectableDays(entry, toLocalDay) {
+    return entry.basis === 'sessions' ? [...entry.candidateDays] : listPeriodDays(entry.periodStartedAt, entry.periodEndedAt, toLocalDay);
+}
+
+/**
  * 取得の後の記録にある、読書インサイトの読んだ日を、突き合わせに使う形にまとめたもの。
  * 履歴の 1 件ごとに、すべての記録を読み直さないように、組み立ての初めに 1 度だけ作る。
  * @typedef {Object} ReadDayIndex
@@ -421,6 +435,6 @@ function readBookIdOfEntryId(entryId) {
 }
 
 export {
-    buildReadingHistory, listPeriodDays, listInsightReadDays, readBookIdOfEntryId, addDays,
+    buildReadingHistory, listCorrectableDays, listPeriodDays, listInsightReadDays, readBookIdOfEntryId, addDays,
     ENTRY_ID_SEPARATOR, STOPPED_DAYS_TO_ESTIMATE_FINISH, FINISHED_POSITION_RATIO
 };

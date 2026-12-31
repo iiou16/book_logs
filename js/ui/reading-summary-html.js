@@ -55,7 +55,8 @@ function renderCountingNotes({ figures, trackingStartDay, sessionStartDay }) {
     const notes = [];
     const insightNote = '読んだ日数と、ヒートマップの「・」の印は、読書インサイトの読んだ日から出すので、それより前の分も入ります。'
         + '「・」の日は、読んだことは分かりますが、どの本かは分かりません';
-    if (sessionStartDay !== null) {
+    // 取り込んだ記録が、位置の取得を始めた日より後の分だけなら、本ごとの数は、位置の取得を始めた日からの分である
+    if (sessionStartDay !== null && (trackingStartDay === null || sessionStartDay < trackingStartDay)) {
         notes.push(html`<li data-summary-note="session-start">本ごとの数（冊数、推移、内訳、ランキング）は、取り込んだ読書の記録のいちばん古い
             <strong>${formatPeriodDate(sessionStartDay)}</strong> からの分です。${insightNote}</li>`);
         notes.push(html`<li data-summary-note="tracking-start">読み終えた本と、読書中の本は、${trackingStartDay === null

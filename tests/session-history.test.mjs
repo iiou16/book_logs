@@ -1,6 +1,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { ReadingDayOutOfPeriodError } from '../js/domain/errors.js';
 import { applyReadingCorrections, reviseReadingCorrection } from '../js/domain/reading-corrections.js';
+import { listCorrectableDays } from '../js/domain/reading-history.js';
 import { createSessionImport } from '../js/domain/reading-sessions.js';
 import { buildSessionHistory, findSessionTitleOrNull } from '../js/domain/session-history.js';
 
@@ -171,6 +173,14 @@ describe('セッションからの履歴への、手での直し（R-過去-7）
         assert.deepEqual(corrected.entries.map(entry => [entry.asin, entry.finished]), [['B0A', 'manual']]);
         assert.deepEqual(corrected.dismissedEntries.map(entry => entry.asin), ['B0B']);
         assert.deepEqual(corrected.unmatchedCorrections, []);
+    });
+
+    test('日付をまたぐセッションの履歴でも、選べる日付は、その履歴の日だけ。次の日には動かせない（R-過去-4）', () => {
+        const session = { ...timed('B0A', '2026-12-01', { from: '23:30' }), endedAt: jst('2026-12-02', '02:00') };
+        const [entry] = build(imported([session]));
+
+        assert.deepEqual(listCorrectableDays(entry, toJstDay), ['2026-12-01']);
+        assert.throws(() => reviseReadingCorrection(entry, null, { day: '2026-12-02' }, context), ReadingDayOutOfPeriodError);
     });
 
     test('取り込み直しても、履歴の ID は変わらず、直しは外れない', () => {
