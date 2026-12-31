@@ -64,10 +64,10 @@ describe('buildReadingHistory: 読んだ本', () => {
         ]);
 
         assert.deepEqual(entries, [{
-            entryId: 'B0A:aaaaaaaa:bbbbbbbb', asin: 'B0A', isManga: false,
+            entryId: 'B0A:aaaaaaaa:bbbbbbbb', asin: 'B0A', basis: 'positions', kind: 'read', isManga: false,
             periodStartedAt: jst('2026-12-28'), periodEndedAt: jst('2026-12-29'),
             day: '2026-12-28', candidateDays: ['2026-12-28'], daySource: 'auto',
-            fromPosition: 100, toPosition: 150, finished: null
+            fromPosition: 100, toPosition: 150, readingMillis: null, finished: null
         }]);
     });
 

@@ -45,7 +45,7 @@ function compareText(left, right) {
  * @returns {boolean}
  */
 function isReadEntry(entry) {
-    return entry.fromPosition !== null || entry.finished !== null;
+    return entry.kind === 'read' || entry.finished !== null;
 }
 
 /**
@@ -151,11 +151,13 @@ function selectEntriesInMonth(entries, { from, to }) {
  * @param {readonly import('./reading-history.js').ReadingEntry[]} entries - 取り消していない履歴
  * @param {string} today - 今日の日付（YYYY-MM-DD）
  * @returns {import('./reading-history.js').ReadingEntry[]} 本ごとの、いちばん新しい「読んだ」履歴のうち、読了が付いておらず、
- *     IN_PROGRESS_DAYS 日以内のもの。新しい順。日付が決まっていない履歴は、候補のいちばん後の日で比べる
+ *     IN_PROGRESS_DAYS 日以内のもの。新しい順。日付が決まっていない履歴は、候補のいちばん後の日で比べる。
+ *     読んだ位置の控えからの履歴だけを見る。セッションからの履歴は、位置がなく、読み終えたかを決められないので、
+ *     入れると、読み終えた本も、読んでいる途中に並ぶ
  */
 function listBooksInProgress(entries, today) {
     const latestByBook = new Map();
-    for (const entry of entries.filter(isReadEntry)) {
+    for (const entry of entries.filter(candidate => candidate.basis === 'positions' && isReadEntry(candidate))) {
         const latest = latestByBook.get(entry.asin);
         if (latest === undefined || entry.periodEndedAt >= latest.periodEndedAt) {
             latestByBook.set(entry.asin, entry);

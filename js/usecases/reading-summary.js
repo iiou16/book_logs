@@ -1,7 +1,7 @@
 // 読書の履歴・蔵書・シリーズ・本棚から、サマリーの集計の入力を作って、集計する
 import { listInsightReadDays } from '../domain/reading-history.js';
 import {
-    countReadingFigures, decideHeatmapYear, findTrackingStartDayOrNull, listReadRecords, listReadingYears
+    countReadingFigures, decideHeatmapYear, findSessionStartDayOrNull, findTrackingStartDayOrNull, listReadRecords, listReadingYears
 } from '../domain/reading-summary.js';
 import { DEFAULT_RANKING_LIMIT, summarizeRecords } from '../domain/summary-stats.js';
 
@@ -20,7 +20,8 @@ import { DEFAULT_RANKING_LIMIT, summarizeRecords } from '../domain/summary-stats
  * @property {import('../domain/reading-summary.js').ReadingFigures} figures - 本のアプリに固有の数
  * @property {number[]} availableYears - 期間に選べる年。読書インサイトの読んだ日しかない年も入る
  * @property {number|null} heatmapYear - ヒートマップに出す年。出せる年がなければ null
- * @property {string|null} trackingStartDay - 本ごとの数を数え始めた日付（いちばん古い控えの日付）。控えがなければ null
+ * @property {string|null} trackingStartDay - 読んだ位置を控え始めた日付（いちばん古い控えの日付）。読了と、読書中の本は、この日からの分。控えがなければ null
+ * @property {string|null} sessionStartDay - 取り込んだ読書のセッションの記録の、いちばん古い日付。取り込んでいなければ null
  */
 
 /**
@@ -63,7 +64,8 @@ function summarizeReading({ history, log }, library, { year, today, toLocalDay }
         figures,
         availableYears: listReadingYears(summary.availableYears, insightReadDays),
         heatmapYear: decideHeatmapYear(summary.trend.heatmapYear, figures.unknownReadDays),
-        trackingStartDay: log === null ? null : findTrackingStartDayOrNull(log.snapshots, toLocalDay)
+        trackingStartDay: log === null ? null : findTrackingStartDayOrNull(log.snapshots, toLocalDay),
+        sessionStartDay: log === null ? null : findSessionStartDayOrNull(log.sessionImports, toLocalDay)
     };
 }
 

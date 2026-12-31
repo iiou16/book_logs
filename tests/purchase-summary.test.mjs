@@ -30,9 +30,9 @@ function book(bookId, day, overrides = {}) {
  */
 function entry(asin, overrides = {}) {
     return {
-        entryId: `${asin}:aaaaaaaa:ffffffff`, asin, isManga: true,
+        entryId: `${asin}:aaaaaaaa:ffffffff`, asin, basis: 'positions', kind: 'read', isManga: true,
         periodStartedAt: '2026-12-09T15:30:00.000Z', periodEndedAt: '2026-12-10T15:30:00.000Z',
-        candidateDays: ['2026-12-10'], day: '2026-12-10', daySource: 'auto', fromPosition: 10, toPosition: 200, finished: null,
+        candidateDays: ['2026-12-10'], day: '2026-12-10', daySource: 'auto', fromPosition: 10, toPosition: 200, readingMillis: null, finished: null,
         ...overrides
     };
 }
@@ -70,7 +70,7 @@ describe('splitAuthors（著者名の並びを、1 人ずつに分ける。R-購
 describe('listReadBookIds と countBacklog（積読。R-購入集計-4）', () => {
     test('「読んだ」履歴のある本と、利用者が読了を付けた本を、読んだ本にする。「開いた」だけの履歴は、読んだ本にしない', () => {
         const readBookIds = listReadBookIds([
-            entry('B0A'), entry('B0B', { fromPosition: null }), entry('B0C', { fromPosition: null, finished: 'manual' })
+            entry('B0A'), entry('B0B', { kind: 'opened', fromPosition: null }), entry('B0C', { kind: 'opened', fromPosition: null, finished: 'manual' })
         ]);
 
         assert.deepEqual([...readBookIds], ['B0A', 'B0C']);
@@ -194,7 +194,7 @@ describe('summarizePurchases（購入の集計。R-購入-2、R-購入-4、R-購
     });
 
     test('読書の記録のある本は、Kindle の読書の状態に関わらず、積読から外れる。期間の外に読んだ記録でも、外れる', () => {
-        const purchase = summarizePurchases({ books, history: history([entry('B0B'), entry('B0C', { fromPosition: null })]) }, library, ALL_TIME);
+        const purchase = summarizePurchases({ books, history: history([entry('B0B'), entry('B0C', { kind: 'opened', fromPosition: null })]) }, library, ALL_TIME);
 
         assert.equal(purchase.backlog.unreadCount, 2);
         assert.deepEqual(purchase.backlog.years, [{ year: 2025, boughtCount: 1, readCount: 1 }, { year: 2026, boughtCount: 3, readCount: 1 }]);

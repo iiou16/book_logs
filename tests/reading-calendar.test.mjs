@@ -17,14 +17,14 @@ const DECEMBER = { from: '2026-12-01', to: '2026-12-31' };
 function entry(overrides = {}) {
     const asin = overrides.asin ?? 'B0A';
     return {
-        entryId: `${asin}:aaaaaaaa:ffffffff`, asin, isManga: true,
+        entryId: `${asin}:aaaaaaaa:ffffffff`, asin, basis: 'positions', kind: 'read', isManga: true,
         periodStartedAt: '2026-12-09T15:30:00.000Z', periodEndedAt: '2026-12-10T15:30:00.000Z',
-        candidateDays: ['2026-12-10'], day: '2026-12-10', daySource: 'auto', fromPosition: 10, toPosition: 200, finished: null,
+        candidateDays: ['2026-12-10'], day: '2026-12-10', daySource: 'auto', fromPosition: 10, toPosition: 200, readingMillis: null, finished: null,
         ...overrides
     };
 }
 
-const opened = overrides => entry({ fromPosition: null, ...overrides });
+const opened = overrides => entry({ kind: 'opened', fromPosition: null, ...overrides });
 const pending = overrides => entry({ day: null, candidateDays: ['2026-12-11', '2026-12-12'], ...overrides });
 
 describe('isReadEntry（R-読書暦-7）', () => {
@@ -34,6 +34,13 @@ describe('isReadEntry（R-読書暦-7）', () => {
 
     test('前の位置がない履歴は、開いただけの履歴である', () => {
         assert.equal(isReadEntry(opened()), false);
+    });
+
+    test('セッションからの履歴は、位置がなくても、読んだ履歴か、開いただけの履歴かを、決まりでの分け方で決める', () => {
+        const session = { basis: 'sessions', fromPosition: null, toPosition: null, isManga: null };
+
+        assert.equal(isReadEntry(entry({ ...session, kind: 'read' })), true);
+        assert.equal(isReadEntry(entry({ ...session, kind: 'opened' })), false);
     });
 
     test('開いただけの履歴でも、手で読了を付けたものは、読んだ履歴として数える', () => {
@@ -185,6 +192,20 @@ describe('listBooksInProgress（R-読書暦-8）', () => {
         const rereadAgain = entry({ asin: 'B0B', day: '2026-12-20', periodEndedAt: '2026-12-20T15:30:00.000Z' });
 
         assert.deepEqual(listBooksInProgress([finished, rereadFirst, rereadAgain], TODAY), [rereadAgain]);
+    });
+
+    test('セッションからの履歴は、読書中の本にしない（位置がなく、読み終えたかを決められない。R-過去-7）', () => {
+        const session = entry({ basis: 'sessions', fromPosition: null, toPosition: null, day: '2026-12-28', periodEndedAt: '2026-12-28T12:00:00.000Z' });
+        const tracked = entry({ asin: 'B0B', day: '2026-12-20', periodEndedAt: '2026-12-20T15:30:00.000Z' });
+
+        assert.deepEqual(listBooksInProgress([session, tracked], TODAY), [tracked]);
+    });
+
+    test('読んだ位置の控えで読み終えた本を、その後のセッションからの履歴で、読書中に戻さない', () => {
+        const finished = entry({ finished: 'reached-end' });
+        const sessionLater = entry({ basis: 'sessions', fromPosition: null, toPosition: null, day: '2026-12-28', periodEndedAt: '2026-12-28T12:00:00.000Z' });
+
+        assert.deepEqual(listBooksInProgress([finished, sessionLater], TODAY), []);
     });
 
     test('開いただけの履歴は、読書中の本にしない。読了の後に開いただけでも、読書中に戻さない', () => {

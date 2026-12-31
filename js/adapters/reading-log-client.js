@@ -1,6 +1,6 @@
 // サーバーから、読んだ位置の控えのフォルダのファイルをまとめて受け取り、アプリの中で使う形に読む
 import { InvalidReadingLogFileError } from '../domain/errors.js';
-import { findReadingLogFileKindOrNull, parseReadingFollowup, parseReadingSnapshot } from '../domain/reading-log.js';
+import { parseReadingLogFile } from '../domain/reading-log-file.js';
 import { DataFileReadError, ServerRequestError } from './errors.js';
 import { requestServerApi } from './server-api.js';
 
@@ -25,7 +25,7 @@ function isReadingLogPayload(payload) {
  * 読めないファイルを飛ばして履歴を組み立てると、その前後の期間が、黙って変わるためである。
  *
  * @param {(url: string, init: RequestInit) => Promise<Response>} fetchFunction - 要求を送る関数。ブラウザでは fetch を包んで渡す
- * @returns {Promise<import('../usecases/reading-history.js').ReadingLog|null>} 控え（位置の控えと、取得の後の記録は、ファイルの名前の順）。
+ * @returns {Promise<import('../usecases/reading-history.js').ReadingLog|null>} 控え（位置の控え、取得の後の記録、読書のセッションの記録は、それぞれ、ファイルの名前の順）。
  *     控えのフォルダがなければ（1 度も取得していなければ）null
  * @throws {DataFileReadError} サーバーに届かないとき、サーバーが失敗を返したとき、応答が決められた形でないとき、
  *     読めないファイルがあるとき（メッセージに、読めないファイルの名前をすべて持つ）
@@ -47,16 +47,13 @@ async function fetchReadingLogOrNull(fetchFunction) {
         throw new DataFileReadError('サーバーが返した、読んだ位置の控えの一覧が、読める形ではありません');
     }
 
-    const log = { snapshots: [], followups: [], otherNames: payload.otherNames };
+    const log = { snapshots: [], followups: [], sessionImports: [], otherNames: payload.otherNames };
+    const lists = { snapshot: log.snapshots, followup: log.followups, sessions: log.sessionImports };
     const problems = [];
     for (const { name, text } of payload.files) {
         try {
-            const value = JSON.parse(text);
-            if (findReadingLogFileKindOrNull(name) === 'snapshot') {
-                log.snapshots.push(parseReadingSnapshot(value, name));
-            } else {
-                log.followups.push(parseReadingFollowup(value, name));
-            }
+            const { kind, content } = parseReadingLogFile(JSON.parse(text), name);
+            lists[kind].push(content);
         } catch (error) {
             if (!(error instanceof SyntaxError) && !(error instanceof InvalidReadingLogFileError)) {
                 throw error;

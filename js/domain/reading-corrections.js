@@ -4,7 +4,8 @@ import { InvalidReadingCorrectionError, ReadingDayOutOfPeriodError } from './err
 import { isPlainObject } from './plain-object.js';
 import { listPeriodDays } from './reading-history.js';
 
-const ENTRY_ID_PATTERN = /^[^:]+:[0-9a-f]{8}:[0-9a-f]{8}$/;
+/** 履歴の ID の形。控えからの履歴（取得の ID が 2 つ）か、セッションからの履歴（`day` と日付）*/
+const ENTRY_ID_PATTERN = /^[^:]+:(?:[0-9a-f]{8}:[0-9a-f]{8}|day:\d{4}-\d{2}-\d{2})$/;
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
@@ -60,7 +61,7 @@ function assertValidReadingCorrection(entryId, correction) {
  */
 function findCorrectionProblemOrNull(entryId, correction) {
     if (!ENTRY_ID_PATTERN.test(entryId)) {
-        return '履歴の ID が「<本の ID>:<取得の ID>:<取得の ID>」の形ではありません';
+        return '履歴の ID が「<本の ID>:<取得の ID>:<取得の ID>」の形でも、「<本の ID>:day:<日付>」の形でもありません';
     }
     if (!isPlainObject(correction)) {
         return '直しがオブジェクトではありません';
@@ -122,7 +123,7 @@ function isDayInPeriod(entry, day, toLocalDay) {
  *
  * 当てはまらなくなった直しは、黙って捨てずに、別に返す。遅れて届いた控えで期間が変わったときなどに、直しが消えたことに気づけるようにするためである。
  *
- * @param {readonly import('./reading-history.js').ReadingEntry[]} entries - buildReadingHistory が返した履歴
+ * @param {readonly import('./reading-history.js').ReadingEntry[]} entries - 決まりで組み立てた履歴
  * @param {Object<string, ReadingCorrection>} corrections - 履歴の ID をキーにした直し
  * @param {function(Date): string} toLocalDay - 履歴を組み立てたときと同じ、日付への変換
  * @returns {CorrectedReadingHistory}

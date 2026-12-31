@@ -68,7 +68,7 @@ function describeFetchedReadingOrNull(status, log, entries) {
         return null;
     }
     const progressedCount = entries
-        .filter(entry => entry.periodEndedAt === snapshot.fetchedAt && entry.fromPosition !== null).length;
+        .filter(entry => entry.basis === 'positions' && entry.periodEndedAt === snapshot.fetchedAt && entry.kind === 'read').length;
     return `✅ 読書の記録を取得しました。${status.bookCount} 冊の位置を控え、前の控えから読み進めていた本は ${progressedCount} 冊でした`;
 }
 

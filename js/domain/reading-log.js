@@ -1,5 +1,6 @@
 // 読んだ位置の控え（snapshot）と、取得の後の記録（followup）の形と、位置を取得する本の決まり。
-// 取得するスクリプトが書く。アプリから読むときも、この形を使う。どちらのファイルも、書いた後は書き換えない
+// 取得するスクリプトが書く。アプリから読むときも、この形を使う。どちらのファイルも、書いた後は書き換えない。
+// 同じフォルダに置く、読書のセッションの記録（sessions）の形は、reading-sessions.js にある。ファイルの名前の決まりは、ここで 3 つとも受け持つ
 import { InvalidReadingLogFileError } from './errors.js';
 import { isPlainObject } from './plain-object.js';
 
@@ -18,7 +19,7 @@ const MILLISECONDS_PER_SECOND = 1000;
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * MILLISECONDS_PER_SECOND;
 const SNAPSHOT_KIND = 'snapshot';
 const FOLLOWUP_KIND = 'followup';
-const FILE_NAME_PATTERN = /^(\d{8}T\d{6}Z)-([0-9a-f]{8})\.(snapshot|followup)\.json$/;
+const FILE_NAME_PATTERN = /^(\d{8}T\d{6}Z)-([0-9a-f]{8})\.(snapshot|followup|sessions)\.json$/;
 const CAPTURE_ID_PATTERN = /^[0-9a-f]{8}$/;
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -66,8 +67,13 @@ function truncateToSecond(date) {
 }
 
 /**
- * 控えか、取得の後の記録の、ファイルの名前を作る。
- * @param {'snapshot'|'followup'} kind
+ * 控えのフォルダに置くファイルの種類。控え、取得の後の記録、読書のセッションの記録。
+ * @typedef {'snapshot'|'followup'|'sessions'} ReadingLogFileKind
+ */
+
+/**
+ * 控えのフォルダに置くファイルの、名前を作る。
+ * @param {ReadingLogFileKind} kind
  * @param {string} fetchedAt - 取得を始めた日時（ISO 8601）
  * @param {string} captureId - 取得の ID
  * @returns {string} `20261230T153002Z-3f9a1c2e.snapshot.json` の形の名前
@@ -78,13 +84,13 @@ function buildReadingLogFileName(kind, fetchedAt, captureId) {
 }
 
 /**
- * ファイルの名前が、控えか、取得の後の記録の形なら、種類を返す。
+ * ファイルの名前が、控えのフォルダに置くファイルの形なら、種類を返す。
  * @param {string} fileName - フォルダを含まない名前
- * @returns {'snapshot'|'followup'|null} 形に合わない名前（同期の道具が作る競合の写しなど）は null
+ * @returns {ReadingLogFileKind|null} 形に合わない名前（同期の道具が作る競合の写しなど）は null
  */
 function findReadingLogFileKindOrNull(fileName) {
     const matched = FILE_NAME_PATTERN.exec(fileName);
-    return matched === null ? null : /** @type {'snapshot'|'followup'} */ (matched[3]);
+    return matched === null ? null : /** @type {ReadingLogFileKind} */ (matched[3]);
 }
 
 /**
@@ -113,10 +119,10 @@ function isDateTimeText(value) {
 }
 
 /**
- * どちらのファイルも持つ項目（版、取得の ID、取得を始めた日時）を確かめる。
+ * どの種類のファイルも持つ項目（版、取得の ID、取得を始めた日時）を確かめる。
  * @param {*} value - JSON として読んだ中身
  * @param {string} fileName - ファイルの名前。中身の取得の ID・日時と合うかを確かめる
- * @param {'snapshot'|'followup'} kind
+ * @param {ReadingLogFileKind} kind
  * @throws {InvalidReadingLogFileError}
  */
 function assertCaptureIdentity(value, fileName, kind) {
@@ -349,8 +355,8 @@ function createDaysRead(days, since, fetchedAt) {
 }
 
 export {
-    BOOK_COUNT_WITHOUT_SNAPSHOT, UNCHANGED_STREAK_TO_STOP, DAYS_READ_WINDOW_DAYS,
-    buildReadingLogFileName, findReadingLogFileKindOrNull, parseReadingSnapshot, parseReadingFollowup,
+    BOOK_COUNT_WITHOUT_SNAPSHOT, UNCHANGED_STREAK_TO_STOP, DAYS_READ_WINDOW_DAYS, READING_LOG_FORMAT_VERSION,
+    truncateToSecond, invalidFile, isDateTimeText, assertCaptureIdentity, buildReadingLogFileName, findReadingLogFileKindOrNull, parseReadingSnapshot, parseReadingFollowup,
     createReadingSnapshot, createReadingFollowup, sortByCapture, summarizePositionBaseline, decideNextPositionFetch,
     decideDaysReadSince, createDaysRead
 };
