@@ -37,7 +37,7 @@ const ENTRY_ID_SEPARATOR = ':';
  * @property {'auto'|'manual'} daySource - 日付を、決まりで決めたか、手で決めたか。組み立てる部品が返すのは、いつも 'auto'
  * @property {number|null} fromPosition - 前の位置。分からなければ null。セッションからの履歴は、いつも null
  * @property {number|null} toPosition - 今回の位置。セッションからの履歴は null
- * @property {number|null} readingMillis - 読んだ時間（ミリ秒）。0 より大きい。控えからの履歴と、0 より大きい読んだ時間の記録が 1 つもないセッションからの履歴は null
+ * @property {number|null} readingMillis - 読んだ時間（ミリ秒）。0 以上。控えからの履歴と、読んだ時間の記録が 1 つもないセッションからの履歴は null
  * @property {'reached-end'|'estimated'|'manual'|null} finished - この読書で読み終えたか。'estimated' は推定。
  *     組み立てる部品が 'manual' を返すことはない
  */

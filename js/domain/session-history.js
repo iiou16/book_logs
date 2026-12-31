@@ -78,7 +78,7 @@ function buildSessionHistory(sessionImports, toLocalDay) {
         const group = groups.get(entryId) ?? { asin: session.asin, day, beganAt: [], endedAt: [], readMillis: [], isRead: false };
         group.beganAt.push(Date.parse(beganAt));
         group.endedAt.push(Date.parse(session.endedAt));
-        if (session.readingMillis !== null && session.readingMillis > 0) {
+        if (session.readingMillis !== null) {
             group.readMillis.push(session.readingMillis);
         }
         group.isRead = group.isRead || isReadSession(session, firstTimedAtByDevice);

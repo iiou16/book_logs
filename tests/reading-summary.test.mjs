@@ -191,6 +191,12 @@ describe('選べる年と、ヒートマップの年', () => {
 
         assert.equal(findSessionStartDayOrNull(sessionImports, toJstDay), '2017-09-16');
         assert.equal(findSessionStartDayOrNull([{ sessions: [] }], toJstDay), null);
+    });
+
+    test('取り込みがたまって、セッションが何十万件あっても、いちばん古い日付を返す', () => {
+        const sessions = Array.from({ length: 200000 }, (_, index) => ({ startedAt: null, endedAt: new Date(Date.UTC(2020, 0, 1) + index * 60000).toISOString() }));
+
+        assert.equal(findSessionStartDayOrNull([{ sessions }, { sessions }], toJstDay), '2020-01-01');
         assert.equal(findSessionStartDayOrNull([], toJstDay), null);
     });
 });

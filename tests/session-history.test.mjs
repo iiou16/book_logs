@@ -129,10 +129,10 @@ describe('buildSessionHistory: 読んだ時間の記録がないセッション�
         assert.equal(entries.find(entry => entry.asin === 'B0A').kind, 'read');
     });
 
-    test('読んだ時間が 0 のセッションは、「開いた」だけの履歴にする', () => {
+    test('読んだ時間が 0 のセッションは、「開いた」だけの履歴にする。読んだ時間は、記録がないのとは区別して、0 で持つ', () => {
         const [entry] = build(imported([timed('B0A', '2026-12-01', { minutes: 0 })]));
 
-        assert.deepEqual([entry.kind, entry.readingMillis], ['opened', null]);
+        assert.deepEqual([entry.kind, entry.readingMillis], ['opened', 0]);
     });
 
     test('同じ日に、開いただけのセッションと、読んだ時間のあるセッションがあれば、「読んだ」履歴にする', () => {

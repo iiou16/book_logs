@@ -137,7 +137,7 @@ function decideHeatmapYear(recordHeatmapYear, unknownReadDays) {
 }
 
 /**
- * 読んだ位置の控えからの数（読了、読書中の本）を、いつからの分として数えているかを返す。
+ * 読んだ位置の控えからの数（手で付けていない読了、読書中の本）を、いつからの分として数えているかを返す。
  * @param {readonly import('./reading-log.js').ReadingSnapshot[]} snapshots - 読んだ位置の控え
  * @param {function(Date): string} toLocalDay - 日時を、この PC の時刻での日付にする
  * @returns {string|null} いちばん古い控えを取得した日付（YYYY-MM-DD）。控えがなければ null
@@ -156,9 +156,10 @@ function findTrackingStartDayOrNull(snapshots, toLocalDay) {
  * @returns {string|null} いちばん古いセッションの日付（YYYY-MM-DD）。セッションが 1 つもなければ null
  */
 function findSessionStartDayOrNull(sessionImports, toLocalDay) {
-    const beganAt = sessionImports.flatMap(sessionImport => sessionImport.sessions)
-        .map(session => Date.parse(session.startedAt ?? session.endedAt));
-    return beganAt.length === 0 ? null : toLocalDay(new Date(Math.min(...beganAt)));
+    // 取り込みがたまると、セッションは何十万件にもなりうるので、Math.min に広げて渡さない（引数の数の上限を超える）
+    const firstBeganAt = sessionImports.flatMap(sessionImport => sessionImport.sessions)
+        .reduce((first, session) => Math.min(first, Date.parse(session.startedAt ?? session.endedAt)), Infinity);
+    return firstBeganAt === Infinity ? null : toLocalDay(new Date(firstBeganAt));
 }
 
 export {

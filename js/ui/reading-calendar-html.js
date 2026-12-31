@@ -36,9 +36,12 @@ const MINUTES_PER_HOUR = 60;
 
 /**
  * @param {number} millis - 読んだ時間（ミリ秒）
- * @returns {string} 分に四捨五入した、「25 分」「1 時間 5 分」の形。30 秒に満たなければ「1 分未満」
+ * @returns {string} 分に四捨五入した、「25 分」「1 時間 5 分」の形。30 秒に満たなければ「1 分未満」。0 なら「0 分」
  */
 function formatReadingTime(millis) {
+    if (millis === 0) {
+        return '0 分';
+    }
     const minutes = Math.round(millis / MILLISECONDS_PER_MINUTE);
     if (minutes < 1) {
         return '1 分未満';

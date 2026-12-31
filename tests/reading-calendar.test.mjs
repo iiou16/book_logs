@@ -201,6 +201,18 @@ describe('listBooksInProgress（R-読書暦-8）', () => {
         assert.deepEqual(listBooksInProgress([session, tracked], TODAY), [tracked]);
     });
 
+    test('セッションからの履歴に、手で読了を付けた本は、同じ期間の控えからの履歴があっても、読書中の本から外す。後の期間に読み直せば、また入る', () => {
+        const tracked = entry({ day: '2026-12-20', periodStartedAt: '2026-12-19T15:30:00.000Z', periodEndedAt: '2026-12-20T15:30:00.000Z' });
+        const finishedSession = entry({
+            basis: 'sessions', fromPosition: null, toPosition: null, finished: 'manual', day: '2026-12-20',
+            periodStartedAt: '2026-12-20T12:00:00.000Z', periodEndedAt: '2026-12-20T12:30:00.000Z'
+        });
+        const rereadLater = entry({ day: '2026-12-25', periodStartedAt: '2026-12-24T15:30:00.000Z', periodEndedAt: '2026-12-25T15:30:00.000Z' });
+
+        assert.deepEqual(listBooksInProgress([tracked, finishedSession], TODAY), []);
+        assert.deepEqual(listBooksInProgress([tracked, finishedSession, rereadLater], TODAY), [rereadLater]);
+    });
+
     test('読んだ位置の控えで読み終えた本を、その後のセッションからの履歴で、読書中に戻さない', () => {
         const finished = entry({ finished: 'reached-end' });
         const sessionLater = entry({ basis: 'sessions', fromPosition: null, toPosition: null, day: '2026-12-28', periodEndedAt: '2026-12-28T12:00:00.000Z' });
