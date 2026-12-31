@@ -27,4 +27,18 @@ class KindleImportArgumentError extends Error {
     }
 }
 
-export { KindleExportFormatError, KindleImportArgumentError };
+/**
+ * 控えのフォルダに、前に取り込んだ記録で、読める形でないものがあることを表す。
+ */
+class UnreadableSessionImportError extends Error {
+    /**
+     * @param {string} message - どのファイルが、なぜ読めないかと、どうすればよいかを含むメッセージ
+     * @param {{cause?: unknown}} [options] - 別の例外から変換したときに、元の例外を cause に渡す
+     */
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'UnreadableSessionImportError';
+    }
+}
+
+export { KindleExportFormatError, KindleImportArgumentError, UnreadableSessionImportError };

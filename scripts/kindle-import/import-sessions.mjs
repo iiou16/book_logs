@@ -9,7 +9,7 @@ import { createSessionImport } from '../../js/domain/reading-sessions.js';
 import { isFileOperationError } from '../kindle-fetch/errors.mjs';
 import { writeNewJsonFile } from '../kindle-fetch/json-file.mjs';
 import { OWNERSHIP_DIR, SESSIONS_FILE, readExportSessions, readOwnershipTitles } from './amazon-export.mjs';
-import { KindleExportFormatError } from './errors.mjs';
+import { KindleExportFormatError, UnreadableSessionImportError } from './errors.mjs';
 
 const SESSIONS_KIND = 'sessions';
 const JSON_EXTENSION = '.json';
@@ -82,22 +82,30 @@ function readAllOwnershipTitles(exportDir) {
  * 控えのフォルダに、同じセッションと題名を持つ記録が、もうあるかを調べる。
  * @param {string} readingLogDir - 控えのフォルダ。なければ、何もないものとして扱う
  * @param {import('../../js/domain/reading-sessions.js').SessionImport} sessionImport - これから書く記録
- * @returns {string|null} 同じ中身の記録のファイルの名前。なければ null。読めない記録は、同じでないものとして扱う
+ * @returns {string|null} 同じ中身の記録のファイルの名前。なければ null
+ * @throws {UnreadableSessionImportError} JSON や形が正しくない記録が、フォルダにあるとき。その記録があるうちは、アプリが履歴を組み立てられないので、
+ *     取り込んでも画面に出ない
+ * @throws {Error} フォルダや、記録のファイルを読めないとき
  */
 function findSameImportNameOrNull(readingLogDir, sessionImport) {
     const names = fs.existsSync(readingLogDir)
         ? fs.readdirSync(readingLogDir).filter(name => findReadingLogFileKindOrNull(name) === SESSIONS_KIND).sort() : [];
     for (const name of names) {
+        const text = fs.readFileSync(path.join(readingLogDir, name), 'utf8');
+        let content;
         try {
-            const { content } = parseReadingLogFile(JSON.parse(fs.readFileSync(path.join(readingLogDir, name), 'utf8')), name);
-            if (isDeepStrictEqual(content.sessions, sessionImport.sessions) && isDeepStrictEqual(content.titles, sessionImport.titles)) {
-                return name;
-            }
+            ({ content } = parseReadingLogFile(JSON.parse(text), name));
         } catch (error) {
-            // 読めない記録は、アプリが、読めないファイルとして画面に出す。ここでは、比べられないだけなので、取り込みを続ける
             if (!(error instanceof SyntaxError) && !(error instanceof InvalidReadingLogFileError)) {
                 throw error;
             }
+            throw new UnreadableSessionImportError(
+                `控えのフォルダに、読めない記録があります: ${name}（${error.message}）。このファイルを直すか、フォルダの外へ移してから、取り込み直してください`,
+                { cause: error }
+            );
+        }
+        if (isDeepStrictEqual(content.sessions, sessionImport.sessions) && isDeepStrictEqual(content.titles, sessionImport.titles)) {
+            return name;
         }
     }
     return null;
@@ -114,7 +122,8 @@ function findSameImportNameOrNull(readingLogDir, sessionImport) {
  * @returns {SessionImportResult}
  * @throws {KindleExportFormatError} エクスポートのファイルがないとき、読める形でないとき。何も書かない
  * @throws {import('../kindle-fetch/errors.mjs').ReadingLogFileExistsError} 同じ名前のファイルが、もうあるとき
- * @throws {Error} 控えのフォルダに書き込めないとき。Node.js のファイル操作の例外をそのまま投げる
+ * @throws {UnreadableSessionImportError} 控えのフォルダに、前に取り込んだ記録で、読める形でないものがあるとき。何も書かない
+ * @throws {Error} 控えのフォルダや、中の記録を読めないとき、書き込めないとき。Node.js のファイル操作の例外をそのまま投げる
  */
 function importExportSessions(exportDir, readingLogDir, capture) {
     const { sessions, skippedRowCount } = readExportSessions(readExportFile(exportDir, SESSIONS_FILE));

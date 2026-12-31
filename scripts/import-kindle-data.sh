@@ -27,8 +27,9 @@ set -euo pipefail
 READING_LOG_DIR="data/reading-log"
 REQUIRED_NODE_MAJOR=22
 EXIT_CODE_INVALID_ARGUMENTS=2
-# unzip が、取り出すファイルが ZIP の中に 1 つもないときに返す終了コード
+# unzip が、取り出すように指定したもののうち、どれかが ZIP の中にないときに返す終了コード
 UNZIP_EXIT_CODE_NO_MATCH=11
+UNZIP_MESSAGE_LINES=3
 
 if [ "$#" -ne 1 ]; then
     echo "❌ 引数は、届いた ZIP か、それを広げたフォルダの 1 つです。例: scripts/import-kindle-data.sh ~/Downloads/Kindle.zip" >&2
@@ -65,10 +66,12 @@ if [ -f "$SOURCE" ]; then
     EXPORT_DIR="$(mktemp -d)"
     trap 'rm -rf -- "$EXPORT_DIR"' EXIT
     UNZIP_STATUS=0
-    unzip -q "$SOURCE" 'Kindle.Devices.ReadingSession/*' 'Digital.Content.Ownership/*' -d "$EXPORT_DIR" 2>/dev/null || UNZIP_STATUS=$?
+    UNZIP_MESSAGES="$(unzip -q "$SOURCE" 'Kindle.Devices.ReadingSession/*' 'Digital.Content.Ownership/*' -d "$EXPORT_DIR" 2>&1)" || UNZIP_STATUS=$?
     # 使うファイルが ZIP の中にないときは、どのファイルがないかを、node の側が伝える
     if [ "$UNZIP_STATUS" -ne 0 ] && [ "$UNZIP_STATUS" -ne "$UNZIP_EXIT_CODE_NO_MATCH" ]; then
         echo "❌ ZIP を広げられません（unzip の終了コード $UNZIP_STATUS）: $SOURCE" >&2
+        # ZIP でないファイルには、unzip が長い説明を出すので、理由の分かる初めの行だけを出す
+        printf '%s\n' "$UNZIP_MESSAGES" | head -n "$UNZIP_MESSAGE_LINES" >&2
         exit 1
     fi
 fi

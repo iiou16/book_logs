@@ -12,7 +12,7 @@ import { readLocalReadingLog } from '../scripts/kindle-fetch/reading-record.mjs'
 import { syncReadingLogFolders } from '../scripts/kindle-fetch/reading-log-mirror.mjs';
 import { readExportSessions, readOwnershipTitles } from '../scripts/kindle-import/amazon-export.mjs';
 import { parseCsv } from '../scripts/kindle-import/csv.mjs';
-import { KindleExportFormatError } from '../scripts/kindle-import/errors.mjs';
+import { KindleExportFormatError, UnreadableSessionImportError } from '../scripts/kindle-import/errors.mjs';
 import { importExportSessions } from '../scripts/kindle-import/import-sessions.mjs';
 
 const REPOSITORY_ROOT = path.resolve(import.meta.dirname, '..');
@@ -184,6 +184,20 @@ describe('importExportSessions（R-過去-1〜3）', () => {
         assert.equal(result.fileName, '20270105T000000Z-aaaaaaaa.sessions.json');
         assert.deepEqual(fs.readdirSync(readingLogDir).sort(), [FILE_NAME, '20270105T000000Z-aaaaaaaa.sessions.json']);
     });
+
+    for (const [label, text] of [['JSON として読めない', '{"formatVersion":1'], ['形が合わない', '{"formatVersion":1}']]) {
+        test(`控えのフォルダに、${label}記録があるときは、何も書かずに、そのファイルの名前を持つ例外にする`, t => {
+            const root = createTemporaryDir(t);
+            const readingLogDir = path.join(root, 'reading-log');
+            const brokenName = '20261230T000000Z-bbbbbbbb.sessions.json';
+            fs.mkdirSync(readingLogDir);
+            fs.writeFileSync(path.join(readingLogDir, brokenName), text);
+
+            assert.throws(() => importExportSessions(writeExport(root), readingLogDir, CAPTURE),
+                error => error instanceof UnreadableSessionImportError && error.message.includes(brokenName));
+            assert.deepEqual(fs.readdirSync(readingLogDir), [brokenName]);
+        });
+    }
 
     const brokenExports = [
         ['読書のセッションのファイルがない', { csv: null }, /Kindle\.Devices\.ReadingSession\.csv を読めません/],

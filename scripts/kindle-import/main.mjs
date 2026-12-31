@@ -41,6 +41,7 @@ function describeResult(result) {
  * @returns {void}
  * @throws {KindleImportArgumentError} 引数の数が合わないとき
  * @throws {KindleExportFormatError} エクスポートのファイルがないとき、読める形でないとき
+ * @throws {import('./errors.mjs').UnreadableSessionImportError} 控えのフォルダに、読める形でない、前に取り込んだ記録があるとき
  */
 function run(argv) {
     if (argv.length !== ARGUMENT_COUNT) {

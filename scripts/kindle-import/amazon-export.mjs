@@ -69,7 +69,7 @@ function readTimestampOrNull(value, where) {
  * @param {string} csvText - Kindle.Devices.ReadingSession.csv の中身
  * @returns {{sessions: import('../../js/domain/reading-sessions.js').ReadingSession[], skippedRowCount: number}}
  *     sessions は、ファイルにあった順。skippedRowCount は、本の ID がなくて飛ばした行の数
- * @throws {KindleExportFormatError} 引用符が閉じていないとき、列がないとき、欄の数が見出しと合わない行があるとき、終わりの日時がない行があるとき、
+ * @throws {KindleExportFormatError} 中身が空のとき、引用符が閉じていないとき、列がないとき、欄の数が見出しと合わない行があるとき、終わりの日時がない行があるとき、
  *     日時か読んだ時間を読めない行があるとき
  */
 function readExportSessions(csvText) {
