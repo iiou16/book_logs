@@ -51,12 +51,21 @@ function describeOverview({ summary, figures }) {
  * @param {import('../usecases/reading-summary.js').ReadingSummary} reading
  * @returns {import('./html.js').SafeHtml}
  */
-function renderCountingNotes({ figures, trackingStartDay }) {
+function renderCountingNotes({ figures, trackingStartDay, sessionStartDay }) {
     const notes = [];
-    if (trackingStartDay !== null) {
+    const insightNote = '読んだ日数と、ヒートマップの「・」の印は、読書インサイトの読んだ日から出すので、それより前の分も入ります。'
+        + '「・」の日は、読んだことは分かりますが、どの本かは分かりません';
+    // 取り込んだ記録が、位置の取得を始めた日より後の分だけなら、本ごとの数は、位置の取得を始めた日からの分である
+    if (sessionStartDay !== null && (trackingStartDay === null || sessionStartDay < trackingStartDay)) {
+        notes.push(html`<li data-summary-note="session-start">本ごとの数（冊数、推移、内訳、ランキング）は、取り込んだ読書の記録のいちばん古い
+            <strong>${formatPeriodDate(sessionStartDay)}</strong> からの分です。${insightNote}</li>`);
+        notes.push(html`<li data-summary-note="tracking-start">読み終えた本と、読書中の本は、${trackingStartDay === null
+            ? '読んだ位置の取得を始めてからの分です'
+            : html`読んだ位置の取得を始めた <strong>${formatPeriodDate(trackingStartDay)}</strong> からの分です`}。
+            取り込んだ読書の記録には、位置がないので、読み終えたかが分かりません（手で付けた読了は、数えます）</li>`);
+    } else if (trackingStartDay !== null) {
         notes.push(html`<li data-summary-note="tracking-start">本ごとの数（冊数、読了、推移、内訳、ランキング）は、読んだ位置の取得を始めた
-            <strong>${formatPeriodDate(trackingStartDay)}</strong> からの分です。読んだ日数と、ヒートマップの「・」の印は、
-            読書インサイトの読んだ日から出すので、それより前の分も入ります。「・」の日は、読んだことは分かりますが、どの本かは分かりません</li>`);
+            <strong>${formatPeriodDate(trackingStartDay)}</strong> からの分です。${insightNote}</li>`);
     }
     if (figures.openedOnlyCount > 0) {
         notes.push(html`<li data-summary-note="opened-only">「開いた」だけで、読み進めたかが分からない履歴

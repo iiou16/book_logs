@@ -57,8 +57,8 @@ function renderBacklogYear({ year, boughtCount, readCount }) {
 function renderBacklog(backlog, { unavailableReason, caveat }) {
     return html`<section class="summary-block" data-block="backlog" aria-label="積読">
         <h2 class="summary-block__heading">積読</h2>
-        <p class="summary-block__note">読んだ本は、読書の記録があるか、Kindle の読書の状態が「読了」の本です（「開いた」だけで、読み進めたかが分からない記録は、数えません）。読書の記録は、読んだ位置の取得を始めた日からの分しかないので、
-            それより前に読んだ本は、Kindle の読書の状態だけで決まります（Kindle の読書の状態は、実際と合わないことがあります）</p>
+        <p class="summary-block__note">読んだ本は、読書の記録があるか、Kindle の読書の状態が「読了」の本です（「開いた」だけで、読み進めたかが分からない記録は、数えません）。読書の記録は、読んだ位置の取得を始めた日からの分と、取り込んだ過去の読書の記録の分しかないので、
+            そのどちらにもない本は、Kindle の読書の状態だけで決まります（Kindle の読書の状態は、実際と合わないことがあります）</p>
         ${backlog === null ? renderBlockEmpty(unavailableReason) : html`
             ${caveat === null ? '' : html`<p class="summary-block__note" data-summary-note="backlog-caveat">${caveat}</p>`}
             <p class="summary-backlog__figure">買ったまま読んでいない本

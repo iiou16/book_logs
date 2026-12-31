@@ -70,6 +70,7 @@ data/kindle.json
 data/kindle-fetch-status.json
 data/kindle-fetch.lock
 data/reading-log
+data/past-data
 data/reading-fetch-status.json
 data/reading-fetch-notify-state.json
 data/*.tmp

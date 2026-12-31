@@ -14,24 +14,32 @@ const CONTINUOUS_CAPTURE_GAP_MS = 36 * MILLISECONDS_PER_HOUR;
 const DAY_ROLLOVER_GRACE_MS = MILLISECONDS_PER_HOUR;
 const MILLISECONDS_PER_DAY = 24 * MILLISECONDS_PER_HOUR;
 
-/** 履歴の ID の区切り。本の asin、期間の始まりの控えの取得の ID、今回の控えの取得の ID を、この順につなぐ */
+/** 履歴の ID の区切り。初めは、いつも本の asin。その後に、履歴を見分けるものをつなぐ */
 const ENTRY_ID_SEPARATOR = ':';
 
 /**
- * 読書の履歴の 1 件。前の控えから今回の控えまでの間に、1 冊の本を読んだ（か、開いた）こと。
+ * 読書の履歴の 1 件。1 冊の本を、ある日（か、ある期間）に読んだ（か、開いた）こと。
+ * 読んだ位置の控えから組み立てたもの（この部品が作る）と、読書のセッションの記録から組み立てたもの（session-history.js が作る）がある。
  * @typedef {Object} ReadingEntry
- * @property {string} entryId - 履歴の ID。`<asin>:<期間の始まりの控えの取得の ID>:<今回の控えの取得の ID>`
+ * @property {string} entryId - 履歴の ID。控えからの履歴は `<asin>:<期間の始まりの控えの取得の ID>:<今回の控えの取得の ID>`、
+ *     セッションからの履歴は `<asin>:day:<日付>`
  * @property {string} asin
- * @property {boolean} isManga
- * @property {string} periodStartedAt - 前の控えを取得した日時（ISO 8601）
- * @property {string} periodEndedAt - 今回の控えを取得した日時（ISO 8601）
+ * @property {'positions'|'sessions'} basis - 何から組み立てたか。読んだ位置の控えか、読書のセッションの記録か
+ * @property {'read'|'opened'} kind - 読んだことが分かっている履歴か、開いたことは分かるが、読み進めたかは分からない履歴か。
+ *     決まりでの分け方で、手での直しでは変わらない
+ * @property {boolean|null} isManga - 漫画か。セッションからの履歴は、分からないので null
+ * @property {string} periodStartedAt - 期間の始まりの日時（ISO 8601）。控えからの履歴は、前の控えを取得した日時。
+ *     セッションからの履歴は、その日の最初のセッションの始まり
+ * @property {string} periodEndedAt - 期間の終わりの日時（ISO 8601）。控えからの履歴は、今回の控えを取得した日時。
+ *     セッションからの履歴は、その日の最後のセッションの終わり
  * @property {string[]} candidateDays - 読んだ日付の候補（YYYY-MM-DD、古い順）。1 つ以上
  * @property {string|null} day - 読んだ日付。候補が 1 日に決まらなければ null
- * @property {'auto'|'manual'} daySource - 日付を、決まりで決めたか、手で決めたか。この部品が返すのは、いつも 'auto'
- * @property {number|null} fromPosition - 前の位置。null は、開いたことは分かるが、読み進めたかは分からない履歴
- * @property {number} toPosition - 今回の位置
+ * @property {'auto'|'manual'} daySource - 日付を、決まりで決めたか、手で決めたか。組み立てる部品が返すのは、いつも 'auto'
+ * @property {number|null} fromPosition - 前の位置。分からなければ null。セッションからの履歴は、いつも null
+ * @property {number|null} toPosition - 今回の位置。セッションからの履歴は null
+ * @property {number|null} readingMillis - 読んだ時間（ミリ秒）。0 以上。控えからの履歴と、読んだ時間の記録が 1 つもないセッションからの履歴は null
  * @property {'reached-end'|'estimated'|'manual'|null} finished - この読書で読み終えたか。'estimated' は推定。
- *     この部品が 'manual' を返すことはない
+ *     組み立てる部品が 'manual' を返すことはない
  */
 
 /**
@@ -240,6 +248,20 @@ function listPeriodDays(startedAt, endedAt, toLocalDay) {
 }
 
 /**
+ * 履歴の日付として、手で選べる日付を並べる。
+ *
+ * 控えからの履歴は、期間のどこで読んだかが分からないので、期間にかかる日付のどれでも選べる。
+ * セッションからの履歴は、日付が履歴の ID に入っていて、同じ本の隣の日の履歴と重なるので、その日だけにする。
+ *
+ * @param {ReadingEntry} entry
+ * @param {function(Date): string} toLocalDay
+ * @returns {string[]} 古い順。1 つ以上
+ */
+function listCorrectableDays(entry, toLocalDay) {
+    return entry.basis === 'sessions' ? [...entry.candidateDays] : listPeriodDays(entry.periodStartedAt, entry.periodEndedAt, toLocalDay);
+}
+
+/**
  * 取得の後の記録にある、読書インサイトの読んだ日を、突き合わせに使う形にまとめたもの。
  * 履歴の 1 件ごとに、すべての記録を読み直さないように、組み立ての初めに 1 度だけ作る。
  * @typedef {Object} ReadDayIndex
@@ -372,6 +394,8 @@ function buildReadingHistory({ snapshots, followups, acquiredTimes, seriesVolume
         return {
             entryId: [progress.asin, start.captureId, end.captureId].join(ENTRY_ID_SEPARATOR),
             asin: progress.asin,
+            basis: 'positions',
+            kind: progress.fromPosition === null ? 'opened' : 'read',
             isManga: book.isManga,
             periodStartedAt: start.fetchedAt,
             periodEndedAt: end.fetchedAt,
@@ -379,12 +403,13 @@ function buildReadingHistory({ snapshots, followups, acquiredTimes, seriesVolume
             daySource: 'auto',
             fromPosition: progress.fromPosition,
             toPosition: progress.toPosition,
+            readingMillis: null,
             finished: hasReachedEnd(progress, book.endPosition) ? 'reached-end' : null
         };
     });
-    const progressed = entries.filter(entry => entry.fromPosition !== null);
+    const progressed = entries.filter(entry => entry.kind === 'read');
     return entries.map((entry, entryIndex) => {
-        const isEstimated = entry.isManga && entry.fromPosition !== null
+        const isEstimated = entry.isManga && entry.kind === 'read'
             && (hasStoppedAfter(allProgress[entryIndex], usable, toLocalDay) || hasMovedToLaterVolume(entry, progressed, seriesVolumes));
         return isEstimated ? { ...entry, finished: 'estimated' } : entry;
     });
@@ -402,7 +427,7 @@ function listInsightReadDays(followups) {
 
 /**
  * 履歴の ID から、本の ID を取り出す。当てはまらなくなって、ID と直しだけが残ったものの、本を知るのに使う。
- * @param {string} entryId - buildReadingHistory が作った、履歴の ID
+ * @param {string} entryId - 履歴の ID（控えからの履歴のものでも、セッションからの履歴のものでもよい）
  * @returns {string} 本の asin
  */
 function readBookIdOfEntryId(entryId) {
@@ -410,5 +435,6 @@ function readBookIdOfEntryId(entryId) {
 }
 
 export {
-    buildReadingHistory, listPeriodDays, listInsightReadDays, readBookIdOfEntryId, addDays, STOPPED_DAYS_TO_ESTIMATE_FINISH, FINISHED_POSITION_RATIO
+    buildReadingHistory, listCorrectableDays, listPeriodDays, listInsightReadDays, readBookIdOfEntryId, addDays,
+    ENTRY_ID_SEPARATOR, STOPPED_DAYS_TO_ESTIMATE_FINISH, FINISHED_POSITION_RATIO
 };

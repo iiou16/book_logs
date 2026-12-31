@@ -4,14 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { InvalidReadingLogFileError } from '../../js/domain/errors.js';
-import { findReadingLogFileKindOrNull, parseReadingFollowup, parseReadingSnapshot } from '../../js/domain/reading-log.js';
+import { parseReadingLogFile } from '../../js/domain/reading-log-file.js';
+import { findReadingLogFileKindOrNull } from '../../js/domain/reading-log.js';
 import { ReadingLogFileExistsError, ReadingLogSyncError, isFileOperationError } from './errors.mjs';
 import { copyAsNewFile, writeAsNewFile } from './json-file.mjs';
 
 const MILLISECONDS_PER_SECOND = 1000;
 
 /**
- * フォルダの中の、控えか、取得の後の記録の形の名前を返す。
+ * フォルダの中の、控えのフォルダに置くファイル（控え、取得の後の記録、読書のセッションの記録）の形の名前を返す。
  * @param {string} dir - なければ、空として扱う
  * @returns {string[]}
  */
@@ -46,7 +47,7 @@ function copyMissingFiles(sourceDir, destinationDir, names) {
 }
 
 /**
- * 控えか、取得の後の記録の中身が、読める形かを確かめる。
+ * 控えのフォルダに置くファイルの中身が、名前の種類に合う、読める形かを確かめる。
  * @param {Buffer} content - ファイルの中身
  * @param {string} name - ファイルの名前
  * @returns {void}
@@ -54,12 +55,7 @@ function copyMissingFiles(sourceDir, destinationDir, names) {
  * @throws {InvalidReadingLogFileError} 形が違うとき、名前と中身が合わないとき
  */
 function verifyReadingLogContent(content, name) {
-    const value = JSON.parse(content.toString('utf8'));
-    if (findReadingLogFileKindOrNull(name) === 'snapshot') {
-        parseReadingSnapshot(value, name);
-    } else {
-        parseReadingFollowup(value, name);
-    }
+    parseReadingLogFile(JSON.parse(content.toString('utf8')), name);
 }
 
 /**

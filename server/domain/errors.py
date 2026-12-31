@@ -54,7 +54,7 @@ class KindleFetchLockUnavailableError(BookLogServerError, RuntimeError):
 
 
 class ReadingLogFolderNotFoundError(BookLogServerError, FileNotFoundError):
-    """読んだ位置の控えのフォルダが、まだないことを表す（1 度も取得していない）。"""
+    """読んだ位置の控えのフォルダが、まだないことを表す（取得も、過去の記録の取り込みも、1 度もしていない）。"""
 
 
 class ReadingLogAccessError(BookLogServerError, RuntimeError):

@@ -8,6 +8,7 @@ import { toLocalDay } from '../js/adapters/local-day.js';
 import { fetchReadingLogOrNull } from '../js/adapters/reading-log-client.js';
 import { ReadingDayOutOfPeriodError } from '../js/domain/errors.js';
 import { createLibrary } from '../js/domain/library.js';
+import { createSessionImport } from '../js/domain/reading-sessions.js';
 import { getReadingCorrections } from '../js/domain/user-data.js';
 import { LibrarySession } from '../js/usecases/library-session.js';
 import { describeFetchedReadingOrNull, describeReadingFetchState } from '../js/usecases/reading-fetch-report.js';
@@ -70,9 +71,36 @@ describe('fetchReadingLogOrNull', () => {
 
         const log = await fetchReadingLogOrNull(fetchFunction);
 
-        assert.deepEqual(log, { snapshots: [first], followups: [followup], otherNames: ['memo.txt'] });
+        assert.deepEqual(log, { snapshots: [first], followups: [followup], sessionImports: [], otherNames: ['memo.txt'] });
         assert.equal(fetchFunction.requests[0].url, 'api/reading-log');
         assert.equal(fetchFunction.requests[0].init.method, 'GET');
+    });
+
+    test('読書のセッションの記録を、控えとは別に読む（R-過去-8）', async () => {
+        const sessionImport = createSessionImport({ captureId: 'dddddddd', fetchedAt: new Date('2026-12-31T03:00:00.000Z') }, [
+            { asin: 'B0A', startedAt: null, endedAt: '2019-05-03T12:30:00.000Z', readingMillis: null, deviceId: null, deviceFamily: null }
+        ], { B0A: '本 A' });
+        const fetchFunction = createFetch(200, {
+            files: [
+                { name: fileName(first, 'snapshot'), text: JSON.stringify(first) },
+                { name: fileName(sessionImport, 'sessions'), text: JSON.stringify(sessionImport) }
+            ],
+            otherNames: []
+        });
+
+        const log = await fetchReadingLogOrNull(fetchFunction);
+
+        assert.deepEqual(log, { snapshots: [first], followups: [], sessionImports: [sessionImport], otherNames: [] });
+    });
+
+    test('読書のセッションの記録を読めないときも、読めたものだけを返さずに、そのファイルの名前を持つ例外を投げる（R-過去-12）', async () => {
+        const brokenName = '20261231T030000Z-dddddddd.sessions.json';
+        const fetchFunction = createFetch(200, {
+            files: [{ name: fileName(first, 'snapshot'), text: JSON.stringify(first) }, { name: brokenName, text: JSON.stringify({ formatVersion: 1 }) }],
+            otherNames: []
+        });
+
+        await assert.rejects(fetchReadingLogOrNull(fetchFunction), error => error instanceof DataFileReadError && error.message.includes(brokenName));
     });
 
     test('控えのフォルダがなければ（1 度も取得していなければ）、null を返す', async () => {
@@ -153,6 +181,7 @@ describe('assembleReadingHistory と correctReadingEntry', () => {
             snapshot('cccccccc', jst('2026-12-28'), { B0NEW: 90, B0V1: 200, B0V2: 180 })
         ],
         followups: [],
+        sessionImports: [],
         otherNames: []
     };
     const books = [
@@ -173,6 +202,29 @@ describe('assembleReadingHistory と correctReadingEntry', () => {
 
         const summary = history.entries.map(entry => [entry.asin, entry.fromPosition, entry.toPosition, entry.finished]);
         assert.deepEqual(summary, [['B0V1', 10, 200, 'estimated'], ['B0NEW', 1, 90, null], ['B0V2', 1, 180, null]]);
+    });
+
+    test('読書のセッションの記録からの履歴を、控えからの履歴と、期間の終わりの古い順に、1 つの並びにする。直しも重なる（R-過去-8）', async () => {
+        const session = (asin, day) => (
+            { asin, startedAt: jst(day, '21:00'), endedAt: jst(day, '21:30'), readingMillis: 600000, deviceId: null, deviceFamily: null }
+        );
+        const sessionImports = [createSessionImport(
+            { captureId: 'dddddddd', fetchedAt: new Date('2026-12-31T03:00:00.000Z') }, [session('B0V2', '2026-12-27'), session('B0OLD', '2019-05-03')], {}
+        )];
+        const { session: librarySession } = createSession(books, {
+            readingCorrections: { 'B0OLD:day:2019-05-03': { day: null, finished: true, dismissed: false, updatedAt: '2027-01-03T02:10:00.000Z' } }
+        });
+
+        const history = await assembleReadingHistory({ ...log, sessionImports }, sources(), librarySession);
+
+        assert.deepEqual(history.entries.map(entry => [entry.asin, entry.basis, entry.day, entry.finished]), [
+            ['B0OLD', 'sessions', '2019-05-03', 'manual'],
+            ['B0V1', 'positions', '2026-12-26', 'estimated'],
+            ['B0V2', 'sessions', '2026-12-27', null],
+            ['B0NEW', 'positions', '2026-12-27', null],
+            ['B0V2', 'positions', '2026-12-27', null]
+        ]);
+        assert.deepEqual(history.unmatchedCorrections, []);
     });
 
     test('取得した本の一覧がなければ、買った日時が分からないものとして組み立てる', async () => {
@@ -244,7 +296,7 @@ describe('describeReadingFetchState', () => {
     const NOW = new Date(jst('2026-12-30', '10:00'));
     const formatDateTime = date => `<${toJstDay(date)}>`;
     const succeeded = { attemptedAt: jst('2026-12-30'), captureId: 'cccccccc', succeeded: true, bookCount: 3, errorMessage: null, notices: [] };
-    const loaded = (snapshots, otherNames = []) => ({ snapshots, followups: [], otherNames });
+    const loaded = (snapshots, otherNames = []) => ({ snapshots, followups: [], sessionImports: [], otherNames });
     const latest = snapshot('cccccccc', jst('2026-12-30'), { B0A: 10 });
     const describe_ = overrides => describeReadingFetchState({
         statusOrNull: succeeded, logOrNull: loaded([latest]), isLogUnreadable: false, now: NOW, formatDateTime, ...overrides
@@ -292,17 +344,28 @@ describe('describeReadingFetchState', () => {
 describe('describeFetchedReadingOrNull', () => {
     const status = { attemptedAt: jst('2026-12-30'), captureId: 'cccccccc', succeeded: true, bookCount: 2, errorMessage: null, notices: [] };
     const latest = snapshot('cccccccc', jst('2026-12-30'), { B0A: 10, B0B: 20 });
-    const entry = (asin, periodEndedAt, fromPosition) => ({ asin, periodEndedAt, fromPosition });
+    const entry = (asin, periodEndedAt, fromPosition) => (
+        { asin, basis: 'positions', kind: fromPosition === null ? 'opened' : 'read', periodEndedAt, fromPosition }
+    );
 
     test('控えた冊数と、いちばん新しい控えで読み進めていた本の冊数を伝える。開いただけの本と、前の控えの分は数えない（R-即時-2）', () => {
         const entries = [entry('B0A', latest.fetchedAt, 5), entry('B0B', latest.fetchedAt, null), entry('B0C', jst('2026-12-29'), 1)];
 
-        const message = describeFetchedReadingOrNull(status, { snapshots: [latest], followups: [], otherNames: [] }, entries);
+        const message = describeFetchedReadingOrNull(status, { snapshots: [latest], followups: [], sessionImports: [], otherNames: [] }, entries);
 
         assert.match(message, /2 冊の位置を控え、前の控えから読み進めていた本は 1 冊でした/);
     });
 
+    test('同じ日時に終わる、セッションからの履歴は、読み進めていた本に数えない', () => {
+        const sessionEntry = { asin: 'B0S', basis: 'sessions', kind: 'read', periodEndedAt: latest.fetchedAt, fromPosition: null };
+
+        const message = describeFetchedReadingOrNull(status, { snapshots: [latest], followups: [], sessionImports: [], otherNames: [] },
+            [entry('B0A', latest.fetchedAt, 5), sessionEntry]);
+
+        assert.match(message, /読み進めていた本は 1 冊でした/);
+    });
+
     test('記録の控えが、受け取った中になければ、null を返す', () => {
-        assert.equal(describeFetchedReadingOrNull(status, { snapshots: [], followups: [], otherNames: [] }, []), null);
+        assert.equal(describeFetchedReadingOrNull(status, { snapshots: [], followups: [], sessionImports: [], otherNames: [] }, []), null);
     });
 });

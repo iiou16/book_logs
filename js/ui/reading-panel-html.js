@@ -5,14 +5,14 @@
 import { formatDayLabel } from '../domain/calendar-grid.js';
 import { isReadEntry } from '../domain/reading-calendar.js';
 import { html } from './html.js';
-import { OPENED_LABEL, renderBookSummary, renderFinishedBadgeOrNull } from './reading-calendar-html.js';
+import { OPENED_LABEL, renderBookSummary, renderFinishedBadgeOrNull, renderSessionBadgeOrNull } from './reading-calendar-html.js';
 
 /**
  * パネルに出す、履歴 1 件。
  * @typedef {Object} PanelEntry
  * @property {import('../domain/reading-history.js').ReadingEntry} entry
  * @property {import('./reading-calendar-html.js').BookDescription} book
- * @property {string[]} periodDays - 読んだ日付に選べる日（履歴の期間にかかる日付。古い順）
+ * @property {string[]} periodDays - 読んだ日付に選べる日（控えからの履歴は、期間にかかる日付。セッションからの履歴は、その日だけ。古い順）
  * @property {boolean} isCorrected - 手での直しが、保存されているか（日付が期間にかからなくなって、履歴に重なっていない直しも含む）
  * @property {boolean} isDismissed - 取り消した履歴か
  */
@@ -47,7 +47,7 @@ function renderPanelBook(book) {
 
 /**
  * @param {PanelEntry} panelEntry
- * @returns {import('./html.js').SafeHtml} 履歴の種類（読んだ、開いた、日付が決まっていない、取り消した）と、読了、手で直した値の印
+ * @returns {import('./html.js').SafeHtml} 履歴の種類（読んだ、開いた、日付が決まっていない、取り消した）と、取り込んだ記録からの履歴であること、読了、手で直した値の印
  */
 function renderEntryBadges({ entry, isDismissed }) {
     const dayBadge = entry.day === null
@@ -59,11 +59,12 @@ function renderEntryBadges({ entry, isDismissed }) {
         ${isReadEntry(entry)
         ? html`<span class="reading-badge reading-badge--read">読んだ</span>`
         : html`<span class="reading-badge reading-badge--opened">${OPENED_LABEL}</span>`}
+        ${renderSessionBadgeOrNull(entry)}
         ${renderFinishedBadgeOrNull(entry)}`;
 }
 
 /**
- * 読んだ日付を選ぶ欄。選べるのは、履歴の期間にかかる日付だけにする。
+ * 読んだ日付を選ぶ欄。選べるのは、periodDays の日付だけにする。
  * 今の値は data-value に持たせる。描いた後に、呼び出し元が、選択欄の値に合わせる。
  * @param {PanelEntry} panelEntry
  * @returns {import('./html.js').SafeHtml|null} 期間が 1 日だけで、選ぶ余地がなければ null

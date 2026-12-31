@@ -2,7 +2,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    countReadingFigures, decideHeatmapYear, findTrackingStartDayOrNull, listReadRecords, listReadingYears
+    countReadingFigures, decideHeatmapYear, findSessionStartDayOrNull, findTrackingStartDayOrNull, listReadRecords, listReadingYears
 } from '../js/domain/reading-summary.js';
 import { applyReadingCorrections } from '../js/domain/reading-corrections.js';
 import { buildReadingRecords, summarizeReading } from '../js/usecases/reading-summary.js';
@@ -19,14 +19,14 @@ const toJstDay = date => new Date(date.getTime() + JST_OFFSET_MS).toISOString().
 function entry(overrides = {}) {
     const asin = overrides.asin ?? 'B0A';
     return {
-        entryId: `${asin}:aaaaaaaa:ffffffff`, asin, isManga: true,
+        entryId: `${asin}:aaaaaaaa:ffffffff`, asin, basis: 'positions', kind: 'read', isManga: true,
         periodStartedAt: '2026-12-09T15:30:00.000Z', periodEndedAt: '2026-12-10T15:30:00.000Z',
-        candidateDays: ['2026-12-10'], day: '2026-12-10', daySource: 'auto', fromPosition: 10, toPosition: 200, finished: null,
+        candidateDays: ['2026-12-10'], day: '2026-12-10', daySource: 'auto', fromPosition: 10, toPosition: 200, readingMillis: null, finished: null,
         ...overrides
     };
 }
 
-const opened = overrides => entry({ fromPosition: null, ...overrides });
+const opened = overrides => entry({ kind: 'opened', fromPosition: null, ...overrides });
 const pending = overrides => entry({ day: null, candidateDays: ['2026-12-11', '2026-12-12'], ...overrides });
 
 /** @param {import('../js/domain/reading-history.js').ReadingEntry[]} entries */
@@ -182,6 +182,23 @@ describe('選べる年と、ヒートマップの年', () => {
         assert.equal(findTrackingStartDayOrNull(snapshots, toJstDay), '2026-12-26');
         assert.equal(findTrackingStartDayOrNull([], toJstDay), null);
     });
+
+    test('取り込んだ読書の記録が、いつからの分かは、いちばん古いセッションの日付。始まりの日時がなければ、終わりの日時で数える（R-過去-11）', () => {
+        const sessionImports = [
+            { sessions: [{ startedAt: '2019-05-03T12:00:00.000Z', endedAt: '2019-05-03T12:30:00.000Z' }] },
+            { sessions: [{ startedAt: null, endedAt: '2017-09-15T16:00:00.000Z' }, { startedAt: null, endedAt: '2018-01-01T00:00:00.000Z' }] }
+        ];
+
+        assert.equal(findSessionStartDayOrNull(sessionImports, toJstDay), '2017-09-16');
+        assert.equal(findSessionStartDayOrNull([{ sessions: [] }], toJstDay), null);
+    });
+
+    test('取り込みがたまって、セッションが何十万件あっても、いちばん古い日付を返す', () => {
+        const sessions = Array.from({ length: 200000 }, (_, index) => ({ startedAt: null, endedAt: new Date(Date.UTC(2020, 0, 1) + index * 60000).toISOString() }));
+
+        assert.equal(findSessionStartDayOrNull([{ sessions }, { sessions }], toJstDay), '2020-01-01');
+        assert.equal(findSessionStartDayOrNull([], toJstDay), null);
+    });
 });
 
 describe('summarizeReading（履歴・蔵書・シリーズ・本棚から、集計する）', () => {
@@ -237,12 +254,28 @@ describe('summarizeReading（履歴・蔵書・シリーズ・本棚から、集
         assert.deepEqual(reading.availableYears, []);
         assert.equal(reading.heatmapYear, null);
         assert.equal(reading.trackingStartDay, null);
+        assert.equal(reading.sessionStartDay, null);
+    });
+
+    test('取り込んだ読書の記録があれば、そのいちばん古い日付を、控えを取り始めた日付とは別に返す（R-過去-11）', () => {
+        const log = {
+            snapshots: [{ fetchedAt: '2026-12-29T15:30:00.000Z' }],
+            followups: [],
+            sessionImports: [{ sessions: [{ startedAt: '2019-05-03T12:00:00.000Z', endedAt: '2019-05-03T12:30:00.000Z' }] }],
+            otherNames: []
+        };
+
+        const reading = summarizeReading({ history: history([]), log }, library, options);
+
+        assert.equal(reading.sessionStartDay, '2019-05-03');
+        assert.equal(reading.trackingStartDay, '2026-12-30');
     });
 
     test('本ごとの記録がなくても、読書インサイトの読んだ日から、選べる年とヒートマップの年、読んだ日数が出る', () => {
         const log = {
             snapshots: [{ fetchedAt: '2026-12-25T15:30:00.000Z' }],
             followups: [{ daysRead: { fetchedAt: '2026-12-25T15:30:00.000Z', since: null, days: ['2024-05-01', '2025-03-01'] } }],
+            sessionImports: [],
             otherNames: []
         };
 

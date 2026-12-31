@@ -1,7 +1,7 @@
 # タスク: 読書の履歴を、毎日の自動の取得で記録する
 
 - 作成日: 2026-12-29
-- 状態: タスク 1〜6 は完了。タスク 7 がレビュー待ち。控えがたまってから行う確認が残る
+- 状態: タスク 1〜7 は完了。タスク 8 がレビュー待ち。控えがたまってから行う確認が残る
 - 要件: [requirements.md](requirements.md) / 設計: [design.md](design.md)
 
 控えは、取り始めた日からの分しか残らない。そこで、取得と毎日の実行（タスク 2、3）を先に入れて、控えをため始め、
@@ -138,6 +138,24 @@
   - 読書の記録が 1 つもなくても、購入のカレンダーとサマリーが埋まる。購入日を持たない本が、日付のある本として数えられない
   - 日付の境目（時間帯で前の日・次の日になる時刻）を、ユニットテストで確かめた
   - 実際の蔵書で、買った本のカレンダーとサマリーに数が出ることを確かめた（本物のデータベースは変えず、写しで確かめる）
+
+## タスク 8: 過去の分の取り込み
+
+- ブランチ: `feature/reading-session-import`
+- 要件: R-過去-1〜13
+- 内容
+  - 読書のセッションの記録の形（`js/domain/reading-sessions.js`）と、控えのフォルダのファイルを種類ごとに読む部品（`js/domain/reading-log-file.js`）を足す。
+    控えのファイルの名前の形に、`sessions` を足す（`js/domain/reading-log.js`、`server/usecases/reading_log.py`）
+  - 取り込みのコマンド（`scripts/import-kindle-data.sh`、`scripts/kindle-import/`）を足す
+  - セッションから履歴を組み立てる部品（`js/domain/session-history.js`）を足し、履歴の 1 件に、何から組み立てたか・決まりでの分け方・読んだ時間を持たせる（`js/domain/reading-history.js`）。
+    控えからの履歴と 1 つの並びにし（`js/usecases/reading-history.js`、`js/adapters/reading-log-client.js`）、直しの ID の形を広げる（`js/domain/reading-corrections.js`）
+  - 読書中の本と、取得についての知らせを、控えからの履歴だけで数える（`js/domain/reading-calendar.js`、`js/usecases/reading-fetch-report.js`）
+  - 横のパネルの印、蔵書にない本の題名、サマリーの断り書きを足す（`js/ui/reading-calendar-html.js`・`reading-panel-html.js`・`reading-calendar-view.js`・`reading-summary-view.js`・`reading-summary-html.js`、`css/reading-calendar.css`）
+  - 位置の取得が、読書のセッションの記録を、控えに数えずに、保存先と写し合う（`scripts/kindle-fetch/reading-record.mjs`・`reading-log-mirror.mjs`）
+  - README に、取り込みの手順、数え方、限界を書く
+- 完了の条件
+  - `npm test`、`npm run test:server`、`npm run test:e2e` がすべて通る
+  - 実際のエクスポートを、作業用の写しに取り込み、実際のページで、過去の年のカレンダーとサマリーが埋まることを確かめた（本物の控えのフォルダへの取り込みは、利用者が確かめてから行う）
 
 ## 控えがたまってから行う確認
 

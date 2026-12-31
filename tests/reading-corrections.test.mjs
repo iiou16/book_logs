@@ -19,9 +19,9 @@ const CONTEXT = { updatedAt: UPDATED_AT, toLocalDay: toJstDay };
  */
 function entry(overrides = {}) {
     return {
-        entryId: 'B0A:aaaaaaaa:bbbbbbbb', asin: 'B0A', isManga: true,
+        entryId: 'B0A:aaaaaaaa:bbbbbbbb', asin: 'B0A', basis: 'positions', kind: 'read', isManga: true,
         periodStartedAt: '2026-12-24T15:30:00.000Z', periodEndedAt: '2026-12-28T15:30:00.000Z',
-        candidateDays: ['2026-12-26', '2026-12-28'], day: null, daySource: 'auto', fromPosition: 10, toPosition: 200, finished: 'estimated',
+        candidateDays: ['2026-12-26', '2026-12-28'], day: null, daySource: 'auto', fromPosition: 10, toPosition: 200, readingMillis: null, finished: 'estimated',
         ...overrides
     };
 }
@@ -119,6 +119,13 @@ describe('applyReadingCorrections（R-直し-2）', () => {
 
 describe('readStoredReadingCorrections', () => {
     const valid = { day: '2026-12-29', finished: true, dismissed: false, updatedAt: '2027-01-03T02:10:00.000Z' };
+
+    test('セッションからの履歴の ID（本と日付）の直しを、受け付ける。日付の形でない ID は、受け付けない', () => {
+        const correction = { day: null, finished: true, dismissed: false, updatedAt: '2027-01-03T02:10:00.000Z' };
+
+        assert.deepEqual(readStoredReadingCorrections({ 'B0A:day:2026-12-01': correction }), { 'B0A:day:2026-12-01': correction });
+        assert.throws(() => readStoredReadingCorrections({ 'B0A:day:きのう': correction }), InvalidReadingCorrectionError);
+    });
 
     test('決められた形の直しを、そのまま返す', () => {
         const stored = { 'B0AAAAAAAA:9b20d4f7:3f9a1c2e': valid, 'B0B:9b20d4f7:3f9a1c2e': { ...valid, day: null, finished: null } };

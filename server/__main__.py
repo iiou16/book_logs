@@ -71,7 +71,7 @@ class ServerOptions:
         static_root: 配るファイルの置き場所。
         backup: バックアップのしかた。バックアップしないなら None。
         kindle_fetch: Kindle の本の一覧と、読書の記録の取得のしかた。
-        reading_log_dir: 読んだ位置の控えのフォルダ。まだなくてもよい（1 度も取得していないとき）。
+        reading_log_dir: 読んだ位置の控えのフォルダ。まだなくてもよい（取得も、過去の記録の取り込みも、1 度もしていないとき）。
         allowed_host_names: この PC の中からの名前と待ち受けるアドレスのほかに、開くときに使ってよい名前。
     """
 

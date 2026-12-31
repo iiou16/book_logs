@@ -8,6 +8,7 @@ from server.usecases.reading_log import ReadingLogService
 
 SNAPSHOT_NAME = "20261230T153002Z-3f9a1c2e.snapshot.json"
 FOLLOWUP_NAME = "20261230T153002Z-3f9a1c2e.followup.json"
+SESSIONS_NAME = "20261231T030002Z-7b2d9e10.sessions.json"
 
 
 class InMemoryReadingLogFolder:
@@ -59,6 +60,18 @@ def test_snapshot_and_followup_files_are_returned_in_name_order_with_their_text(
             ReadingLogFile(name=FOLLOWUP_NAME, text="followup"),
             ReadingLogFile(name=SNAPSHOT_NAME, text="snapshot"),
         ),
+        other_names=(),
+    )
+
+
+def test_session_import_file_is_returned_with_its_text() -> None:
+    """読書のセッションの記録も、控えと同じように、中身と一緒に返す。"""
+    folder = InMemoryReadingLogFolder({SESSIONS_NAME: "sessions", SNAPSHOT_NAME: "snapshot"})
+
+    loaded = ReadingLogService(folder).load()
+
+    assert loaded == ReadingLogFiles(
+        files=(ReadingLogFile(name=SNAPSHOT_NAME, text="snapshot"), ReadingLogFile(name=SESSIONS_NAME, text="sessions")),
         other_names=(),
     )
 

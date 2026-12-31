@@ -2,6 +2,7 @@
 import { applyReadingCorrections, reviseReadingCorrection } from '../domain/reading-corrections.js';
 import { buildReadingHistory } from '../domain/reading-history.js';
 import { SeriesManager } from '../domain/series.js';
+import { buildSessionHistory } from '../domain/session-history.js';
 import { getReadingCorrections, setReadingCorrection } from '../domain/user-data.js';
 
 /**
@@ -9,6 +10,7 @@ import { getReadingCorrections, setReadingCorrection } from '../domain/user-data
  * @typedef {Object} ReadingLog
  * @property {import('../domain/reading-log.js').ReadingSnapshot[]} snapshots
  * @property {import('../domain/reading-log.js').ReadingFollowup[]} followups
+ * @property {import('../domain/reading-sessions.js').SessionImport[]} sessionImports - 取り込んだ、読書のセッションの記録
  * @property {string[]} otherNames - 控えのフォルダにあった、控えでない名前
  */
 
@@ -39,7 +41,18 @@ function collectSeriesVolumes(session) {
 }
 
 /**
- * 読んだ控えから、読書の履歴を組み立てて、手での直しを重ねる。
+ * 2 つの履歴の並びを、期間の終わりの古い順に、1 つにまとめる。
+ * @param {readonly import('../domain/reading-history.js').ReadingEntry[]} left
+ * @param {readonly import('../domain/reading-history.js').ReadingEntry[]} right
+ * @returns {import('../domain/reading-history.js').ReadingEntry[]} 期間の終わりが同じなら、asin の順
+ */
+function mergeEntries(left, right) {
+    return [...left, ...right]
+        .sort((one, other) => Date.parse(one.periodEndedAt) - Date.parse(other.periodEndedAt) || (one.asin < other.asin ? -1 : Number(one.asin > other.asin)));
+}
+
+/**
+ * 読んだ控えと、読書のセッションの記録から、読書の履歴を組み立てて、手での直しを重ねる。
  *
  * 控えを読む処理とは分けてある。本の一覧を読めないときにも、呼び出し元が、読めた控えを使って、取得の抜けを確かめられるようにするためである。
  *
@@ -53,12 +66,13 @@ function collectSeriesVolumes(session) {
 async function assembleReadingHistory(log, sources, session) {
     // 一覧にない本は、買った日時が分からない本として扱う決まりなので、一覧そのものがないときも、同じに扱う
     const kindleBooks = await sources.fetchKindleBooksOrNull() ?? [];
-    const entries = buildReadingHistory({
+    const positionEntries = buildReadingHistory({
         snapshots: log.snapshots,
         followups: log.followups,
         acquiredTimes: new Map(kindleBooks.map(book => [book.bookId, book.acquiredTime])),
         seriesVolumes: collectSeriesVolumes(session)
     }, sources.toLocalDay);
+    const entries = mergeEntries(buildSessionHistory(log.sessionImports, sources.toLocalDay), positionEntries);
     return applyReadingCorrections(entries, getReadingCorrections(session.userData), sources.toLocalDay);
 }
 
@@ -81,7 +95,7 @@ function assembleReadingHistoryWithoutLog(session, toLocalDay) {
  * @param {import('../domain/reading-history.js').ReadingEntry} entry - 直す履歴
  * @param {{day?: string|null, finished?: boolean|null, dismissed?: boolean}} changes - 変える項目だけを持つ
  * @param {{updatedAt: Date, toLocalDay: function(Date): string}} context - 直した日時と、履歴を組み立てたときと同じ、日付への変換
- * @returns {Promise<void>} 選んだ日付が、履歴の期間にかからなければ ReadingDayOutOfPeriodError、直しが決められた形でなければ
+ * @returns {Promise<void>} 選んだ日付が、その履歴の日付として選べる日付でなければ ReadingDayOutOfPeriodError、直しが決められた形でなければ
  *     InvalidReadingCorrectionError で拒否する。そのとき状態は変わらない。保存できなかったときは、保存先の例外で拒否する
  */
 function correctReadingEntry(session, entry, changes, context) {

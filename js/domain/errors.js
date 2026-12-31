@@ -178,7 +178,7 @@ class InvalidBookshelfRuleError extends Error {
 }
 
 /**
- * 読んだ位置の控えか、取得の後の記録のファイルが、決められた形でないことを表す。
+ * 控えのフォルダのファイル（読んだ位置の控え、取得の後の記録、読書のセッションの記録）が、決められた形でないことを表す。
  */
 class InvalidReadingLogFileError extends Error {
     /**
@@ -230,7 +230,7 @@ class InvalidReadingCorrectionError extends Error {
 }
 
 /**
- * 読んだ日付として、履歴の期間にかからない日付を選んだことを表す。
+ * 読んだ日付として、その履歴の日付には選べない日付（控えからの履歴では、期間にかからない日付）を選んだことを表す。
  */
 class ReadingDayOutOfPeriodError extends Error {
     /**

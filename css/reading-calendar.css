@@ -151,6 +151,10 @@
     color: #b9770e;
 }
 
+.reading-badge--session {
+    color: #6c757d;
+}
+
 .reading-badge--dismissed {
     border-color: var(--accent-color);
     color: var(--accent-color);

@@ -5,8 +5,8 @@ import re
 from server.domain.reading_log import ReadingLogFile, ReadingLogFiles
 from server.usecases.ports import ReadingLogFolder
 
-READING_LOG_FILE_NAME_PATTERN = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}\.(snapshot|followup)\.json", re.ASCII)
-"""控え（`.snapshot.json`）と、取得の後の記録（`.followup.json`）の、ファイルの名前の形。名前の全体に当てて使う。
+READING_LOG_FILE_NAME_PATTERN = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}\.(snapshot|followup|sessions)\.json", re.ASCII)
+"""控え（`.snapshot.json`）、取得の後の記録（`.followup.json`）、読書のセッションの記録（`.sessions.json`）の、ファイルの名前の形。名前の全体に当てて使う。
 
 画面の側（js/domain/reading-log.js）が名前から種類を読む決まりと、同じにしておく。
 違うと、画面が読めるファイルを、ここで形に合わない名前として落としてしまう。
@@ -34,11 +34,11 @@ class ReadingLogService:
         """控えのフォルダの中身を読む。
 
         Returns:
-            名前が控えか取得の後の記録の形に合うファイル（中身つき）と、それ以外の名前。どちらも名前の順。
+            名前が、控え・取得の後の記録・読書のセッションの記録の形に合うファイル（中身つき）と、それ以外の名前。どちらも名前の順。
             `.` で始まる名前は、どちらにも入れない。フォルダが空なら、どちらも空。
 
         Raises:
-            ReadingLogFolderNotFoundError: フォルダがないとき（1 度も取得していない）。
+            ReadingLogFolderNotFoundError: フォルダがないとき（取得も、過去の記録の取り込みも、1 度もしていない）。
             ReadingLogAccessError: フォルダか、形に合う名前のファイルを読めないとき、中身が UTF-8 の文字列でないとき。
                 読めたファイルだけを返すことはしない。控えが欠けたまま、履歴が組み立てられるのを防ぐためである。
         """
