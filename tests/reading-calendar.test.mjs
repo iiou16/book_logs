@@ -209,7 +209,10 @@ describe('listBooksInProgress（R-読書暦-8）', () => {
         });
         const rereadLater = entry({ day: '2026-12-25', periodStartedAt: '2026-12-24T15:30:00.000Z', periodEndedAt: '2026-12-25T15:30:00.000Z' });
 
+        const other = entry({ asin: 'B0B', day: '2026-12-20', periodStartedAt: '2026-12-19T15:30:00.000Z', periodEndedAt: '2026-12-20T15:30:00.000Z' });
+
         assert.deepEqual(listBooksInProgress([tracked, finishedSession], TODAY), []);
+        assert.deepEqual(listBooksInProgress([tracked, other, finishedSession], TODAY), [other]);
         assert.deepEqual(listBooksInProgress([tracked, finishedSession, rereadLater], TODAY), [rereadLater]);
     });
 

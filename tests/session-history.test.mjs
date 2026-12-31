@@ -135,6 +135,12 @@ describe('buildSessionHistory: 読んだ時間の記録がないセッション�
         assert.deepEqual([entry.kind, entry.readingMillis], ['opened', 0]);
     });
 
+    test('読んだ時間を 0 と記録した端末は、読んだ時間を記録し始めたものとして、その後の記録のないセッションを「開いた」にする', () => {
+        const entries = build(imported([timed('B0A', '2023-03-03', { minutes: 0 }), untimed('B0B', '2023-03-04', { deviceId: TIMING_DEVICE })]));
+
+        assert.deepEqual(entries.map(entry => entry.kind), ['opened', 'opened']);
+    });
+
     test('同じ日に、開いただけのセッションと、読んだ時間のあるセッションがあれば、「読んだ」履歴にする', () => {
         const entries = build(imported([untimed('B0A', '2026-12-01', { deviceId: TIMING_DEVICE }), timed('B0A', '2026-12-01')]));
 
@@ -151,6 +157,22 @@ describe('buildSessionHistory: 複数の取り込み（R-過去-2）', () => {
 
         assert.deepEqual(entries.map(entry => [entry.entryId, entry.readingMillis]),
             [['B0A:day:2026-12-01', 20 * MINUTE_MS], ['B0A:day:2027-01-05', 20 * MINUTE_MS]]);
+    });
+
+    test('同じ本の、終わりの日時が違うセッションは、同じ日でも、別のセッションとして、読んだ時間を合計する', () => {
+        const entries = build(imported([
+            timed('B0A', '2026-12-01', { from: '20:00', to: '20:10', minutes: 5 }),
+            timed('B0A', '2026-12-01', { from: '21:00', to: '21:10', minutes: 7 })
+        ]));
+
+        assert.deepEqual(entries.map(entry => entry.readingMillis), [12 * MINUTE_MS]);
+    });
+
+    test('同じセッションの中身が、取り込みによって違えば、新しい取り込みのものを使う', () => {
+        const older = imported([timed('B0A', '2026-12-01', { minutes: 5 })], { captureId: 'aaaaaaaa', fetchedAt: '2026-12-31T03:00:00.000Z' });
+        const newer = imported([timed('B0A', '2026-12-01', { minutes: 9 })], { captureId: 'bbbbbbbb', fetchedAt: '2027-06-01T03:00:00.000Z' });
+
+        assert.deepEqual(build(newer, older).map(entry => entry.readingMillis), [9 * MINUTE_MS]);
     });
 
     test('取り込みが 1 つもなければ、履歴は空になる', () => {

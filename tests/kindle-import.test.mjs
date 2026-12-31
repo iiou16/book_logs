@@ -158,6 +158,19 @@ describe('importExportSessions（R-過去-1〜3）', () => {
             [['B0OLD:day:2019-05-03', 'read'], ['B0NEW:day:2026-12-01', 'read']]);
     });
 
+    test('本の権利の記録のファイルが複数あれば、すべてから題名を読む', t => {
+        const root = createTemporaryDir(t);
+        const readingLogDir = path.join(root, 'reading-log');
+        const exportDir = writeExport(root);
+        fs.writeFileSync(path.join(exportDir, OWNERSHIP_DIR, 'Digital.Content.Ownership.2.json'),
+            JSON.stringify([{ resource: { ASIN: 'B0NEW', 'Product Name': '新しい本' } }]));
+
+        const result = importExportSessions(exportDir, readingLogDir, CAPTURE);
+
+        assert.equal(result.titleCount, 2);
+        assert.deepEqual(JSON.parse(fs.readFileSync(path.join(readingLogDir, FILE_NAME), 'utf8')).titles, { B0NEW: '新しい本', B0OLD: '借りて読んだ本 1' });
+    });
+
     test('同じエクスポートを、もう 1 度取り込んでも、ファイルを増やさない。前のファイルは、書き換えない', t => {
         const root = createTemporaryDir(t);
         const readingLogDir = path.join(root, 'reading-log');
